@@ -66,8 +66,17 @@ it.each(["message", "delta"])("shows the context ring on the first %s event with
 	});
 	const ring = await screen.findByRole("button", { name: "上下文用量未知" });
 	fireEvent.click(ring);
-	expect(screen.getByText(first === "message" ? "User Messages" : "Agent Text")).toBeTruthy();
-	fireEvent.click(ring);
+	const modal = await screen.findByTestId("context-inspector-modal");
+	const turnRow = await waitFor(() => {
+		const el = modal.querySelector("button.pw-ctx-row");
+		if (!el) throw new Error("missing turn row");
+		return el;
+	});
+	fireEvent.click(turnRow);
+	fireEvent.click(modal.querySelector(".pw-ctx-detail-toggle") as HTMLElement);
+	expect(modal.textContent).toContain(first === "message" ? "首条消息" : "正在回答");
+	fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+	fireEvent.click(screen.getByRole("button", { name: "关闭" }));
 
 	await act(async () => {
 		stream.emit({ type: "usage", stats: null, contextUsage: { tokens: 120, contextWindow: 1000, percent: 12 }, ts: 2 });

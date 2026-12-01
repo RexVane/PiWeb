@@ -348,6 +348,25 @@ describe("npm-installed PiWeb updates from the registry", () => {
 		}
 	});
 
+	it("defers Windows global npm updates to the supervising launcher when PIWEB_RESTART_SUPPORTED=1", async () => {
+		const root = await npmInstallation();
+		const run = vi.fn(async (_command: string, args: string[]) => args[0] === "view" ? "2.0.0\n" : "");
+		const previous = process.cwd();
+		process.chdir(root);
+		try {
+			const service = createUpdateService({ root, run, versions, platform: "win32", env: { PIWEB_RESTART_SUPPORTED: "1" } });
+			const check = await service.checkForUpdate("piweb");
+			expect(check).toMatchObject({ canUpdate: true, selfUpdate: true });
+			expect(check.command).toBeUndefined();
+
+			const result = await service.runUpdate("piweb", { assertIdle: async () => {} });
+			expect(result).toEqual({ version: "2.0.0", needsRestart: true, deferredUpdate: true, buildDir: ".next", buildId: "" });
+			expect(run.mock.calls.some(([, args]) => args[0] === "install")).toBe(false);
+		} finally {
+			process.chdir(previous);
+		}
+	});
+
 	it("installs the published package itself where the platform allows it", async () => {
 		const root = await npmInstallation();
 		const calls: string[][] = [];

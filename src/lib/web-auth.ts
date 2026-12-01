@@ -12,6 +12,7 @@
  */
 import { cookieNameForAuthority as protocolCookieName, sessionCookieId as protocolCookieId, encodeSessionCookie as protocolEncodeCookie, decodeSessionCookie as protocolDecodeCookie } from "../../scripts/web-auth-protocol.mjs";
 import { randomBytes } from "node:crypto";
+import { isLoopbackHostname } from "./auth";
 import { COOKIE_PREFIX, SESSION_MAX_AGE_SECONDS, readCookieHeader, safeNextPath } from "./web-auth-shared";
 
 export { COOKIE_PREFIX, SESSION_MAX_AGE_SECONDS, readCookieHeader, safeNextPath };
@@ -31,12 +32,91 @@ export interface SessionCookiePayload {
 }
 
 /**
- * 认证默认启用；只有 PI_WEB_AUTH=0 明确关闭。其他值与未设置均保持启用。
- * 反代后的暴露范围不能由绑定位址推断，因此不据此自动关闭认证。
+ * 认证默认启用（用于局域网与远程入口）；只有 PI_WEB_AUTH=0 明确关闭。
  */
 export function authEnabled(env: Record<string, string | undefined> = process.env): boolean {
 	const flag = (env.PI_WEB_AUTH ?? "").trim().toLowerCase();
 	return flag !== "0";
+}
+
+export const PROXY_FORWARD_HEADERS = [
+	"x-piweb-remote",
+	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"x-forwarded-port",
+	"forwarded",
+	"x-real-ip",
+	"cf-connecting-ip",
+	"cf-ray",
+	"true-client-ip",
+	"via",
+] as const;
+
+const STRICT_PROXY_HEADERS = [
+	"x-piweb-remote",
+	"forwarded",
+	"x-real-ip",
+	"cf-connecting-ip",
+	"cf-ray",
+	"true-client-ip",
+	"via",
+] as const;
+
+function isLoopbackClientIp(raw: string): boolean {
+	const trimmed = raw.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1");
+	if (!trimmed || trimmed.includes(",")) return false;
+	const ip = trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+	return ip === "::1" || ip === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/.test(ip);
+}
+
+/**
+ * 只有后端自身仅监听回环地址、未配置外部公开 URL、且未强制要求本地认证时，
+ * 才允许对本机直连请求免认证。
+ */
+export function isLocalBypassAllowed(env: Record<string, string | undefined> = process.env): boolean {
+	if ((env.PI_WEB_REQUIRE_LOCAL_AUTH ?? "").trim() === "1") return false;
+	if ((env.PI_WEB_PUBLIC_URL ?? "").trim() !== "") return false;
+	const bindHost = (env.PI_WEB_LISTEN_HOST ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1").trim();
+	return isLoopbackHostname(bindHost);
+}
+
+/**
+ * 判定请求是否为可信的本机直连请求：
+ *   1. 服务仅监听本机回环（isLocalBypassAllowed）；
+ *   2. Authority 为回环主机名（localhost / *.localhost / 127.x.x.x / ::1）；
+ *   3. 不携带任何局域网代理（x-piweb-remote）或反代/隧道转发头；
+ *      若 Next.js 自身为本地请求注入了回环 x-forwarded-* 头，则逐项校验其严格匹配回环与当前 authority。
+ */
+export function isLocalDirectRequest(request: Request, env: Record<string, string | undefined> = process.env): boolean {
+	if (!isLocalBypassAllowed(env)) return false;
+	const authority = requestAuthority(request);
+	if (!authority) return false;
+	let parsed: URL;
+	try {
+		parsed = new URL(`http://${authority}`);
+	} catch {
+		return false;
+	}
+	const hostname = parsed.hostname.toLowerCase();
+	if (!isLoopbackHostname(hostname)) return false;
+	for (const header of STRICT_PROXY_HEADERS) {
+		if (request.headers.has(header)) return false;
+	}
+	const forwardedFor = request.headers.get("x-forwarded-for");
+	if (forwardedFor !== null && !isLoopbackClientIp(forwardedFor)) return false;
+	const forwardedHost = request.headers.get("x-forwarded-host");
+	if (forwardedHost !== null) {
+		const normalizedHost = forwardedHost.trim().toLowerCase();
+		if (!normalizedHost || normalizedHost.includes(",") || (normalizedHost !== authority && normalizedHost !== hostname)) {
+			return false;
+		}
+	}
+	const forwardedProto = request.headers.get("x-forwarded-proto");
+	if (forwardedProto !== null && forwardedProto.trim().toLowerCase() !== "http") return false;
+	const forwardedPort = request.headers.get("x-forwarded-port");
+	if (forwardedPort !== null && forwardedPort.trim() !== (parsed.port || "80")) return false;
+	return true;
 }
 
 /** 请求的权威（host:port，小写）。带用户信息或解析失败一律无效。 */

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { configuredTrustedHosts, isSafeHost, isSafeOrigin } from "@/lib/auth";
-import { authEnabled, validSessionCookie } from "@/lib/web-auth";
+import { authEnabled, isLocalDirectRequest, validSessionCookie } from "@/lib/web-auth";
 import { loadSessionRevocations, loadWebSecret } from "@/lib/web-secret";
 import { BoundaryError } from "@/lib/path-security";
 import { apiError } from "@/lib/api-error";
@@ -26,9 +26,11 @@ async function serve(req: Request, head = false) {
 	if (!isSafeHost(req, configuredTrustedHosts()) || !isSafeOrigin(req)) return fail({ success: false, error: "request origin rejected" }, 403);
 	let cleanup: (() => Promise<void>) | undefined;
 	try {
-		const revocations = loadSessionRevocations();
-		if (authEnabled() && (revocations.unavailable || !validSessionCookie(req, loadWebSecret(), Date.now(), revocations))) {
-			return fail({ success: false, error: "authentication required" }, revocations.unavailable ? 503 : 401);
+		if (authEnabled() && !isLocalDirectRequest(req)) {
+			const revocations = loadSessionRevocations();
+			if (revocations.unavailable || !validSessionCookie(req, loadWebSecret(), Date.now(), revocations)) {
+				return fail({ success: false, error: "authentication required" }, revocations.unavailable ? 503 : 401);
+			}
 		}
 		const query = new URL(req.url).searchParams;
 		const file = await openWorkspaceFile(query.get("cwd"), query.get("path"));

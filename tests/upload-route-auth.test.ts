@@ -13,14 +13,20 @@ import { POST } from "@/app/api/files/upload/route";
 
 afterEach(() => vi.unstubAllEnvs());
 
-const upload = () => POST(new Request("http://127.0.0.1/api/files/upload?name=a.txt", {
-	method: "POST", headers: { "content-length": "1", "x-upload-size": "1" }, body: "a",
+const upload = (headers: Record<string, string> = {}) => POST(new Request("http://127.0.0.1/api/files/upload?name=a.txt", {
+	method: "POST", headers: { "content-length": "1", "x-upload-size": "1", ...headers }, body: "a",
 }));
 
-it("answers 503 when session revocations cannot be read, and 401 for a missing cookie", async () => {
+it("answers 503 when session revocations cannot be read, and 401 for a missing cookie on remote requests; skips cookie check on local direct loopback", async () => {
 	vi.stubEnv("PI_WEB_AUTH", "1");
+	vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
 	revocations.unavailable = true;
-	expect((await upload()).status).toBe(503);
+	expect((await upload({ "x-piweb-remote": "1" })).status).toBe(503);
 	revocations.unavailable = false;
-	expect((await upload()).status).toBe(401);
+	expect((await upload({ "x-piweb-remote": "1" })).status).toBe(401);
+
+	const localBadSize = await POST(new Request("http://127.0.0.1/api/files/upload?name=a.txt", {
+		method: "POST", headers: { "x-upload-size": "0" }, body: "",
+	}));
+	expect(localBadSize.status).toBe(400);
 });

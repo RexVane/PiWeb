@@ -444,7 +444,7 @@ async function listenLan(port: number, host: string, targetPort: number): Promis
 	const styled = remotePluginEnabled();
 	const server = createMobileProxy({
 		targetPort,
-		admitRequest: createRequestGuard({ env: process.env }),
+		admitRequest: createRequestGuard({ env: process.env, allowLocalDirect: false }),
 		// 关掉插件就不注入：仍是同一个端口、同一套转发，只是页面上不再有手机排版补丁
 		css: styled ? MOBILE_FIT_CSS : null,
 		js: styled ? MOBILE_FIT_JS : null,

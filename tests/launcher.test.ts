@@ -4,7 +4,7 @@ import path from "node:path";
 import http, { type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyProxyEnv, browserLaunchSpec, createLaunchPlan, isLoopback, isPiWebRunning, localUrl, nodeSupportsEnvProxy, parseLauncherArgs, probePort, readHttpProxySetting, readLaunchToken, RESTART_EXIT_CODE, runLauncher, tokenLoginUrl, warmFirstPaint, FIRST_PAINT_ROUTES } from "../scripts/launcher.mjs";
+import { applyProxyEnv, browserLaunchSpec, createLaunchPlan, isLoopback, isPiWebRunning, localUrl, nodeSupportsEnvProxy, parseLauncherArgs, probePort, readHttpProxySetting, readLaunchToken, RESTART_EXIT_CODE, runLauncher, tokenLoginUrl, UPDATE_AND_RESTART_EXIT_CODE, warmFirstPaint, FIRST_PAINT_ROUTES } from "../scripts/launcher.mjs";
 import { runDev } from "../scripts/dev.mjs";
 import { resolveBuildOutput, selectProductionBuild } from "../scripts/build-output.mjs";
 import { recycleFixture } from "./fixtures/recycle";
@@ -659,5 +659,89 @@ describe("proxy environment for the server process", () => {
 		expect(spawned[1].PI_WEB_LAUNCH_TOKEN).toBe(spawned[0].PI_WEB_LAUNCH_TOKEN);
 		expect(openBrowser).toHaveBeenCalledTimes(1);
 		expect(logs.some((line) => line.includes("正在自动重启服务"))).toBe(true);
+	});
+
+	it("runs deferred npm global update outside package root on UPDATE_AND_RESTART_EXIT_CODE and restarts without reopening browser", async () => {
+		const root = await installation();
+		await productionBuild(root);
+		const spawned: Array<Record<string, string | undefined>> = [];
+		const openBrowser = vi.fn(async () => {});
+		const logs: string[] = [];
+		let count = 0;
+		const spawn = vi.fn((_command: string, _args: string[], options: { env?: Record<string, string | undefined> }) => {
+			count += 1;
+			spawned.push(options.env ?? {});
+			const child = Object.assign(new EventEmitter(), { kill: vi.fn(() => true) });
+			const exitCode = count === 1 ? UPDATE_AND_RESTART_EXIT_CODE : 0;
+			setTimeout(() => child.emit("exit", exitCode), 30);
+			return child;
+		});
+		const runCommand = vi.fn(async () => "");
+		const code = await runLauncher({
+			root,
+			args: [],
+			env: {},
+			dependencies: {
+				spawn,
+				runCommand,
+				probePort: vi.fn<typeof probePort>(async () => "free"),
+				isPiWebRunning: vi.fn(async () => true),
+				warmFirstPaint: vi.fn(async () => true),
+				readCurrentLaunchToken: vi.fn(async () => "tok_abcdefghijklmnop"),
+				openBrowser,
+				log: (message: string) => logs.push(message),
+			},
+		});
+		expect(code).toBe(0);
+		expect(spawn).toHaveBeenCalledTimes(2);
+		expect(runCommand).toHaveBeenCalledTimes(1);
+		expect(runCommand).toHaveBeenCalledWith(
+			"npm",
+			expect.arrayContaining(["install", "-g", "@rexvane/piweb@latest", "--ignore-scripts"]),
+			expect.objectContaining({ cwd: os.tmpdir() }),
+		);
+		expect(spawned[1].PIWEB_DEFERRED_UPDATE_ERROR).toBeUndefined();
+		expect(openBrowser).toHaveBeenCalledTimes(1);
+		expect(logs.some((line) => line.includes("新版安装完成，正在自动重启服务"))).toBe(true);
+	});
+
+	it("recovers existing service and passes sanitized PIWEB_DEFERRED_UPDATE_ERROR once when deferred update fails", async () => {
+		const root = await installation();
+		await productionBuild(root);
+		const spawned: Array<Record<string, string | undefined>> = [];
+		const warnings: string[] = [];
+		let count = 0;
+		const spawn = vi.fn((_command: string, _args: string[], options: { env?: Record<string, string | undefined> }) => {
+			count += 1;
+			spawned.push(options.env ?? {});
+			const child = Object.assign(new EventEmitter(), { kill: vi.fn(() => true) });
+			const exitCode = count === 1 ? UPDATE_AND_RESTART_EXIT_CODE : count === 2 ? RESTART_EXIT_CODE : 0;
+			setTimeout(() => child.emit("exit", exitCode), 30);
+			return child;
+		});
+		const runCommand = vi.fn(async () => {
+			throw Object.assign(new Error("EBUSY: resource busy or locked C:\\secret\\path"), { code: "EBUSY" });
+		});
+		const code = await runLauncher({
+			root,
+			args: ["--no-open"],
+			env: {},
+			dependencies: {
+				spawn,
+				runCommand,
+				probePort: vi.fn<typeof probePort>(async () => "free"),
+				isPiWebRunning: vi.fn(async () => true),
+				warmFirstPaint: vi.fn(async () => true),
+				readCurrentLaunchToken: vi.fn(async () => "tok_abcdefghijklmnop"),
+				warn: (message: string) => warnings.push(message),
+			},
+		});
+		expect(code).toBe(0);
+		expect(spawn).toHaveBeenCalledTimes(3);
+		expect(spawned[0].PIWEB_DEFERRED_UPDATE_ERROR).toBeUndefined();
+		expect(spawned[1].PIWEB_DEFERRED_UPDATE_ERROR).toContain("安装目录正被其他程序占用");
+		expect(spawned[1].PIWEB_DEFERRED_UPDATE_ERROR).not.toContain("C:\\secret\\path");
+		expect(spawned[2].PIWEB_DEFERRED_UPDATE_ERROR).toBeUndefined();
+		expect(warnings.some((line) => line.includes("后台安装新版失败"))).toBe(true);
 	});
 });

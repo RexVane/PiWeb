@@ -150,4 +150,35 @@ describe("更新提示条", () => {
 		expect(await screen.findByText("正在重启 PiWeb")).toBeTruthy();
 		await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 4000 });
 	});
+
+	it("deferredUpdate=true 时保持更新中状态等待后台重装与新实例就绪后刷新页面，并展示恢复失败原因", async () => {
+		let pollCount = 0;
+		const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+			if (url !== "/api/update") throw new Error(`unexpected URL ${url}`);
+			if (!init?.method || init.method === "GET") {
+				pollCount += 1;
+				if (pollCount === 1) return reply(200, { success: true, data: { startId: "start-1", results: { piweb: PIWEB } } });
+				if (pollCount === 2) throw new Error("restarting");
+				return reply(200, { success: true, data: { startId: "start-2", results: {} } });
+			}
+			return reply(200, { success: true, data: { version: "0.3.20", needsRestart: true, deferredUpdate: true, restarting: true } });
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		const reload = vi.fn();
+		render(<UpdateNotice />);
+		await screen.findByTestId("update-notice");
+		expect(await runUpdate("piweb", { reload })).toBe(true);
+		expect(await screen.findByText("正在更新…")).toBeTruthy();
+		await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 4000 });
+
+		cleanup();
+		resetUpdates();
+		vi.stubGlobal("fetch", vi.fn(async () => reply(200, {
+			success: true,
+			data: { startId: "start-3", results: { piweb: PIWEB }, deferredUpdateError: "安装目录正被其他程序占用，已恢复原服务" },
+		})));
+		render(<UpdateNotice />);
+		const recovered = await screen.findByTestId("update-notice");
+		expect(recovered.textContent).toContain("安装目录正被其他程序占用，已恢复原服务");
+	});
 });

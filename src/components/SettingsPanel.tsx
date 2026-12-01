@@ -5,7 +5,7 @@
  * 三节：General / Models / 远程连接。
  */
 import { useCallback, useId, useRef, useState } from "react";
-import { IconCloseOutline14, IconDownloadOutline16, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
+import { IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
 import { RemoteSection } from "@/components/RemoteSection";
 import { useI18n } from "@/i18n";
 import { useDialog } from "@/hooks/useDialog";
@@ -101,9 +101,6 @@ export function SettingsPanel({
 				<div className="flex min-w-0 flex-1 flex-col">
 					<div className="flex items-center gap-2 px-6 py-3.5">
 						<div className="flex-1" />
-						<button className="btn-outline" style={{ height: "max(32px, calc(32px + var(--dsh-content-font-delta)))", fontSize: "var(--dsh-ui-font-sm)" }} onClick={() => window.open("/api/config", "_blank")}>
-							<IconDownloadOutline16 size={14} /> {t.openConfigFile}
-						</button>
 						<button type="button" className="icon-btn" aria-label={t.close} onClick={onClose}>
 							<IconCloseOutline14 size={15} />
 						</button>

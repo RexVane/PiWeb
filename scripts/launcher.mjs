@@ -6,13 +6,13 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { acquireFileLock } from "./file-lock.mjs";
-import { terminateProcessTreeGracefully } from "./process-runner.mjs";
-import { assertInstallation, selectProductionBuild } from "./build-output.mjs";
+import { runCommand, terminateProcessTreeGracefully } from "./process-runner.mjs";
+import { assertInstallation, readProductionBuild, selectProductionBuild } from "./build-output.mjs";
 import { ensureInstallBuild, isProductionOnlyInstall } from "./install-build.mjs";
 import { readSystemProxy } from "./system-proxy.mjs";
 import { launchTokenIpcPath, launchIpcProof, validLaunchIpcProof } from "./web-auth-protocol.mjs";
 import { lockChildEnvironment } from "./lock-child-env.mjs";
-import { readHttpProxySetting } from "./update-environment.mjs";
+import { isolatedCommandEnv, OFFICIAL_REGISTRY_ARGS, readHttpProxySetting } from "./update-environment.mjs";
 import { applyProxyEnv, nodeSupportsEnvProxy } from "./proxy-env.mjs";
 export { readHttpProxySetting } from "./update-environment.mjs";
 export { applyProxyEnv, nodeSupportsEnvProxy } from "./proxy-env.mjs";
@@ -21,6 +21,8 @@ export { isMainModule } from "./entrypoint.mjs";
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 服务更新后请求启动器自动重启的约定退出码（与 src/app/api/update/route.ts 保持一致） */
 export const RESTART_EXIT_CODE = 75;
+/** Windows npm 全局安装：子进程先退出释放目录占用，再由启动器在包目录外安装并重启 */
+export const UPDATE_AND_RESTART_EXIT_CODE = 76;
 
 /** @typedef {Record<string, string | undefined>} Environment */
 /** @typedef {{port: number, hostname: string, publicUrl: string | null, noOpen: boolean, isDev: boolean, help: boolean}} ParsedOptions */
@@ -34,8 +36,47 @@ export const RESTART_EXIT_CODE = 75;
  * isPiWebRunning?: typeof isPiWebRunning, openBrowser?: (url: string) => Promise<void>,
  * warmFirstPaint?: typeof warmFirstPaint, readCurrentLaunchToken?: typeof readCurrentLaunchToken,
  * readHttpProxySetting?: typeof readHttpProxySetting, readSystemProxy?: typeof readSystemProxy, warn?: (message: string) => void,
+ * runCommand?: typeof runCommand,
  * spawn?: (command: string, args: string[], options: import('node:child_process').SpawnOptions) => LauncherChild}} [dependencies]
  */
+
+function isPathInsideOrEqual(targetPath, rootPath) {
+	try {
+		const target = fs.realpathSync(targetPath);
+		const base = fs.realpathSync(rootPath);
+		const relative = path.relative(base, target);
+		return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+	} catch {
+		return false;
+	}
+}
+
+function deferredUpdateCommandEnv(env, readProxy) {
+	const commandEnv = isolatedCommandEnv(env);
+	const proxy = readProxy(env);
+	if (proxy === "direct") {
+		delete commandEnv.http_proxy;
+		delete commandEnv.HTTP_PROXY;
+		delete commandEnv.https_proxy;
+		delete commandEnv.HTTPS_PROXY;
+	} else if (proxy) {
+		const parsed = new URL(proxy);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("更新所用的代理地址必须是 HTTP 或 HTTPS。");
+		commandEnv.http_proxy = commandEnv.HTTP_PROXY = commandEnv.https_proxy = commandEnv.HTTPS_PROXY = proxy;
+	}
+	return commandEnv;
+}
+
+function safeDeferredUpdateErrorMessage(error) {
+	const text = error instanceof Error ? `${error.message} ${"code" in error ? String(error.code ?? "") : ""}` : String(error);
+	if (/EBUSY|ENOTEMPTY/i.test(text)) {
+		return "安装目录正被其他程序占用，已恢复原服务；请关闭占用目录的终端或文件管理器后重试，或手动运行 npm install -g @rexvane/piweb@latest。";
+	}
+	if (/EACCES|EPERM/i.test(text)) {
+		return "没有写入全局 npm 目录的权限，已恢复原服务；请手动运行 npm install -g @rexvane/piweb@latest。";
+	}
+	return "后台自动安装新版失败，已恢复原服务；请检查网络后重试，或手动运行 npm install -g @rexvane/piweb@latest。";
+}
 
 export function isLoopback(hostname) {
 	const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -242,6 +283,7 @@ export function createLaunchPlan(root, options, env = process.env) {
 	const childEnv = {
 		...env,
 		PI_WEB_ROOT: installation,
+		PI_WEB_LISTEN_HOST: options.hostname,
 		PYTHONUTF8: env.PYTHONUTF8 ?? "1",
 		PYTHONIOENCODING: env.PYTHONIOENCODING ?? "utf-8",
 	};
@@ -251,7 +293,12 @@ export function createLaunchPlan(root, options, env = process.env) {
 	// 显式关闭仍留给已有部署，远程入口会继续拒绝无认证运行。
 	if (!String(childEnv.PI_WEB_AUTH ?? "").trim()) childEnv.PI_WEB_AUTH = "1";
 	// 反代会把外部主机名原样转给后端，不进白名单会被判 untrusted host。
-	if (publicUrl) childEnv.PI_WEB_TRUSTED_HOSTS = mergeHostnames(childEnv.PI_WEB_TRUSTED_HOSTS, new URL(publicUrl).hostname.toLowerCase());
+	if (publicUrl) {
+		childEnv.PI_WEB_PUBLIC_URL = publicUrl;
+		childEnv.PI_WEB_TRUSTED_HOSTS = mergeHostnames(childEnv.PI_WEB_TRUSTED_HOSTS, new URL(publicUrl).hostname.toLowerCase());
+	} else {
+		delete childEnv.PI_WEB_PUBLIC_URL;
+	}
 	if (command === "start") childEnv.PIWEB_BUILD_DIR = build.buildDir;
 	else {
 		delete childEnv.PIWEB_BUILD_DIR;
@@ -523,7 +570,7 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 				if (proxy.supported) log(`[piweb] 模型请求走代理 ${redactProxy(proxy.proxy)}（来自${from}）`);
 				else warn(`[piweb] 配了代理（来自${from}），但 Node ${process.versions.node} 不支持按环境变量走代理，模型请求仍是直连。请升级到 Node 24 或 22.21 以上。`);
 			}
-			if (authOn) log("[piweb] 已启用启动令牌认证");
+			if (authOn) log(isLoopback(options.hostname) && !options.publicUrl ? "[piweb] 本地直连免认证；局域网与远程访问已启用启动令牌认证" : "[piweb] 已启用启动令牌认证");
 			if (!isLoopback(options.hostname)) {
 				for (const addresses of Object.values(os.networkInterfaces())) {
 					for (const address of addresses ?? []) {
@@ -546,6 +593,7 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 	let activeChild = null;
 	let rapidRestarts = 0;
 	let lastRestartAt = 0;
+	let pendingDeferredUpdateError = "";
 	const shutdown = () => {
 		if (stopping) return;
 		stopping = true;
@@ -568,6 +616,12 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 				plan = createLaunchPlan(root, options, env);
 				if (token) plan.env.PI_WEB_LAUNCH_TOKEN = token;
 				instanceLock?.updateMetadata({ port, hostname: options.hostname, root: plan.root });
+			}
+			if (pendingDeferredUpdateError) {
+				plan.env.PIWEB_DEFERRED_UPDATE_ERROR = pendingDeferredUpdateError;
+				pendingDeferredUpdateError = "";
+			} else {
+				delete plan.env.PIWEB_DEFERRED_UPDATE_ERROR;
 			}
 			prepareChildEnv(plan, isRestart);
 			const currentPlan = plan;
@@ -647,6 +701,29 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 
 			if (outcome === RESTART_EXIT_CODE && !stopping && currentPlan.command === "start") {
 				log("[piweb] 更新已完成，正在自动重启服务…");
+				continue;
+			}
+			if (outcome === UPDATE_AND_RESTART_EXIT_CODE && !stopping && currentPlan.command === "start") {
+				log("[piweb] 服务已停止，正在后台安装新版 PiWeb…");
+				try {
+					if (isPathInsideOrEqual(process.cwd(), currentPlan.root)) {
+						process.chdir(os.tmpdir());
+					}
+					const commandEnv = deferredUpdateCommandEnv(env, dependencies.readHttpProxySetting ?? readHttpProxySetting);
+					const runUpdateCommand = dependencies.runCommand ?? runCommand;
+					await runUpdateCommand(
+						"npm",
+						["install", "-g", "@rexvane/piweb@latest", "--no-audit", "--no-fund", "--ignore-scripts", ...OFFICIAL_REGISTRY_ARGS],
+						{ cwd: os.tmpdir(), env: commandEnv, timeoutMs: 600_000 },
+					);
+					assertInstallation(currentPlan.root);
+					readProductionBuild(currentPlan.root, ".next");
+					pendingDeferredUpdateError = "";
+					log("[piweb] 新版安装完成，正在自动重启服务…");
+				} catch (error) {
+					pendingDeferredUpdateError = safeDeferredUpdateErrorMessage(error);
+					warn(`[piweb] 后台安装新版失败，正在恢复原有服务：${error instanceof Error ? error.message : String(error)}`);
+				}
 				continue;
 			}
 			return stopping ? 1 : outcome;

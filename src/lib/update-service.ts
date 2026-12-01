@@ -5,6 +5,7 @@
  */
 import fs from "node:fs/promises";
 import { realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { installPiUpdate, PI_PACKAGE, prepareRelease } from "../../scripts/release.mjs";
 import { installPiRuntime } from "../../scripts/runtime/pi-packages.mjs";
@@ -37,6 +38,7 @@ export interface UpdateCheck {
 export interface UpdateResult {
 	version: string;
 	needsRestart: boolean;
+	deferredUpdate?: boolean;
 	buildDir: string;
 	buildId: string;
 }
@@ -105,6 +107,23 @@ export function canSelfUpdateNpmInstall(platform: NodeJS.Platform = process.plat
 	}
 }
 
+/**
+ * 在 Windows npm 全局安装下，若服务由启动器托管（PIWEB_RESTART_SUPPORTED=1），
+ * 可先退出子进程释放包目录 cwd，再由父启动器在目录外完成安装并自动重启。
+ */
+export function canDeferredLauncherNpmUpdate(
+	platform: NodeJS.Platform = process.platform,
+	installation?: string,
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return Boolean(
+		installation
+		&& isNpmInstall(installation)
+		&& !canSelfUpdateNpmInstall(platform, installation)
+		&& env.PIWEB_RESTART_SUPPORTED === "1",
+	);
+}
+
 /** The one command every install path documents, with the build it should fetch. */
 export const PIWEB_INSTALL_COMMAND = `npm install -g ${PIWEB_PACKAGE}@latest`;
 
@@ -158,7 +177,7 @@ export function createUpdateService({ root = APP_ROOT, run = runCommand, version
 			// npm 安装对着 registry（用户自己的 registry 配置）比版本，没有「落后几个提交」的概念。
 			const latest = exactRegistryVersion(await command("npm", ["view", PIWEB_PACKAGE, "version", ...OFFICIAL_REGISTRY_ARGS], 30_000));
 			if (!latest) throw new Error(`cannot read the published version of ${PIWEB_PACKAGE}`);
-			const selfUpdate = canSelfUpdateNpmInstall(platform, installation);
+			const selfUpdate = canSelfUpdateNpmInstall(platform, installation) || canDeferredLauncherNpmUpdate(platform, installation, env);
 			return { current: piWeb, latest, canUpdate: isNewer(latest, piWeb), selfUpdate, ...(selfUpdate ? {} : { command: PIWEB_INSTALL_COMMAND }) };
 		}
 		await command("git", ["fetch", "origin", "main", "--tags"], 30_000);
@@ -179,6 +198,14 @@ export function createUpdateService({ root = APP_ROOT, run = runCommand, version
 	 */
 	async function installFromRegistry(installation: string, assertIdle: () => Promise<void>): Promise<UpdateResult> {
 		if (!canSelfUpdateNpmInstall(platform, installation)) {
+			if (canDeferredLauncherNpmUpdate(platform, installation, env)) {
+				await assertIdle();
+				const latest = exactRegistryVersion(
+					await run("npm", ["view", `${PIWEB_PACKAGE}@latest`, "version", ...OFFICIAL_REGISTRY_ARGS], { cwd: os.tmpdir(), env: currentCommandEnv(), timeoutMs: 30_000 }),
+				);
+				await assertIdle();
+				return { version: latest, needsRestart: true, deferredUpdate: true, buildDir: ".next", buildId: "" };
+			}
 			// The UI shows this command instead of a button; keeping the check here means a
 			// stale page cannot start an install that is guaranteed to fail.
 			throw new Error(`This PiWeb cannot replace itself while serving. Stop piweb, then run: ${PIWEB_INSTALL_COMMAND}`);

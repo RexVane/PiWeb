@@ -104,6 +104,10 @@ export function loadUpdates(): Promise<void> {
 				if (targets[target].phase !== "idle" || !result || "error" in result) continue;
 				targets[target] = { ...targets[target], ...fromCheck(result) };
 			}
+			const deferredError = typeof json.data?.deferredUpdateError === "string" ? json.data.deferredUpdateError.trim() : "";
+			if (deferredError && targets.piweb.phase !== "updating" && targets.piweb.phase !== "restarting") {
+				targets.piweb = { ...targets.piweb, phase: "error", error: deferredError, busy: false };
+			}
 			state = { loaded: true, startId: json.data?.startId ?? null, targets };
 		} catch {
 			state = { ...state, loaded: true };
@@ -124,9 +128,14 @@ export async function checkUpdate(target: UpdateTarget): Promise<void> {
 
 const RESTART_POLL_MS = 500;
 const RESTART_WAIT_MS = 45_000;
+const DEFERRED_UPDATE_WAIT_MS = 600_000;
 
-async function waitForServerRestart(previousStartId: string | null, reload: () => void = () => window.location.reload()): Promise<boolean> {
-	const deadline = Date.now() + RESTART_WAIT_MS;
+async function waitForServerRestart(
+	previousStartId: string | null,
+	reload: () => void = () => window.location.reload(),
+	waitMs: number = RESTART_WAIT_MS,
+): Promise<boolean> {
+	const deadline = Date.now() + waitMs;
 	let sawDisconnect = false;
 	while (Date.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
@@ -158,10 +167,15 @@ export async function runUpdate(target: UpdateTarget, options?: { reload?: () =>
 		const data = await post(target, "update");
 		const nextVersion = data?.version || state.targets[target].latest;
 		if (data?.restarting) {
-			patch(target, { phase: "restarting", latest: nextVersion, command: "" });
-			void waitForServerRestart(previousStartId, options?.reload).then((reloaded) => {
-				if (!reloaded && state.targets[target].phase === "restarting") {
-					patch(target, { phase: "updated" });
+			const deferred = Boolean(data?.deferredUpdate);
+			patch(target, { phase: deferred ? "updating" : "restarting", latest: nextVersion, command: "" });
+			void waitForServerRestart(previousStartId, options?.reload, deferred ? DEFERRED_UPDATE_WAIT_MS : RESTART_WAIT_MS).then((reloaded) => {
+				if (reloaded) return;
+				const currentPhase = state.targets[target].phase;
+				if (currentPhase === "restarting" || currentPhase === "updating") {
+					patch(target, deferred
+						? { phase: "error", error: "后台更新等待超时，请检查终端日志后重试。", busy: false }
+						: { phase: "updated" });
 				}
 			});
 			return true;

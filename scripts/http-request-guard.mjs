@@ -14,6 +14,44 @@ export const MAX_UPLOAD_BODY_BYTES = 101 * 1024 * 1024;
 export const MAX_INFLIGHT_BYTES = 128 * 1024 * 1024;
 const MAX_JSON_INFLIGHT_BYTES = 48 * 1024 * 1024;
 const GUARDED = Symbol("piweb-request-guard");
+const PROXY_FORWARD_HEADERS = [
+	"x-piweb-remote",
+	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"x-forwarded-port",
+	"forwarded",
+	"x-real-ip",
+	"cf-connecting-ip",
+	"cf-ray",
+	"true-client-ip",
+	"via",
+];
+function isLoopbackHostName(hostname) {
+	const host = String(hostname ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+	if (host === "localhost" || host.endsWith(".localhost")) return true;
+	return host === "::1" || host === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+function isLoopbackRemoteAddress(addr) {
+	if (typeof addr !== "string" || !addr) return false;
+	const normalized = addr.trim().toLowerCase().replace(/^\[|\]$/g, "");
+	const stripped = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
+	return stripped === "::1" || stripped === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/.test(stripped);
+}
+function isLocalDirectNodeRequest(req, authority, env) {
+	if (String(env.PI_WEB_REQUIRE_LOCAL_AUTH ?? "").trim() === "1") return false;
+	if (String(env.PI_WEB_PUBLIC_URL ?? "").trim() !== "") return false;
+	const bindHost = String(env.PI_WEB_LISTEN_HOST ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1").trim();
+	if (!isLoopbackHostName(bindHost)) return false;
+	let hostname;
+	try { hostname = new URL(`http://${authority}`).hostname; } catch { return false; }
+	if (!isLoopbackHostName(hostname)) return false;
+	if (!isLoopbackRemoteAddress(req.socket?.remoteAddress)) return false;
+	for (const header of PROXY_FORWARD_HEADERS) {
+		if (req.headers?.[header] !== undefined) return false;
+	}
+	return true;
+}
 const authFiles = new Map();
 function readAuthFile(file, maximum) {
 	const stat = fs.statSync(file);
@@ -93,7 +131,7 @@ function reject(req, res, status, error) {
 	return false;
 }
 /** Injectable gate also supports isolated HTTP regression servers. */
-export function createRequestGuard({ env = process.env, maxBodyBytes = MAX_BODY_BYTES, maxUploadBodyBytes = MAX_UPLOAD_BODY_BYTES, maxInflightBytes = MAX_INFLIGHT_BYTES, bodyTimeoutMs = 15_000 } = {}) {
+export function createRequestGuard({ env = process.env, allowLocalDirect = false, maxBodyBytes = MAX_BODY_BYTES, maxUploadBodyBytes = MAX_UPLOAD_BODY_BYTES, maxInflightBytes = MAX_INFLIGHT_BYTES, bodyTimeoutMs = 15_000 } = {}) {
 	let reservedBytes = 0;
 	let jsonReservedBytes = 0;
 	let inflightUploads = 0;
@@ -116,7 +154,8 @@ export function createRequestGuard({ env = process.env, maxBodyBytes = MAX_BODY_
 		const publicRoute = pathname === "/api/web-auth" || pathname === "/login" || pathname === "/pair";
 		const uploadRoute = pathname === "/api/files/upload";
 		const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0 || !readOnly;
-		if (hasBody && !publicRoute && String(env.PI_WEB_AUTH ?? "1").trim() !== "0") {
+		const bypassLocalAuth = allowLocalDirect && isLocalDirectNodeRequest(req, authority, env);
+		if (hasBody && !publicRoute && !bypassLocalAuth && String(env.PI_WEB_AUTH ?? "1").trim() !== "0") {
 			const candidate = cookie(req.headers.cookie, cookieNameForAuthority(authority));
 			if (!candidate || candidate.length > 4096 || !candidate.startsWith("v1.")) return reject(req, res, 401, "authentication required");
 			let authorized = false;
@@ -174,7 +213,7 @@ export function installRequestGuard({ env = process.env, ...options } = {}) {
 	const port = Number(env.PIWEB_PORT);
 	if (!Number.isInteger(port) || port < 1) return;
 	http.Server.prototype[installed] = { port };
-	const admit = createRequestGuard({ env, ...options });
+	const admit = createRequestGuard({ env, allowLocalDirect: true, ...options });
 	for (const Server of [http.Server, https.Server]) {
 		const originalEmit = Server.prototype.emit;
 		Server.prototype.emit = function (event, ...args) {

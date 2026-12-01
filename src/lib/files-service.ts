@@ -836,7 +836,11 @@ export function parseUploadLength(value: string | null): number {
 	return size;
 }
 
-export async function saveUploadStream(name: unknown, stream: ReadableStream<Uint8Array> | null, expectedSize?: number): Promise<{ path: string; name: string; size: number }> {
+export async function saveUploadStream(
+	name: unknown,
+	stream: ReadableStream<Uint8Array> | null,
+	expectedSize?: number,
+): Promise<{ path: string; name: string; size: number }> {
 	if (typeof name !== "string" || !name.trim() || !stream) throw new BoundaryError("missing upload payload");
 	if (expectedSize !== undefined) parseUploadLength(String(expectedSize));
 	const { handle, target, safeName } = await openUniqueUpload(name);

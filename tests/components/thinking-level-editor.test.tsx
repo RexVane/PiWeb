@@ -54,7 +54,7 @@ function setup(pending = false) {
 it("removes per-model probe buttons and saves manual levels in the provider form", async () => {
 	const { posts } = setup();
 	await screen.findByText("Custom");
-	expect(within(screen.getByTestId("thinking-probe")).queryByRole("button")).toBeNull();
+	expect(screen.queryByTestId("thinking-probe")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "编辑" }));
 	fireEvent.click(screen.getByTitle(TRANSLATIONS.zh.capacityFields));
 	fireEvent.click(screen.getByRole("button", { name: "添加档位" })); // existing high means first unused is low

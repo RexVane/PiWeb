@@ -124,7 +124,8 @@ export function RemoteSection() {
 			const response = await fetch("/api/web-auth?scope=all", { method: "DELETE" });
 			const result = await response.json().catch(() => null);
 			if (!response.ok || !result?.success) throw new Error(result?.error ?? t.remoteFailed);
-			window.location.href = "/login";
+			if (result?.data?.localBypass) setRefresh((value) => value + 1);
+			else window.location.href = "/login";
 		} catch (failure) {
 			if (alive.current) setError(failure instanceof Error ? failure.message : t.remoteFailed);
 		}

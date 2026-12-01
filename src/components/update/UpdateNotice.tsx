@@ -39,7 +39,10 @@ export function UpdateNotice() {
 	}, []);
 
 	useEffect(() => {
-		if (offered === null && updates.loaded) setOffered(updates.targets.piweb.phase === "available" ? ["piweb"] : []);
+		if (offered === null && updates.loaded) {
+			const { phase, error } = updates.targets.piweb;
+			setOffered(phase === "available" || (phase === "error" && Boolean(error)) ? ["piweb"] : []);
+		}
 	}, [offered, updates]);
 
 	if (dismissed === undefined || !offered?.length || !updates.startId || dismissed === updates.startId) return null;

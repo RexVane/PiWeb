@@ -614,6 +614,14 @@ export function AppShell() {
 
 	// ---------- 会话操作 ----------
 	const snapshot = state.snapshot?.sessionPath && currentPath && samePath(state.snapshot.sessionPath, currentPath) ? state.snapshot : null;
+	const sessionContextWindow = useMemo(() => {
+		const fromUsage = snapshot?.contextUsage?.contextWindow;
+		if (typeof fromUsage === "number" && fromUsage > 0) return fromUsage;
+		const sm = snapshot?.model;
+		if (!sm) return null;
+		const fromCatalog = modelChoices.find((m) => m.provider === sm.provider && m.id === sm.id)?.contextWindow;
+		return typeof fromCatalog === "number" && fromCatalog > 0 ? fromCatalog : null;
+	}, [snapshot?.contextUsage?.contextWindow, snapshot?.model, modelChoices]);
 	const trajectoryRef = useRef(snapshot?.trajectory ?? []);
 	useEffect(() => {
 		trajectoryRef.current = snapshot?.trajectory ?? [];
@@ -1376,7 +1384,7 @@ export function AppShell() {
 											isStreaming={isStreaming}
 											contextPercent={snapshot?.contextUsage?.percent ?? null}
 											contextTokens={snapshot?.contextUsage?.tokens ?? null}
-											contextWindow={snapshot?.contextUsage?.contextWindow ?? null}
+											contextWindow={sessionContextWindow}
 											contextSource={composerContextSource}
 											// 首条消息由增量事件写入 state.messages，初次快照可能一直为空。
 											contextVisible={state.messages.length > 0}

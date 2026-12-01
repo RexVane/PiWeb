@@ -1177,12 +1177,9 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<
 				<ModelFieldAudit gaps={gaps} providerLabel={providerName} busy={auditBusy || customRevision === null} onSave={saveAuditFills} />
 			) : null}
 
-			{/* Server-side matching/probing does not block this page or require per-model buttons. */}
-			{Object.keys(custom.providers).length > 0 && <section className="flex flex-col gap-2 rounded-2xl p-4" style={{ border: "0.5px solid var(--dsw-border-l3)" }} data-testid="thinking-probe">
-				<div style={{ fontWeight: 600, fontSize: "var(--dsh-ui-font-135)" }}>{t.thinkingProbeTitle}</div>
-				<p style={{ margin: 0, color: "var(--dsw-label-caption)", fontSize: "var(--dsh-ui-font-xs)", lineHeight: 1.6 }}>{t.thinkingProbeDesc}</p>
-				{thinkingPending && <span role="status">{t.thinkingProbeProbing}</span>}
-			</section>}
+			{Object.keys(custom.providers).length > 0 && thinkingPending && (
+				<div role="status" style={{ fontSize: 12, color: "var(--dsw-label-caption)" }}>{t.thinkingProbeProbing}</div>
+			)}
 
 			{/* 两个添加按钮 */}
 			<div className="flex gap-3">

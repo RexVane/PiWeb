@@ -111,4 +111,26 @@ describe("startup update results", () => {
 		await POST(request({ target: "piweb", action: "update" }));
 		expect(mocks.markUpdated).toHaveBeenCalledWith("piweb", "2.0.0");
 	});
+
+	it("skips markUpdated for deferred launcher updates and exposes/clears deferredUpdateError", async () => {
+		const previousError = process.env.PIWEB_DEFERRED_UPDATE_ERROR;
+		try {
+			mocks.runUpdate.mockResolvedValueOnce({ version: "2.0.0", needsRestart: true, deferredUpdate: true, buildDir: ".next", buildId: "" });
+			const updateRes = await POST(request({ target: "piweb", action: "update" }));
+			expect(updateRes.status).toBe(200);
+			expect(await updateRes.json()).toMatchObject({ success: true, data: { version: "2.0.0", deferredUpdate: true } });
+			expect(mocks.markUpdated).not.toHaveBeenCalled();
+
+			process.env.PIWEB_DEFERRED_UPDATE_ERROR = "后台自动安装新版失败，已恢复原服务";
+			mocks.ensureStartupCheck.mockResolvedValue({ startId: "start-recovery", results: {} });
+			const getRes = await GET();
+			expect(await getRes.json()).toMatchObject({ success: true, data: { startId: "start-recovery", deferredUpdateError: "后台自动安装新版失败，已恢复原服务" } });
+
+			await POST(request({ target: "piweb", action: "check" }));
+			expect(process.env.PIWEB_DEFERRED_UPDATE_ERROR).toBeUndefined();
+		} finally {
+			if (previousError === undefined) delete process.env.PIWEB_DEFERRED_UPDATE_ERROR;
+			else process.env.PIWEB_DEFERRED_UPDATE_ERROR = previousError;
+		}
+	});
 });

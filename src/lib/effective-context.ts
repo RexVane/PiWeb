@@ -65,10 +65,33 @@ export interface ContextInspectItem {
 	turn?: number;
 }
 
+export interface EffectiveContextUsagePoint {
+	index: number;
+	tokens: number;
+	input: number;
+	cacheRead: number;
+	cacheWrite: number;
+	turn?: number;
+	timestamp?: number;
+}
+
+export interface EffectiveContextUsage {
+	lastUsage?: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+	};
+	measuredInputTokens?: number;
+	requestPoints: EffectiveContextUsagePoint[];
+	turns: number;
+}
+
 export interface EffectiveContextResponse {
 	cold: boolean;
 	categories: Record<ContextCategoryKey, ContextInspectItem[]>;
 	totals: Record<ContextCategoryKey, number>;
+	usage?: EffectiveContextUsage;
 }
 
 export const MAX_INSPECT_ITEM_CHARS = 512 * 1024;
@@ -147,6 +170,59 @@ function isSameEffectiveModel(message: Record<string, unknown>, currentModel?: E
 		&& (!currentModel.provider || !msgProvider || msgProvider === currentModel.provider)
 		&& (!currentModel.api || !msgApi || msgApi === currentModel.api)
 	);
+}
+
+interface EffectiveUsageAccumulator {
+	lastUsage?: EffectiveContextUsage["lastUsage"];
+	measuredInputTokens?: number;
+	requestPoints: EffectiveContextUsagePoint[];
+}
+
+function createUsageAccumulator(): EffectiveUsageAccumulator {
+	return { requestPoints: [] };
+}
+
+function nonNegativeNumber(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function recordAssistantUsage(
+	usageState: EffectiveUsageAccumulator,
+	rawUsage: unknown,
+	turn: number,
+	timestamp?: number,
+): void {
+	if (!rawUsage || typeof rawUsage !== "object") return;
+	const u = rawUsage as Record<string, unknown>;
+	const input = nonNegativeNumber(u.input);
+	const output = nonNegativeNumber(u.output);
+	const cacheRead = nonNegativeNumber(u.cacheRead);
+	const cacheWrite = nonNegativeNumber(u.cacheWrite);
+	const totalInput = input + cacheRead + cacheWrite;
+	if (totalInput > 0 || output > 0) {
+		usageState.lastUsage = { input, output, cacheRead, cacheWrite };
+	}
+	if (totalInput > 0) {
+		usageState.measuredInputTokens = totalInput;
+		usageState.requestPoints.push({
+			index: usageState.requestPoints.length + 1,
+			tokens: totalInput,
+			input,
+			cacheRead,
+			cacheWrite,
+			...(turn > 0 ? { turn } : {}),
+			...(timestamp !== undefined ? { timestamp } : {}),
+		});
+	}
+}
+
+function finalizeUsage(usageState: EffectiveUsageAccumulator, turns: number): EffectiveContextUsage {
+	return {
+		...(usageState.lastUsage ? { lastUsage: usageState.lastUsage } : {}),
+		...(usageState.measuredInputTokens !== undefined ? { measuredInputTokens: usageState.measuredInputTokens } : {}),
+		requestPoints: usageState.requestPoints,
+		turns,
+	};
 }
 
 /** 压缩状态行按完成时间显示，上下文从 SDK 保留的第一条消息算起。 */
@@ -444,6 +520,7 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 	}
 
 	let turn = 0;
+	const usageState = createUsageAccumulator();
 	for (let i = 0; i < messages.length; i += 1) {
 		const message = messages[i];
 		if (!message || typeof message !== "object") continue;
@@ -524,6 +601,9 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 
 		if (role === "assistant") {
 			if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+			if (message.stopReason !== "pending") {
+				recordAssistantUsage(usageState, message.usage, turn, timestamp);
+			}
 			const sameModel = isSameEffectiveModel(message, input.currentModel);
 			const parts = Array.isArray(message.content) ? message.content : [];
 			const textParts: string[] = [];
@@ -603,6 +683,7 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 		cold,
 		categories,
 		totals: computeTotals(categories),
+		usage: finalizeUsage(usageState, turn),
 	};
 }
 
@@ -615,7 +696,7 @@ export function extractClientEffectiveContext(
 	currentModel?: EffectiveModelRef | null,
 ): EffectiveContextResponse {
 	const categories = createEmptyCategories();
-	const { messages: active } = inContextMessages(messages);
+	const { messages: active, since } = inContextMessages(messages);
 
 	const toolCallMap = new Map<string, { name: string; argSummary?: string }>();
 	for (const message of active) {
@@ -647,10 +728,18 @@ export function extractClientEffectiveContext(
 	}
 
 	let turn = 0;
+	const usageState = createUsageAccumulator();
 	for (let i = 0; i < active.length; i += 1) {
 		const message = active[i];
 		if (message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")) {
 			continue;
+		}
+		if (
+			message.role === "assistant"
+			&& message.stopReason !== "pending"
+			&& (since === undefined || (message.timestamp ?? 0) >= since)
+		) {
+			recordAssistantUsage(usageState, message.usage, turn, message.timestamp);
 		}
 		const sameModel = message.role !== "assistant" || isSameEffectiveModel(message as unknown as Record<string, unknown>, currentModel);
 		if (message.role === "bashExecution") {
@@ -766,5 +855,6 @@ export function extractClientEffectiveContext(
 		cold: false,
 		categories,
 		totals: computeTotals(categories),
+		usage: finalizeUsage(usageState, turn),
 	};
 }

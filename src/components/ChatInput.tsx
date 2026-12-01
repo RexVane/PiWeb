@@ -13,6 +13,7 @@ import {
 	IconEditOutline16,
 	IconFileOutline16,
 	IconFolderClose16,
+	IconPlusOutline16,
 	IconSendArrowUp14,
 	IconSkillOutline16,
 	IconStopFill16,
@@ -212,6 +213,7 @@ export function ChatInput({
 	const [refsExpanded, setRefsExpanded] = useState(false);
 	const dragDepth = useRef(0);
 	const [modelOpen, setModelOpen] = useState(false);
+	const fileInputRef = useRef<HTMLInputElement>(null);
 	const [cmdIdx, setCmdIdx] = useState(0);
 	const [cmdDismissed, setCmdDismissed] = useState(false);
 	const [commandCaret, setCommandCaret] = useState<number | null>(currentDraft.text.length);
@@ -1067,7 +1069,7 @@ export function ChatInput({
 					/>
 				</div>
 
-				{/* 模型控制条常驻输入框；图片通过拖放或粘贴添加。 */}
+				{/* 模型控制条常驻输入框；左侧 ＋ 提供附件上传与快捷触发。 */}
 				<div
 					className="flex items-center gap-2"
 					style={{
@@ -1079,7 +1081,28 @@ export function ChatInput({
 						containerType: "inline-size",
 					}}
 				>
-					{/* 命令菜单通过输入 / 触发（dsh 同款），不再提供 ＋ 启动按钮 */}
+					<div className="relative flex items-center">
+						<input
+							ref={fileInputRef}
+							type="file"
+							multiple
+							className="hidden"
+							onChange={(e) => {
+								if (e.target.files?.length) void pickFiles(e.target.files);
+								e.target.value = "";
+							}}
+						/>
+						<button
+							type="button"
+							className="pw-composer-plus-btn"
+							disabled={disabled}
+							title={t.composerUploadFiles}
+							aria-label={t.composerUploadFiles}
+							onClick={() => fileInputRef.current?.click()}
+						>
+							<IconPlusOutline16 size={16} />
+						</button>
+					</div>
 					<div className="flex-1" />
 
 					{/* 模型芯片（右组，dsh 分组菜单；/model 命令可受控打开） */}

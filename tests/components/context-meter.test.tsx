@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * 上下文圆环弹窗：冷会话也列出 Memory / Skills / Buffer 等能算的分项，并给「现在统计」；
- * 点了之后等新分项（不再是冷的）到来，System Prompt 与工具定义补齐、提示消失。
+ * 上下文圆环与 Magpie 上下文分布检查器：
+ * 点圆环直接打开 Magpie 详情窗；头部直接展示并内嵌修改上下文窗口大小；
+ * 支持冷会话统计、压缩后估算、图/华夫格切换、非遮挡悬停提示、默认折叠详情与实时刷新。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -13,30 +14,24 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** 精度与归一化（#064 调研）：百分比两位小数；分项之和 = 头部真实用量 */
 const USAGE_LABEL = "12.00% 上下文估算";
 
 const COLD: ContextBreakdown = { systemPrompt: 0, systemTools: 0, customTools: 0, memory: 1200, skills: 300, compacted: 0, autoCompactBuffer: 16384, cold: true, characters: { systemPrompt: 0, systemTools: 0, customTools: 0, memory: 4800, skills: 1200, compacted: 0 } };
 const WARM: ContextBreakdown = { systemPrompt: 2500, systemTools: 4100, customTools: 900, memory: 1200, skills: 310, compacted: 0, autoCompactBuffer: 16384, characters: { systemPrompt: 10000, systemTools: 16400, customTools: 3600, memory: 4800, skills: 1240, compacted: 0 } };
 const MESSAGES = [{ role: "user", content: [{ type: "text", text: "hello there, please look at the project" }] }];
 
-const segmentWidth = (bar: HTMLElement, key: string) => Number.parseFloat((bar.querySelector(`[data-segment="${key}"]`) as HTMLElement).style.width);
-/** 分段宽度（不含预留那一段） */
-const typeWidths = (bar: HTMLElement) => [...bar.querySelectorAll("[data-segment]")].filter((el) => el.getAttribute("data-segment") !== "reserved")
-	.map((el) => Number.parseFloat((el as HTMLElement).style.width));
-
 function meter(breakdown: ContextBreakdown, loadFull?: () => unknown) {
 	return <ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, messages: MESSAGES, breakdown, loadFull }} />;
 }
 
-describe("上下文圆环弹窗", () => {
-	it("冷会话列出能算的分项，点「现在统计」后等新分项补齐", async () => {
+describe("上下文圆环直接打开 Magpie 检查器", () => {
+	it("冷会话打开后显示提示与「现在统计」，补齐热分项后提示消失", async () => {
 		const loadFull = vi.fn(async () => ({ success: true }));
 		const view = render(meter(COLD, loadFull));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 
-		for (const label of ["Memory（AGENTS.md）", "Skills", "Auto-Compact Buffer", "User Messages", "Free Space"]) expect(screen.getByText(label)).toBeTruthy();
-		expect(screen.queryByText("System Prompt")).toBeNull();
+		expect(screen.getByTestId("context-inspector-modal")).toBeTruthy();
+		expect(screen.queryByTestId("context-bar")).toBeNull();
 		expect(screen.getByText(/会话还没启动/)).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "现在统计" }));
@@ -44,7 +39,6 @@ describe("上下文圆环弹窗", () => {
 		expect((screen.getByRole("button", { name: "统计中…" }) as HTMLButtonElement).disabled).toBe(true);
 
 		view.rerender(meter(WARM, loadFull));
-		for (const label of ["System Prompt", "System Tools", "Custom Tools", "Memory（AGENTS.md）", "Skills"]) expect(screen.getByText(label)).toBeTruthy();
 		expect(screen.queryByText(/会话还没启动/)).toBeNull();
 		expect(screen.queryByRole("button", { name: /统计/ })).toBeNull();
 	});
@@ -57,145 +51,59 @@ describe("上下文圆环弹窗", () => {
 		expect(await screen.findByRole("button", { name: "现在统计" })).toBeTruthy();
 	});
 
-	it("弹窗打开前不读取消息，打开后才通过惰性 getter 取最新内容", () => {
+	it("打开弹窗前不读取消息，点圆环打开后才通过惰性 getter 取最新内容", () => {
 		const getMessages = vi.fn(() => MESSAGES);
 		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		expect(getMessages).toHaveBeenCalled();
-		expect(screen.getByText("User Messages")).toBeTruthy();
+		const modal = screen.getByTestId("context-inspector-modal");
+		const turnRow = modal.querySelector("button.pw-ctx-row");
+		expect(turnRow).toBeTruthy();
+		fireEvent.click(turnRow!);
+		fireEvent.click(modal.querySelector(".pw-ctx-detail-toggle") as HTMLElement);
+		expect(modal.textContent).toContain("hello there, please look at the project");
 	});
 
-	it("没有启动入口（不在会话里）就只列分项，不给按钮", () => {
+	it("没有启动入口（不在会话里）就只展示内容，不给统计按钮", () => {
 		render(meter(COLD));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByText("Skills")).toBeTruthy();
+		expect(screen.getByTestId("context-inspector-modal")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "现在统计" })).toBeNull();
 	});
 
-	it("Free Space 使用上下文估算与配置预留;分类保持实际字符数", () => {
-		// tokens 24000 / window 200000 / Auto-Compact Buffer 预留 16384
-		// → Free = 200000 − 24000 − 16384 = 159616 = 159.62K
-		// (头部 + 预留 + Free 精确等于窗口)
-		render(meter(WARM));
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByText("~159.62K tok")).toBeTruthy();
-		expect(screen.getByText("10.00K 字符")).toBeTruthy();
-		expect(screen.getByText("4.80K 字符")).toBeTruthy();
-		// #087:说明文字与「估算占比」两行都去掉了,分项列表改当进度条的图例
-
-		// 弹窗正文不再有估算那两行,也没有说明段落
-		const popover = screen.getByTestId("context-bar").parentElement as HTMLElement;
-		expect(popover.textContent).not.toContain("上下文估算");
-		expect(popover.textContent).not.toContain("内容分类");
-		expect(popover.textContent).not.toContain("按当前文本统计");
-	});
-
-	/**
-	 * 手机(390px)上弹窗右下角对齐圆环,而圆环离右边缘只有约 24px:
-	 * 固定 w-72(288px)会往左顶出屏幕(实测 390px 下 left=31、344px 下 left=-15)。
-	 * 屏幕窄于「弹窗宽 + 两侧留白」时必须自己收缩,否则左侧内容既看不到也滑不到。
-	 */
-	it("弹窗自己限制宽度,屏幕再窄也不会顶出左边", () => {
-		render(meter(WARM));
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		const popover = screen.getByTestId("context-bar").parentElement as HTMLElement;
-		expect(popover.className).toContain("w-72");
-		expect(popover.className).toContain("max-w-[calc(100vw-96px)]");
-		expect(popover.className).toContain("pw-context-popover");
-	});
-
-	/** 进度条 = 整扇窗口：已用那一截按各类字符比例分段（你问的「什么类型占多少」就在条上） */
-	it("进度条铺满整扇窗口：分段按字符比例、比例之和等于已用那一截", () => {
-		render(meter(WARM));
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		const bar = screen.getByTestId("context-bar") as HTMLElement;
-		// 没有 API 输入时基准退回 SDK 估算：24000 / 200000 = 12%
-		expect(typeWidths(bar).reduce((sum, w) => sum + w, 0)).toBeCloseTo(12, 6);
-		// 段宽比例 = 字符数比例（API 不给分类 token，只摊比例、不报每类 token 数）
-		expect(segmentWidth(bar, "builtin") / segmentWidth(bar, "system")).toBeCloseTo(16400 / 10000, 6);
-		// 预留单独一段：16384 / 200000 = 8.192%
-		expect(segmentWidth(bar, "reserved")).toBeCloseTo(8.192, 6);
-		expect(bar.querySelector('[data-segment="compacted"]')).toBeNull();
-	});
-
-	it("有 API 输入时，已用那一截按真实输入铺，不用 SDK 估算", () => {
-		// 1000 + 10000 + 734 = 11734 tok → 5.867%（SDK 估算是 12%）
-		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, breakdown: WARM, messages: [...MESSAGES,
-			{ role: "assistant", content: [], usage: { input: 1000, cacheRead: 10000, cacheWrite: 734, output: 250 }, stopReason: "stop" },
-		] }} />);
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(typeWidths(screen.getByTestId("context-bar") as HTMLElement).reduce((sum, w) => sum + w, 0)).toBeCloseTo(11734 / 200000 * 100, 6);
-	});
-
-	it("API 用量取最近一次有效回复，错误回复和正在生成的回复不能覆盖它", () => {
-		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, breakdown: WARM, messages: [
-			{ role: "assistant", content: [], usage: { input: 1234, cacheRead: 10000, cacheWrite: 500, output: 250 }, stopReason: "stop" },
-			{ role: "assistant", content: [], usage: { input: 999 }, stopReason: "error" },
-			{ role: "assistant", content: [], usage: { input: 888 }, stopReason: "pending" },
-		] }} />);
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByText("最近请求输入（API）")).toBeTruthy();
-		expect(screen.getByTitle("11734 tok").textContent).toBe("11.73K tok");
-	});
-
-	it("压缩提示按完成时间显示，上下文字符从第一条保留消息算起", () => {
-		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, breakdown: WARM, messages: [
-			{ role: "user", content: [{ type: "text", text: "x".repeat(5000) }], timestamp: 1 },
-			{ role: "assistant", content: [], usage: { input: 150000 }, stopReason: "stop", timestamp: 2 },
-			{ role: "user", id: "kept", content: [{ type: "text", text: "y".repeat(1200) }], timestamp: 3 },
-			{ role: "assistant", content: [], usage: { input: 90000 }, stopReason: "stop", timestamp: 4 },
-			{ role: "summary", summaryKind: "compaction", firstKeptEntryId: "kept", content: [], timestamp: 10 },
-			{ role: "assistant", content: [], usage: { input: 2000 }, stopReason: "stop", timestamp: 11 },
-		] }} />);
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByText("1.20K 字符")).toBeTruthy();
-		expect(screen.queryByText("6.20K 字符")).toBeNull();
-		expect(screen.getByTitle("2000 tok").textContent).toBe("2.00K tok");
-	});
-
-	it("压缩后未知真实用量时按字符/4估算圆环、进度条与 Free Space，普通未知会话保持未知", () => {
+	it("压缩后未知真实用量时按字符/4估算圆环与估算说明，普通未知会话保持未知", () => {
 		const COMPACTED: ContextBreakdown = { ...WARM, compacted: 800, characters: { ...WARM.characters!, compacted: 3200 } };
 		const postMessages = [
 			{ role: "user", content: [{ type: "text", text: "x".repeat(4000) }], timestamp: 1 },
 			{ role: "summary", summaryKind: "compaction", content: [], timestamp: 2 },
 			{ role: "user", content: [{ type: "text", text: "y".repeat(800) }], timestamp: 3 },
 		];
-		// charTotal = 10000 + 16400 + 3600 + 4800 + 1240 + 3200 + 800 = 40040
-		// ceil(40040 / 4) = 10010 tok → (10010 / 200000 * 100).toFixed(2) = "5.00%"
-		// Free Space = 200000 - 10010 - 16384 = 173606 = ~173.61K tok
 		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ systemChars: 0, messages: postMessages, breakdown: COMPACTED }} />);
 		const button = screen.getByTitle("5.00% 压缩后估算");
 		const ringCircles = button.querySelectorAll("circle");
 		expect(Number.parseFloat((ringCircles[1]?.getAttribute("stroke-dasharray") ?? "0").split(" ")[0])).toBeGreaterThan(0);
 		fireEvent.click(button);
-		expect(screen.getByText("压缩后估算（字符/4）")).toBeTruthy();
-		expect(screen.getByTitle("10010 tok").textContent).toBe("~10.01K tok");
-		expect(screen.getByText("Free Space").parentElement?.textContent).toBe("Free Space~173.61K tok");
-		const bar = screen.getByTestId("context-bar") as HTMLElement;
-		expect(typeWidths(bar).reduce((sum, w) => sum + w, 0)).toBeCloseTo(10010 / 200000 * 100, 6);
-		expect(segmentWidth(bar, "reserved")).toBeCloseTo(8.192, 6);
+		const modal = screen.getByTestId("context-inspector-modal");
+		expect(modal.textContent).toContain("10.01K");
 		expect(screen.getByText(/已压缩：真实 Token 用量将在下次对话回复后更新/)).toBeTruthy();
 
-		// 非压缩且未知用量的普通会话：保持「上下文用量未知」和 Free Space「—」，且未展开时不调用 getMessages
 		cleanup();
 		const getMessages = vi.fn(() => []);
 		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ systemChars: 0, getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle("上下文用量未知"));
-		expect(screen.getByText("Free Space").parentElement?.textContent).toBe("Free Space—");
 		expect(screen.queryByText(/已压缩：真实 Token 用量将在下次对话回复后更新/)).toBeNull();
 	});
 });
 
-/** 改上下文窗口（重做 PR #27）：精确数字输入，不用滑块；给内置原值对照，写明是全局配置 */
-describe("上下文圆环里改窗口", () => {
+describe("弹窗头部内联修改上下文窗口", () => {
 	const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
 
-	function stubModelsApi(save: (body: Record<string, unknown>) => { status?: number; payload: unknown }) {
+	function stubModelsApi(save: (body: Record<string, unknown>) => { status?: number; payload: unknown }, builtin: number | null = 200000) {
 		const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
 			const body = JSON.parse(String(init?.body));
-			if (body.action === "contextWindowInfo") return { ok: true, status: 200, json: async () => ({ success: true, data: { contextWindow: 200000, builtin: 200000 } }) };
+			if (body.action === "contextWindowInfo") return { ok: true, status: 200, json: async () => ({ success: true, data: { contextWindow: 200000, builtin } }) };
 			const { status = 200, payload } = save(body);
 			return { ok: status < 400, status, json: async () => payload };
 		});
@@ -207,19 +115,22 @@ describe("上下文圆环里改窗口", () => {
 	it("没有模型就不给修改入口", () => {
 		render(meter(WARM));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.queryByRole("button", { name: "修改" })).toBeNull();
+		const heading = screen.getByRole("heading", { name: "上下文窗口" });
+		expect(heading.parentElement?.textContent).toContain("200K");
+		expect(screen.queryByRole("button", { name: /修改/ })).toBeNull();
 	});
 
-	it("填精确值保存：给内置原值对照、填大了提醒、说明是全局配置；保存后圆环按新窗口重算", async () => {
+	it("在「上下文窗口」标题后直接显示数字与带框「修改」按钮，支持实时保存同步重算", async () => {
 		const fetchMock = stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }));
 		const view = render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByText("200,000")).toBeTruthy();
+		const heading = screen.getByRole("heading", { name: "上下文窗口" });
+		expect(heading.parentElement?.textContent).toContain("200K");
 
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		expect(input().value).toBe("200K");
 		expect(await screen.findByText("pi 内置目录：200,000")).toBeTruthy();
-		expect(screen.getByText(/全局配置（models.json）/)).toBeTruthy();
+		expect(screen.queryByText(/全局配置（models.json）/)).toBeNull();
 		expect(screen.queryByText(/比内置目录大/)).toBeNull();
 
 		fireEvent.change(input(), { target: { value: "1M" } });
@@ -228,39 +139,38 @@ describe("上下文圆环里改窗口", () => {
 
 		await waitFor(() => expect(screen.queryByRole("textbox", { name: "上下文窗口" })).toBeNull());
 		expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({ action: "setContextWindow", providerId: "anthropic", modelId: "claude-haiku-4-5", contextWindow: 1000000 });
-		// 冷会话等不到用量事件：先用回来的新值重算（24000 / 1000000 = 2.40%）
-		expect(screen.getByText("1,000,000")).toBeTruthy();
+		expect(screen.getByText("1M").getAttribute("title")).toBe("1,000,000");
+		expect(screen.getByRole("button", { name: "修改" })).toBeTruthy();
 		expect(screen.getByTitle("2.40% 上下文估算")).toBeTruthy();
 
-		// 快照 / 用量追上来后交还给 props
 		view.rerender(<ContextMeter percent={2.4} tokens={24000} contextWindow={1000000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
-		expect(screen.getByText("1,000,000")).toBeTruthy();
+		expect(screen.getByText("1M")).toBeTruthy();
 		view.rerender(<ContextMeter percent={20} tokens={24000} contextWindow={120000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
-		expect(screen.getByText("120,000")).toBeTruthy();
+		expect(screen.getByText("120K")).toBeTruthy();
 	});
 
 	it("保存后快照还没追上时先显示刚保存的值；props 变成别的值（别处改过）就以 props 为准", async () => {
 		stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }));
-		const meter = (contextWindow: number) => (
+		const renderMeter = (contextWindow: number) => (
 			<ContextMeter percent={12} tokens={24000} contextWindow={contextWindow} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />
 		);
-		const view = render(meter(200000));
+		const view = render(renderMeter(200000));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		fireEvent.change(input(), { target: { value: "1M" } });
 		fireEvent.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() => expect(screen.queryByRole("textbox", { name: "上下文窗口" })).toBeNull());
-		expect(screen.getByText("1,000,000")).toBeTruthy();
+		expect(screen.getByText("1M")).toBeTruthy();
 
-		view.rerender(meter(200000));
-		expect(screen.getByText("1,000,000")).toBeTruthy();
+		view.rerender(renderMeter(200000));
+		expect(screen.getByText("1M")).toBeTruthy();
 
-		view.rerender(meter(150000));
-		expect(screen.getByText("150,000")).toBeTruthy();
-		expect(screen.queryByText("1,000,000")).toBeNull();
+		view.rerender(renderMeter(150000));
+		expect(screen.getByText("150K")).toBeTruthy();
+		expect(screen.queryByText("1M")).toBeNull();
 	});
 
-	it("非法输入不能保存；「填入」用内置值；Esc 取消不发请求、不冒泡", async () => {
+	it("非法输入不能保存；「填入」用内置值；Esc 只取消编辑不关闭弹窗", async () => {
 		const save = vi.fn(() => ({ payload: { success: true, data: { contextWindow: 1, builtin: 200000 } } }));
 		const fetchMock = stubModelsApi(save);
 		const outer = vi.fn();
@@ -278,6 +188,7 @@ describe("上下文圆环里改窗口", () => {
 		expect(input().value).toBe("200K");
 
 		fireEvent.keyDown(input(), { key: "Escape" });
+		expect(screen.getByTestId("context-inspector-modal")).toBeTruthy();
 		expect(screen.queryByRole("textbox", { name: "上下文窗口" })).toBeNull();
 		expect(outer).not.toHaveBeenCalled();
 		expect(save).not.toHaveBeenCalled();
@@ -294,40 +205,79 @@ describe("上下文圆环里改窗口", () => {
 		expect(input().value).toBe("200K");
 		expect(screen.getByTitle("12.00% 上下文估算")).toBeTruthy();
 	});
+
+	it("contextWindow 为空时有模型仍显示无框「—」与带框「修改」按钮，且 token 单位不误显示成字符", async () => {
+		const fetchMock = stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }), null);
+		render(<ContextMeter percent={null} tokens={88740} contextWindow={null} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		fireEvent.click(screen.getByTitle("上下文用量未知"));
+
+		const heading = screen.getByRole("heading", { name: "上下文窗口" });
+		expect(heading.parentElement?.textContent).toContain("—");
+		const editBtn = screen.getByRole("button", { name: "修改" });
+		const bigStat = screen.getByTestId("context-inspector-modal").querySelector(".pw-ctx-big");
+		expect(bigStat?.textContent).toBe("88.74Ktoken");
+
+		fireEvent.click(editBtn);
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText(/填模型实际支持的上限/)).toBeNull();
+		expect(screen.queryByText(/全局配置（models.json）/)).toBeNull();
+		fireEvent.change(input(), { target: { value: "500K" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() => expect(screen.queryByRole("textbox", { name: "上下文窗口" })).toBeNull());
+		expect(screen.getByText("500K").getAttribute("title")).toBe("500,000");
+		expect(screen.getByRole("button", { name: "修改" })).toBeTruthy();
+		expect(bigStat?.textContent).toBe("88.74K/ 500.00K token");
+		expect(screen.getByTitle("17.75% 上下文估算")).toBeTruthy();
+	});
 });
 
-describe("点击颜色条与分类行查看真正有效上下文", () => {
-	it("弹窗优先采用服务端实时推送的 messageCharacters 有效字符口径", () => {
-		const withEffectiveMessages: ContextBreakdown = {
-			...WARM,
-			messageCharacters: { user: 1200, agentText: 4500, agentThinking: 0, agentToolCall: 300, toolOutput: 800 },
-		};
-		render(meter(withEffectiveMessages));
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		// 尽管 MESSAGES 只有 "hello there, please look at the project"（39 字符），弹窗应展示服务端权威有效字符数
-		expect(screen.getByText("1.20K 字符")).toBeTruthy();
-		expect(screen.getByText("4.50K 字符")).toBeTruthy();
-		expect(screen.queryByText("Agent Thinking")).toBeNull();
-	});
-
-	it("点击颜色条分段关闭小弹窗并打开对应分类的内容查看器（客户端回退），按 Esc 关闭", () => {
+describe("Magpie 上下文分布图、悬停定位与详情折叠", () => {
+	it("点击圆环直接以默认全部标签打开图模式查看器，悬停浮层不遮挡目标图块，两次 Esc 关闭", () => {
 		render(meter(WARM));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		const bar = screen.getByTestId("context-bar");
-		const userSeg = bar.querySelector('[data-segment="user"]') as HTMLElement;
-		fireEvent.click(userSeg);
 
-		// 小弹窗关闭，内容查看器打开并展示当前有效的用户消息
-		expect(screen.queryByTestId("context-bar")).toBeNull();
 		const modal = screen.getByTestId("context-inspector-modal");
-		expect(modal.textContent).toContain("User Messages");
+		expect(screen.getByTestId("context-treemap")).toBeTruthy();
+		expect(modal.textContent).not.toContain("实时同步");
+		expect(modal.textContent).not.toContain("列表模式");
+
+		// 悬停在第一个图块上：浮层默认用 translateY(-100%) 悬在上方 8px 处，避免挡住鼠标下的图块
+		const tile = modal.querySelector(".pw-ctx-tile") as HTMLElement;
+		fireEvent.mouseEnter(tile);
+		const tip = modal.querySelector(".pw-ctx-tip") as HTMLElement;
+		expect(tip).toBeTruthy();
+		expect(tip.style.transform).toBe("translateY(-100%)");
+		fireEvent.mouseLeave(modal.querySelector(".pw-ctx-map") as HTMLElement);
+		expect(modal.querySelector(".pw-ctx-tip")).toBeNull();
+
+		// 位于分布图底部的图块：下方不重叠分布图时自动改放在图块下方，避免向上盖住上方图块
+		const mapEl = modal.querySelector(".pw-ctx-map") as HTMLElement;
+		vi.spyOn(modal, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 1000, bottom: 820, width: 1000, height: 820, x: 0, y: 0, toJSON: () => {} } as DOMRect);
+		vi.spyOn(mapEl, "getBoundingClientRect").mockReturnValue({ left: 20, top: 200, right: 980, bottom: 520, width: 960, height: 320, x: 20, y: 200, toJSON: () => {} } as DOMRect);
+		vi.spyOn(tile, "getBoundingClientRect").mockReturnValue({ left: 600, top: 400, right: 760, bottom: 516, width: 160, height: 116, x: 600, y: 400, toJSON: () => {} } as DOMRect);
+		fireEvent.mouseEnter(tile);
+		const bottomTip = modal.querySelector(".pw-ctx-tip") as HTMLElement;
+		expect(bottomTip).toBeTruthy();
+		expect(bottomTip.style.transform).toBe("");
+		expect(bottomTip.style.top).toBe("524px");
+		fireEvent.mouseLeave(mapEl);
+		expect(modal.querySelector(".pw-ctx-tip")).toBeNull();
+
+		// 点击内容行打开详情浮层（默认折叠），可展开查看原文
+		fireEvent.click(modal.querySelector(".pw-ctx-row") as HTMLElement);
+		expect(modal.querySelector(".pw-ctx-inspector-pre")).toBeNull();
+		fireEvent.click(modal.querySelector(".pw-ctx-detail-toggle") as HTMLElement);
 		expect(modal.textContent).toContain("hello there, please look at the project");
 
+		// 第一次 Esc 回到图模式主视图，第二次 Esc 关闭弹窗
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.getByTestId("context-treemap")).toBeTruthy();
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(screen.queryByTestId("context-inspector-modal")).toBeNull();
 	});
 
-	it("点击分类行从 /api/sessions/<id>/context 拉取有效上下文，支持切换标签、复制与随 breakdown 实时刷新；分类按大小降序，明细按时间降序", async () => {
+	it("从 /api/sessions/<id>/context 拉取有效上下文，支持图/华夫格切换、悬停联动、默认折叠复制与随 breakdown 实时刷新", async () => {
 		const copySpy = vi.fn(async () => {});
 		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copySpy } });
 
@@ -378,42 +328,32 @@ describe("点击颜色条与分类行查看真正有效上下文", () => {
 			/>,
 		);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		fireEvent.click(screen.getByRole("button", { name: /System Prompt/ }));
 
 		const modal = await screen.findByTestId("context-inspector-modal");
-		expect(await screen.findByText("Effective system prompt v1")).toBeTruthy();
-		// 无搜索栏与排序切换按钮
-		expect(screen.queryByRole("searchbox")).toBeNull();
-		expect(screen.queryByRole("button", { name: /按顺序|按大小/ })).toBeNull();
+		expect(await screen.findByTestId("context-treemap")).toBeTruthy();
 
-		// 分类标签按大小降序排列（System Tools 120 > User Messages 27 > System Prompt 26 > Memory 19）
 		const tabLabels = [...modal.querySelectorAll('[role="tab"]')].map((el) => el.textContent ?? "");
-		expect(tabLabels[0]).toContain("System Tools");
-		expect(tabLabels[1]).toContain("User Messages");
-		expect(tabLabels[2]).toContain("System Prompt");
-		expect(tabLabels[3]).toContain("Memory");
+		expect(tabLabels).toEqual(["全部", "系统提示词", "工具", "文件", "工具结果", "会话内容"]);
 
-		// 复制有效内容
+		fireEvent.click(screen.getByRole("button", { name: "列表模式" }));
+		expect(screen.getByTestId("context-waffle")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "图模式" }));
+		expect(screen.getByTestId("context-treemap")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("tab", { name: "系统提示词" }));
+		const sysRows = [...modal.querySelectorAll(".pw-ctx-row")];
+		expect(sysRows.length).toBe(2);
+		fireEvent.click(sysRows[0] as HTMLElement);
+		expect(modal.querySelector(".pw-ctx-inspector-pre")).toBeNull();
+
 		fireEvent.click(screen.getByRole("button", { name: "复制" }));
 		await waitFor(() => expect(copySpy).toHaveBeenCalledWith("Effective system prompt v1"));
-		expect(await screen.findByText("已复制")).toBeTruthy();
+		fireEvent.click(modal.querySelector(".pw-ctx-detail-toggle") as HTMLElement);
+		expect(await screen.findByText("Effective system prompt v1")).toBeTruthy();
 
-		// 切换到 User Messages：条目按时间降序（第 3 轮 3000 > 第 2 轮 2000 > 第 1 轮 1000）
-		fireEvent.click(screen.getByRole("tab", { name: /User Messages/ }));
-		const itemHeads = [...modal.querySelectorAll(".pw-ctx-inspector-item-head")].map((el) => el.textContent ?? "");
-		expect(itemHeads.map((text) => text.slice(0, 3))).toEqual(["第 3", "第 2", "第 1"]);
+		fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+		expect(screen.getByTestId("context-treemap")).toBeTruthy();
 
-		// 切换到 System Tools：无时间戳的静态分类保留原注入顺序（ls 在 read 前面，不按 chars 排）
-		fireEvent.click(screen.getByRole("tab", { name: /System Tools/ }));
-		const toolHeads = [...modal.querySelectorAll(".pw-ctx-inspector-item-head")].map((el) => el.textContent ?? "");
-		expect(toolHeads[0]).toContain("ls");
-		expect(toolHeads[1]).toContain("read");
-
-		// 切换到 Memory 标签
-		fireEvent.click(screen.getByRole("tab", { name: /Memory/ }));
-		expect(await screen.findByText("Project memory rule")).toBeTruthy();
-
-		// 服务端推送新的 breakdown 时实时刷新弹窗内容
 		view.rerender(
 			<ContextMeter
 				percent={13}
@@ -423,10 +363,9 @@ describe("点击颜色条与分类行查看真正有效上下文", () => {
 			/>,
 		);
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-		expect(modal).toBeTruthy();
 	});
 
-	it("时间降序支持同时间戳按原顺序倒序排列，并保持客户端回退模式同样按时间降序", async () => {
+	it("详情内多条目默认折叠，点击展开全部后按时间降序排列", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => ({
 			ok: true,
 			status: 200,
@@ -444,9 +383,9 @@ describe("点击颜色条与分类行查看真正有效上下文", () => {
 						text: [],
 						thinking: [],
 						call: [
-							{ id: "call:0", category: "call", title: "grep", timestamp: 1000, turn: 1, content: "{}", chars: 50 },
-							{ id: "call:1", category: "call", title: "read", timestamp: 2000, turn: 1, content: "{}", chars: 10 },
-							{ id: "call:2", category: "call", title: "edit", timestamp: 2000, turn: 1, content: "{}", chars: 5 },
+							{ id: "call:0", category: "call", title: "bash", subtitle: "cmd1", timestamp: 1000, turn: 1, content: "{\"cmd\":1}", chars: 50 },
+							{ id: "call:1", category: "call", title: "bash", subtitle: "cmd2", timestamp: 2000, turn: 1, content: "{\"cmd\":2}", chars: 10 },
+							{ id: "call:2", category: "call", title: "bash", subtitle: "cmd3", timestamp: 2000, turn: 1, content: "{\"cmd\":3}", chars: 5 },
 						],
 						output: [],
 						compacted: [],
@@ -464,44 +403,18 @@ describe("点击颜色条与分类行查看真正有效上下文", () => {
 			/>,
 		);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		fireEvent.click(screen.getByRole("button", { name: /System Prompt/ }));
 		const modal = await screen.findByTestId("context-inspector-modal");
-		fireEvent.click(await screen.findByRole("tab", { name: /Agent Tool Call/ }));
-		const callHeads = [...modal.querySelectorAll(".pw-ctx-inspector-item-head")].map((el) => el.textContent ?? "");
-		expect(callHeads[0]).toContain("edit");
-		expect(callHeads[1]).toContain("read");
-		expect(callHeads[2]).toContain("grep");
-
-		// 客户端回退模式下（无 sessionId）同样按时间降序排列
-		cleanup();
-		render(
-			<ContextMeter
-				percent={12}
-				tokens={24000}
-				contextWindow={200000}
-				source={{
-					systemChars: 0,
-					breakdown: WARM,
-					messages: [
-						{ role: "user", content: [{ type: "text", text: "first longer prompt" }], timestamp: 100 },
-						{ role: "user", content: [{ type: "text", text: "second" }], timestamp: 200 },
-					],
-				}}
-			/>,
-		);
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		fireEvent.click(screen.getByRole("button", { name: /User Messages/ }));
-		const clientModal = screen.getByTestId("context-inspector-modal");
-		const clientHeads = [...clientModal.querySelectorAll(".pw-ctx-inspector-item-head")].map((el) => el.textContent ?? "");
-		expect(clientHeads[0]).toContain("second");
-		expect(clientHeads[1]).toContain("first longer prompt");
-	});
-
-	it("点击 Free Space 或 Auto-Compact Buffer 不会打开内容查看器", () => {
-		render(meter(WARM));
-		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		fireEvent.click(screen.getByText("Free Space"));
-		fireEvent.click(screen.getByText("Auto-Compact Buffer"));
-		expect(screen.queryByTestId("context-inspector-modal")).toBeNull();
+		const bashRow = await waitFor(() => {
+			const el = modal.querySelector("button.pw-ctx-row");
+			if (!el || !el.textContent?.includes("bash")) throw new Error("missing bash row");
+			return el;
+		});
+		fireEvent.click(bashRow);
+		expect(modal.querySelectorAll(".pw-ctx-inspector-pre")).toHaveLength(0);
+		fireEvent.click(screen.getByRole("button", { name: "展开全部" }));
+		const pres = [...modal.querySelectorAll(".pw-ctx-inspector-pre")].map((el) => el.textContent ?? "");
+		expect(pres).toEqual(["{\"cmd\":3}", "{\"cmd\":2}", "{\"cmd\":1}"]);
+		fireEvent.click(screen.getByRole("button", { name: "折叠全部" }));
+		expect(modal.querySelectorAll(".pw-ctx-inspector-pre")).toHaveLength(0);
 	});
 });

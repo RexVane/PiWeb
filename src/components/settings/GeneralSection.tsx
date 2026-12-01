@@ -14,7 +14,7 @@ import { useI18n } from "@/i18n";
 import { LANGUAGES, type Lang } from "@/lib/lang";
 import { applyPebrelTheme, DEFAULT_PEBREL_THEME, DEFAULT_THEME_MODE, loadPebrelTheme, loadThemeMode, type PebrelTheme, type ThemeMode } from "@/lib/theme";
 import type { PiSettings } from "@/lib/pi-settings";
-import { FontSizeStepper, Row, RowColumn, SelectOption } from "./SharedControls";
+import { FontSizeStepper, Row, SelectOption } from "./SharedControls";
 
 // ---------- General ----------
 
@@ -36,7 +36,7 @@ export function GeneralSection({
 	const notifyAttention = useAttentionNotifyPreferred() && notifySupport !== "unsupported";
 	const [piSettings, setPiSettings] = useState<PiSettings | null>(null);
 	const [versions, setVersions] = useState<{ piWeb: string; piEngine: string } | null>(null);
-	const [webAuth, setWebAuth] = useState<{ enabled: boolean; authenticated: boolean } | null>(null);
+	const [webAuth, setWebAuth] = useState<{ enabled: boolean; authenticated: boolean; localBypass?: boolean } | null>(null);
 	const [settingsLoading, setSettingsLoading] = useState(true);
 	const [settingsSaving, setSettingsSaving] = useState(false);
 	const [settingsError, setSettingsError] = useState<"load" | "save" | null>(null);
@@ -77,8 +77,13 @@ export function GeneralSection({
 		} else setPiSettings(null);
 		if (health.status === "fulfilled" && health.value?.piWeb) setVersions({ piWeb: health.value.piWeb, piEngine: health.value.piEngine });
 		else setVersions(null);
-		if (auth.status === "fulfilled" && typeof auth.value?.enabled === "boolean") setWebAuth({ enabled: auth.value.enabled, authenticated: auth.value.authenticated === true });
-		else setWebAuth(null);
+		if (auth.status === "fulfilled" && typeof auth.value?.enabled === "boolean") {
+			setWebAuth({
+				enabled: auth.value.enabled,
+				authenticated: auth.value.authenticated === true,
+				localBypass: auth.value.localBypass === true,
+			});
+		} else setWebAuth(null);
 		if ([ps, health].some((item) => item.status === "rejected")) setSettingsError("load");
 		setSettingsLoading(false);
 	};
@@ -209,15 +214,16 @@ export function GeneralSection({
 				onChange={(v) => setLang(v as Lang)}
 			/>
 			</Row>
-			<Row title={t.appearance}>
-				<SelectOption
-					label={t.appearance}
-					value={theme}
-					options={themes.map((th) => ({ value: th.id, label: th.label, dotColor: th.accent }))}
-					onChange={(v) => pickTheme(v as PebrelTheme)}
-				/>
-			</Row>
-			<RowColumn title={t.appearanceMode}>
+			<div role="group" aria-label={t.appearance} className="hairline-b flex min-w-0 flex-col gap-3 pb-5">
+				<div className="flex min-w-0 items-center justify-between gap-6">
+					<div style={{ fontSize: "var(--dsh-content-font-size)", fontWeight: 400 }}>{t.appearance}</div>
+					<SelectOption
+						label={t.appearance}
+						value={theme}
+						options={themes.map((th) => ({ value: th.id, label: th.label, dotColor: th.accent }))}
+						onChange={(v) => pickTheme(v as PebrelTheme)}
+					/>
+				</div>
 				<div className="flex w-full flex-wrap gap-2">
 					{([
 						{ id: "light", label: t.themeLight },
@@ -229,8 +235,8 @@ export function GeneralSection({
 							className="isx-card flex flex-col items-center justify-center gap-1"
 							style={{
 								flex: "1 1 120px",
-								padding: "16px 24px",
-								borderRadius: 20,
+								padding: "13px 20px",
+								borderRadius: 16,
 								background: themeMode === mode.id ? "var(--dsw-module-platform)" : "var(--dsw-bg-elevated)",
 								color: "var(--dsw-label-primary)",
 								fontSize: "var(--dsh-content-font-size)",
@@ -243,33 +249,112 @@ export function GeneralSection({
 						</button>
 					))}
 				</div>
-			</RowColumn>
-			<Row title={t.fontUiSize} desc={t.fontUiSizeDesc}>
-				<FontSizeStepper value={fontSize} onChange={pickFont} max={18} />
-			</Row>
-			<Row title={t.fontChatSize} desc={t.fontChatSizeDesc}>
-				<FontSizeStepper value={chatFontSize} onChange={pickChatFont} max={20} />
-			</Row>
-			<Row title={t.enterBehavior} desc={t.enterBehaviorDesc}>
-				<SelectOption
-				value={enterBehavior}
-				options={[
-					{ value: "steer", label: t.enterSteer },
-					{ value: "queue", label: t.enterQueue },
-				]}
-				onChange={(v) => pickEnter(v as EnterBehavior)}
-			/>
-			</Row>
-			<Row title={t.notifyAttention} desc={notifySupport === "unsupported" ? t.notifyAttentionUnsupported : !notifyAttention || notifySupport === "ok" ? t.notifyAttentionDesc : notifySupport === "blocked" ? t.notifyAttentionBlocked : t.notifyAttentionPending}>
+			</div>
+			<Row title={t.notifyAttention} desc={notifySupport === "unsupported" ? t.notifyAttentionUnsupported : notifySupport === "blocked" ? t.notifyAttentionBlocked : notifyAttention && notifySupport !== "ok" ? t.notifyAttentionPending : undefined}>
 				<button aria-label={t.notifyAttention} disabled={notifySupport === "unsupported"} className="liq-sw flex-none" data-on={notifyAttention ? "true" : undefined} role="switch" aria-checked={notifyAttention} onClick={() => void setAttentionNotify(!notifyAttention).then(setNotifySupport)}>
 					<span className="liq-thumb" />
 				</button>
 			</Row>
+			<Row title={t.autoRetry}>
+				<div className="flex items-center gap-2">
+					<button aria-label={t.autoRetry} disabled={!piSettings || settingsSaving} className="liq-sw flex-none" data-on={piSettings?.retry.enabled ? "true" : undefined} role="switch" aria-checked={piSettings?.retry.enabled ?? false} onClick={() => void patchPiSettings({ retry: { enabled: !piSettings?.retry.enabled } })}>
+						<span className="liq-thumb" />
+					</button>
+					<input
+						type="number"
+						min={0}
+						aria-label={t.maxRetries}
+						value={maxRetriesDraft}
+						disabled={!piSettings || settingsLoading || settingsSaving}
+						onChange={(event) => setMaxRetriesDraft(event.target.value)}
+						onBlur={() => void commitIntegerSetting("retry", "maxRetries", maxRetriesDraft, setMaxRetriesDraft, piSettings?.retry.maxRetries)}
+						onKeyDown={(event) => { if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === "Enter") event.currentTarget.blur(); }}
+						className="rounded-lg px-2 py-1"
+						title={t.maxRetries}
+						style={{ width: 90, textAlign: "right", background: "var(--dsw-hover)" }}
+					/>
+				</div>
+			</Row>
+			<Row title={t.httpProxy}>
+				<ProxySettings value={textDrafts.httpProxy} disabled={!piSettings || settingsLoading || settingsSaving}
+					onChange={(httpProxy) => setTextDrafts({ httpProxy })} onCommit={(next) => void commitText("httpProxy", next)} />
+			</Row>
+			<div role="group" aria-label={t.fontGroup} className="hairline-b flex min-w-0 flex-col gap-3 pb-5">
+				<div style={{ fontSize: "var(--dsh-content-font-size)", fontWeight: 400 }}>{t.fontGroup}</div>
+				<div
+					className="flex min-w-0 flex-col gap-1 rounded-2xl px-4 py-1.5"
+					style={{ background: "var(--dsw-bg-elevated)" }}
+				>
+					<div className="flex min-w-0 items-center justify-between gap-6 py-3">
+						<div className="min-w-0">
+							<div style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: 400 }}>{t.fontUiSize}</div>
+							<p className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)", lineHeight: 1.5 }}>
+								{t.fontUiSizeDesc}
+							</p>
+						</div>
+						<FontSizeStepper value={fontSize} onChange={pickFont} max={18} />
+					</div>
+					<div className="flex min-w-0 items-center justify-between gap-6 py-3">
+						<div className="min-w-0">
+							<div style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: 400 }}>{t.fontChatSize}</div>
+							<p className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)", lineHeight: 1.5 }}>
+								{t.fontChatSizeDesc}
+							</p>
+						</div>
+						<FontSizeStepper value={chatFontSize} onChange={pickChatFont} max={20} />
+					</div>
+				</div>
+			</div>
+			<div role="group" aria-label={t.enterBehavior} className="hairline-b flex min-w-0 flex-col gap-4 pb-5">
+				<div className="flex items-center justify-between gap-6">
+					<div className="min-w-0 flex-1">
+						<div style={{ fontSize: "var(--dsh-content-font-size)" }}>{t.enterBehavior}</div>
+						<div className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>{t.enterBehaviorDesc}</div>
+					</div>
+					<div className="flex-none whitespace-nowrap">
+						<SelectOption
+							label={t.enterBehavior}
+							value={enterBehavior}
+							options={[
+								{ value: "steer", label: t.enterSteer },
+								{ value: "queue", label: t.enterQueue },
+							]}
+							onChange={(v) => pickEnter(v as EnterBehavior)}
+						/>
+					</div>
+				</div>
+				<div className="flex flex-col gap-3 rounded-xl px-3.5 py-3" style={{ background: "var(--dsw-bg-elevated)" }}>
+					{(() => {
+						const item = enterBehavior === "queue"
+							? { key: "followUpMode" as const, title: t.followUpMode, desc: t.followUpModeDesc, value: piSettings?.followUpMode ?? "one-at-a-time" }
+							: { key: "steeringMode" as const, title: t.steeringMode, desc: t.steeringModeDesc, value: piSettings?.steeringMode ?? "one-at-a-time" };
+						return (
+							<div key={item.key} className="flex items-center justify-between gap-6">
+								<div className="min-w-0 flex-1">
+									<div style={{ fontSize: "var(--dsh-ui-font-sm)" }}>{item.title}</div>
+									<div className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>{item.desc}</div>
+								</div>
+								<div className="flex-none whitespace-nowrap">
+									<SelectOption
+										label={item.title}
+										value={item.value}
+										disabled={!piSettings || settingsSaving}
+										options={[
+											{ value: "one-at-a-time", label: t.queueModeOne },
+											{ value: "all", label: t.queueModeAll },
+										]}
+										onChange={(v) => void patchPiSettings({ [item.key]: v })}
+									/>
+								</div>
+							</div>
+						);
+					})()}
+				</div>
+			</div>
 			<div role="group" aria-label={t.autoCompact} className="hairline-b flex min-w-0 flex-col gap-4 pb-5">
 				<div className="flex items-center justify-between gap-6">
 					<div className="min-w-0">
 						<div style={{ fontSize: "var(--dsh-content-font-size)" }}>{t.autoCompact}</div>
-						<div className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>{t.autoCompactDesc}</div>
 					</div>
 					<button aria-label={t.autoCompact} disabled={!piSettings || settingsSaving} className="liq-sw flex-none" data-on={piSettings?.compaction.enabled ? "true" : undefined} role="switch" aria-checked={piSettings?.compaction.enabled ?? false} onClick={() => void patchPiSettings({ compaction: { enabled: !piSettings?.compaction.enabled } })}>
 						<span className="liq-thumb" />
@@ -304,74 +389,14 @@ export function GeneralSection({
 					</div>
 				)}
 			</div>
-			<Row title={t.autoRetry} desc={t.autoRetryDesc}>
-				<div className="flex items-center gap-2">
-					<button aria-label={t.autoRetry} disabled={!piSettings || settingsSaving} className="liq-sw flex-none" data-on={piSettings?.retry.enabled ? "true" : undefined} role="switch" aria-checked={piSettings?.retry.enabled ?? false} onClick={() => void patchPiSettings({ retry: { enabled: !piSettings?.retry.enabled } })}>
-						<span className="liq-thumb" />
-					</button>
-					<input
-						type="number"
-						min={0}
-						aria-label={t.maxRetries}
-						value={maxRetriesDraft}
-						disabled={!piSettings || settingsLoading || settingsSaving}
-						onChange={(event) => setMaxRetriesDraft(event.target.value)}
-						onBlur={() => void commitIntegerSetting("retry", "maxRetries", maxRetriesDraft, setMaxRetriesDraft, piSettings?.retry.maxRetries)}
-						onKeyDown={(event) => { if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === "Enter") event.currentTarget.blur(); }}
-						className="rounded-lg px-2 py-1"
-						title={t.maxRetries}
-						style={{ width: 90, textAlign: "right", background: "var(--dsw-hover)" }}
-					/>
-				</div>
-			</Row>
 			{settingsWarning && <p role="status" style={{ color: "var(--dsw-warning)" }}>{settingsWarning}</p>}
-			<Row title={t.cacheWarming} desc={t.cacheWarmingDesc}>
-				<SelectOption
-					value={piSettings?.cacheWarming ?? "idle"}
-					disabled={!piSettings || settingsSaving}
-					options={[
-						{ value: "idle", label: t.cacheWarmingIdle },
-						{ value: "streaming", label: t.cacheWarmingStreaming },
-						{ value: "off", label: t.cacheWarmingOff },
-					]}
-					onChange={(v) => void patchPiSettings({ cacheWarming: v })}
-				/>
-			</Row>
-			<Row title={t.steeringMode} desc={t.steeringModeDesc}>
-				<SelectOption
-					label={t.steeringMode}
-					value={piSettings?.steeringMode ?? "one-at-a-time"}
-					disabled={!piSettings || settingsSaving}
-					options={[
-						{ value: "one-at-a-time", label: t.queueModeOne },
-						{ value: "all", label: t.queueModeAll },
-					]}
-					onChange={(v) => void patchPiSettings({ steeringMode: v })}
-				/>
-			</Row>
-			<Row title={t.followUpMode} desc={t.followUpModeDesc}>
-				<SelectOption
-					label={t.followUpMode}
-					value={piSettings?.followUpMode ?? "one-at-a-time"}
-					disabled={!piSettings || settingsSaving}
-					options={[
-						{ value: "one-at-a-time", label: t.queueModeOne },
-						{ value: "all", label: t.queueModeAll },
-					]}
-					onChange={(v) => void patchPiSettings({ followUpMode: v })}
-				/>
-			</Row>
-			<Row title={t.httpProxy} desc={t.httpProxyRestart}>
-				<ProxySettings value={textDrafts.httpProxy} disabled={!piSettings || settingsLoading || settingsSaving}
-					onChange={(httpProxy) => setTextDrafts({ httpProxy })} onCommit={(next) => void commitText("httpProxy", next)} />
-			</Row>
-			<Row title={t.versionPiweb} desc={t.versionPiwebDesc}>
+			<Row title={t.versionPiweb}>
 				<div className="flex items-center gap-2.5">
 					<VersionLink href="https://github.com/RexVane/PiWeb" value={versions?.piWeb} />
 					<UpdateControl target="piweb" />
 				</div>
 			</Row>
-			{webAuth?.enabled ? (
+			{webAuth?.enabled && !webAuth.localBypass ? (
 				<Row title={t.webAuth} desc={t.webAuthTokenOn}>
 					<button
 						className="btn-outline"

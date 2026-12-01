@@ -5,8 +5,9 @@ import { activeStatus } from "@/lib/agent-manager";
 import { apiError } from "@/lib/api-error";
 import { runShutdownHooks } from "@/lib/graceful-shutdown";
 
-/** 与 scripts/launcher.mjs 中的 RESTART_EXIT_CODE 保持一致，避免 Next 路由打包启动器代码 */
+/** 与 scripts/launcher.mjs 中的约定退出码保持一致，避免 Next 路由打包启动器代码 */
 const RESTART_EXIT_CODE = 75;
+const UPDATE_AND_RESTART_EXIT_CODE = 76;
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,14 @@ function json(body: unknown, init: ResponseInit = {}) {
 export async function GET() {
 	try {
 		const updates = await ensureStartupCheck();
-		return json({ success: true, data: updates ?? { startId: null, results: {} } });
+		const deferredUpdateError = (process.env.PIWEB_DEFERRED_UPDATE_ERROR ?? "").trim() || undefined;
+		return json({
+			success: true,
+			data: {
+				...(updates ?? { startId: null, results: {} }),
+				...(deferredUpdateError ? { deferredUpdateError } : {}),
+			},
+		});
 	} catch (error) {
 		return json({ success: false, ...apiError(error, "更新状态暂时无法读取，请稍后重试。") }, { status: 500 });
 	}
@@ -43,6 +51,7 @@ export async function POST(req: Request) {
 	try {
 		if (action === "check") {
 			const check = await checkForUpdate(target);
+			if (target === "piweb") delete process.env.PIWEB_DEFERRED_UPDATE_ERROR;
 			recordCheck(target, check);
 			return json({ success: true, data: check });
 		}
@@ -54,12 +63,15 @@ export async function POST(req: Request) {
 		// Check before even taking a release lock; rechecked before each mutating step.
 		await assertIdle();
 		const result = await runUpdate(target, { assertIdle });
-		markUpdated(target, result.version);
+		const deferredUpdate = Boolean(result.deferredUpdate);
+		if (target === "piweb") delete process.env.PIWEB_DEFERRED_UPDATE_ERROR;
+		if (!deferredUpdate) markUpdated(target, result.version);
 		const restarting = target === "piweb" && Boolean(result.needsRestart) && process.env.PIWEB_RESTART_SUPPORTED === "1" && !process.env.VITEST;
 		if (restarting) {
+			const exitCode = deferredUpdate ? UPDATE_AND_RESTART_EXIT_CODE : RESTART_EXIT_CODE;
 			const timer = setTimeout(() => {
 				void runShutdownHooks("update-restart").finally(() => {
-					process.exit(RESTART_EXIT_CODE);
+					process.exit(exitCode);
 				});
 			}, 250);
 			timer.unref?.();

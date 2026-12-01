@@ -7,7 +7,7 @@
 import { NextResponse } from "next/server";
 import { configuredTrustedHosts, isSafeHost, isSafeOrigin } from "@/lib/auth";
 import { getAuthRetryAfterMs, recordAuthFailure, recordAuthSuccess, retryAfterSeconds } from "@/lib/auth-throttle";
-import { authEnabled, clearSessionCookie, clearedCookieOptions, createSessionCookie, decodeSessionCookie, requestAuthority, requestDeviceType, sessionCookieFromRequest, sessionCookieId, sessionCookieOptions, validSessionCookie } from "@/lib/web-auth";
+import { authEnabled, clearSessionCookie, clearedCookieOptions, createSessionCookie, decodeSessionCookie, isLocalDirectRequest, requestAuthority, requestDeviceType, sessionCookieFromRequest, sessionCookieId, sessionCookieOptions, validSessionCookie } from "@/lib/web-auth";
 import { loadSessionRevocations, loadWebSecret, revokeAllSessions, revokeSessionCookie } from "@/lib/web-secret";
 import { listWebDevices, rememberWebDevice } from "@/lib/web-devices";
 import { consumeLaunchToken, invalidateLaunchTokens } from "@/lib/web-launch-token";
@@ -43,14 +43,15 @@ export async function GET(request: Request) {
 	const blocked = untrusted(request);
 	if (blocked) return blocked;
 	const enabled = authEnabled();
-	const authenticated = !enabled || validSessionCookie(request, loadWebSecret(), Date.now(), loadSessionRevocations());
+	const localBypass = enabled && isLocalDirectRequest(request);
+	const authenticated = !enabled || localBypass || validSessionCookie(request, loadWebSecret(), Date.now(), loadSessionRevocations());
 	if (new URL(request.url).searchParams.get("devices") === "1") {
 		if (!authenticated || !enabled) return NextResponse.json({ success: false, error: "authentication required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 		const current = sessionCookieFromRequest(request, loadWebSecret())?.id;
-		return NextResponse.json({ success: true, data: { enabled, authenticated, devices: (await listWebDevices()).map((device) => ({ ...device, current: device.id === current })) } }, { headers: { "Cache-Control": "no-store" } });
+		return NextResponse.json({ success: true, data: { enabled, authenticated, localBypass, devices: (await listWebDevices()).map((device) => ({ ...device, current: device.id === current })) } }, { headers: { "Cache-Control": "no-store" } });
 	}
 	return NextResponse.json(
-		{ success: true, data: { enabled, authenticated } },
+		{ success: true, data: { enabled, authenticated, localBypass } },
 		{ headers: { "Cache-Control": "no-store" } },
 	);
 }
@@ -147,8 +148,9 @@ export async function DELETE(request: Request) {
 		const secret = loadWebSecret();
 		const all = new URL(request.url).searchParams.get("scope") === "all";
 		const deviceId = new URL(request.url).searchParams.get("device");
-		// 「所有设备」只能由一个仍然有效的会话发起（DELETE 走不到 proxy 的拦截：/api/web-auth 是公开路径）
-		if ((all || deviceId) && !validSessionCookie(request, secret, Date.now(), loadSessionRevocations())) {
+		// 「所有设备」只能由有效会话或本机直连发起（DELETE 走不到 proxy 的拦截：/api/web-auth 是公开路径）
+		const localDirect = isLocalDirectRequest(request);
+		if ((all || deviceId) && !localDirect && !validSessionCookie(request, secret, Date.now(), loadSessionRevocations())) {
 			return NextResponse.json({ success: false, error: "authentication required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 		}
 		try {
@@ -172,7 +174,8 @@ export async function DELETE(request: Request) {
 			);
 		}
 	}
-	const response = NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
+	const localBypass = authEnabled() && isLocalDirectRequest(request);
+	const response = NextResponse.json({ success: true, data: { localBypass } }, { headers: { "Cache-Control": "no-store" } });
 	const cleared = clearSessionCookie(request);
 	response.cookies.set(cleared.name, cleared.value, clearedCookieOptions(request));
 	return response;

@@ -152,7 +152,7 @@ describe("HTTP admission ahead of body consumption", () => {
 		const port = (reserve.address() as net.AddressInfo).port;
 		await new Promise<void>((resolve) => reserve.close(() => resolve()));
 		const tlsOptions = protocol === "https" ? `${JSON.stringify({ key: TLS_KEY, cert: TLS_CERT })},` : "";
-		const child = spawn(process.execPath, ["--import", pathToFileURL(path.resolve("scripts/http-request-guard.mjs")).href, "--input-type=module", "-e", `import http from 'node:${protocol}';http.createServer(${tlsOptions}(req,res)=>{req.on('data',()=>{});req.on('end',()=>res.end('unexpected handler'));}).listen(${port},'127.0.0.1',()=>console.log('ready'));`], { env: { ...process.env, PIWEB_HTTP_GUARD: "1", PIWEB_PORT: String(port), PI_WEB_AUTH: "1" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(process.execPath, ["--import", pathToFileURL(path.resolve("scripts/http-request-guard.mjs")).href, "--input-type=module", "-e", `import http from 'node:${protocol}';http.createServer(${tlsOptions}(req,res)=>{req.on('data',()=>{});req.on('end',()=>res.end('unexpected handler'));}).listen(${port},'127.0.0.1',()=>console.log('ready'));`], { env: { ...process.env, PIWEB_HTTP_GUARD: "1", PIWEB_PORT: String(port), PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "0.0.0.0" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 		let stderr = ""; child.stderr.on("data", (chunk) => { stderr += chunk; });
 		cleanups.push(() => child.exitCode !== null ? Promise.resolve() : new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill(); }));
 		await new Promise<void>((resolve, reject) => { child.stdout.once("data", () => resolve()); child.once("error", reject); child.once("exit", (code) => reject(new Error(`guard fixture exited ${code}: ${stderr}`))); });
@@ -191,5 +191,16 @@ describe("HTTP admission ahead of body consumption", () => {
 		const port = (proxy.address() as net.AddressInfo).port;
 		const response = await raw(port, `POST /api/agent/a HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${framing}\r\n\r\n`);
 		expect(response).toContain("401"); expect(response).not.toContain("100 Continue"); expect(response).not.toContain("502");
+	});
+
+	it("allows direct local loopback POST without a cookie when allowLocalDirect is enabled, while still rejecting forwarded or external-bound traffic", async () => {
+		const localEnv = { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "127.0.0.1" };
+		const s = await server({ env: localEnv, allowLocalDirect: true });
+		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", body: "ok" })).status).toBe(200);
+		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { "x-piweb-remote": "1" }, body: "ok" })).status).toBe(401);
+		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { "x-forwarded-for": "10.0.0.2" }, body: "ok" })).status).toBe(401);
+
+		const exposed = await server({ env: { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "0.0.0.0" }, allowLocalDirect: true });
+		expect((await fetch(`http://${exposed.authority}/api/agent/a`, { method: "POST", body: "ok" })).status).toBe(401);
 	});
 });

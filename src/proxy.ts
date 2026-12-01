@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { configuredTrustedHosts, isSafeHost, isSafeOrigin } from "@/lib/auth";
-import { authEnabled, clearSessionCookie, clearedCookieOptions, cookieNameForAuthority, createSessionCookie, decodeSessionCookie, readCookieHeader, requestAuthority, requestDeviceType, sessionCookieFromRequest, sessionCookieId, sessionCookieOptions, validSessionCookie } from "@/lib/web-auth";
+import { authEnabled, clearSessionCookie, clearedCookieOptions, cookieNameForAuthority, createSessionCookie, decodeSessionCookie, isLocalDirectRequest, readCookieHeader, requestAuthority, requestDeviceType, sessionCookieFromRequest, sessionCookieId, sessionCookieOptions, validSessionCookie } from "@/lib/web-auth";
 import { rememberWebDevice } from "@/lib/web-devices";
 import { TOKEN_QUERY, consumeLaunchToken } from "@/lib/web-launch-token";
 import { loadSessionRevocations, loadWebSecret } from "@/lib/web-secret";
@@ -31,6 +31,14 @@ export function proxy(request: NextRequest) {
 	const pathname = request.nextUrl.pathname;
 	if (pathname === "/api/health" && (request.method === "GET" || request.method === "HEAD")) return NextResponse.next();
 	if (ASSET_PREFIXES.some((prefix) => pathname.startsWith(prefix)) || ASSET_PATHS.has(pathname)) return NextResponse.next();
+
+	// 本机回环直连免认证（局域网/远程代理流量、非回环绑定、公开 URL 仍严格校验凭据）
+	if (isLocalDirectRequest(request)) {
+		if (request.method === "GET" && pathname === "/" && request.nextUrl.searchParams.has(TOKEN_QUERY)) {
+			return redirectToCleanRoot(request);
+		}
+		return NextResponse.next();
+	}
 
 	const secret = loadWebSecret();
 	const revocations = loadSessionRevocations();

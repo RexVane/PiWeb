@@ -164,8 +164,12 @@ export function ComposerFiles({
 				}}
 			>
 				<IconFileOutline16 size={12} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
-				<span className="max-w-[110px] truncate font-mono text-[12px]">{f.name}</span>
-				<span style={{ flex: "none", fontSize: 10.5, color: "var(--dsw-label-caption)" }}>{fmtUploadSize(f.size)}</span>
+				<span className="max-w-[110px] truncate font-mono text-[12px]">
+					{f.name}
+				</span>
+				<span style={{ flex: "none", fontSize: 10.5, color: "var(--dsw-label-caption)" }}>
+					{fmtUploadSize(f.size)}
+				</span>
 				<button
 					type="button"
 					className="pw-ref-close"

@@ -14,14 +14,11 @@ export const IconNewChatOutline16 = ({ size = 16, ...rest }: P) => (
 		/>
 	</svg>
 );
-/** ic_ds_search_outline_16 */
+/** ic_ds_search_outline_16 — 极简放大镜 */
 export const IconSearchOutline16 = ({ size = 16, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
-		<path
-			d="M11.894845 6.647401C11.894845 3.725463 9.534486 1.356779 6.623219 1.35657C3.711786 1.35657 1.351635 3.725338 1.351635 6.647401C1.351843 9.569296 3.711911 11.938273 6.623219 11.938273C9.534361 11.938064 11.894637 9.569171 11.894845 6.647401ZM13.245462 6.647401C13.245254 10.317935 10.280401 13.293613 6.623219 13.293821C2.965871 13.293821 0.000204 10.31806 0 6.647401C0 2.976574 2.965746 0 6.623219 0C10.280526 0.000205 13.245462 2.9767 13.245462 6.647401Z"
-			fill="currentColor"
-		/>
-		<path d="M16.000417 15.041079L15.044449 16.000433L11.530434 12.473588L12.486298 11.514234L16.000417 15.041079Z" fill="currentColor" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<circle cx="11" cy="11" r="7" />
+		<path d="m20 20-3.9-3.9" />
 	</svg>
 );
 
@@ -433,15 +430,13 @@ export const IconEllipsisOutline16 = ({ size = 16, ...rest }: P) => (
 	</svg>
 );
 
-/** ic_ds_browse_outline_16 — 文档（Read 工具行图标） */
+/** ic_ds_browse_outline_16 — 极简文档（Read 工具行图标） */
 export const IconBrowseOutline14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
-		<path d="M11.2426 4.80473V6.10551H4.75819V4.80473H11.2426Z" fill="currentColor" />
-		<path d="M9.40858 7.84478V9.14557H4.75819V7.84478H9.40858Z" fill="currentColor" />
-		<path
-			d="M9.23438 0.546389C10.1941 0.546389 10.9683 0.544914 11.5859 0.611819C12.2161 0.680096 12.7634 0.825745 13.2393 1.17139C13.5172 1.3733 13.7619 1.61812 13.9639 1.896C14.3096 2.37183 14.4551 2.91922 14.5234 3.54932C14.5903 4.16686 14.5889 4.94133 14.5889 5.90088V10.0981C14.5889 11.0576 14.5903 11.8321 14.5234 12.4497C14.4552 13.0798 14.3094 13.6272 13.9639 14.103C13.7619 14.381 13.5172 14.6257 13.2393 14.8276C12.7633 15.1734 12.2163 15.3189 11.5859 15.3872C10.9683 15.4541 10.1942 15.4536 9.23438 15.4536H6.76563C5.80591 15.4536 5.03168 15.4541 4.41407 15.3872C3.78385 15.3189 3.23665 15.1734 2.76074 14.8276C2.48291 14.6257 2.23802 14.3809 2.03614 14.103C1.69066 13.6272 1.54483 13.0798 1.47657 12.4497C1.40973 11.8321 1.41114 11.0576 1.41114 10.0981V5.90088C1.41113 4.94132 1.40966 4.16686 1.47657 3.54932C1.54488 2.91921 1.69042 2.37184 2.03614 1.896C2.2381 1.61807 2.4828 1.37333 2.76074 1.17139C3.23665 0.825682 3.78386 0.680109 4.41407 0.611819C5.03168 0.544905 5.80591 0.546389 6.76563 0.546389H9.23438ZM6.76563 1.896C5.77586 1.896 5.0876 1.89738 4.55957 1.95459C4.0443 2.01043 3.76214 2.11349 3.55469 2.26416C3.39135 2.38284 3.24761 2.52662 3.12891 2.68994C2.97821 2.89736 2.8752 3.17967 2.81934 3.69483C2.76214 4.22279 2.76075 4.91131 2.76074 5.90088V10.0981C2.76074 11.0876 2.76221 11.7762 2.81934 12.3042C2.87516 12.8194 2.97829 13.1026 3.12891 13.3101C3.24754 13.4733 3.39147 13.6172 3.55469 13.7358C3.76213 13.8865 4.04438 13.9896 4.55957 14.0454C5.0876 14.1026 5.77586 14.103 6.76563 14.103H9.23438C10.2242 14.103 10.9124 14.1026 11.4404 14.0454C11.9556 13.9896 12.2379 13.8865 12.4453 13.7358C12.6086 13.6172 12.7525 13.4733 12.8711 13.3101C13.0217 13.1026 13.1248 12.8195 13.1807 12.3042C13.2378 11.7762 13.2393 11.0876 13.2393 10.0981V5.90088C13.2393 4.91131 13.2379 4.22279 13.1807 3.69483C13.1248 3.17969 13.0218 2.89736 12.8711 2.68994C12.7524 2.52667 12.6086 2.38281 12.4453 2.26416C12.2379 2.11355 11.9556 2.01041 11.4404 1.95459C10.9124 1.8974 10.2241 1.896 9.23438 1.896H6.76563Z"
-			fill="currentColor"
-		/>
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+		<path d="M14 2v4a2 2 0 0 0 2 2h4" />
+		<path d="M10 13H8" />
+		<path d="M16 17H8" />
 	</svg>
 );
 
@@ -515,10 +510,10 @@ export const IconChatBubbleOutline16 = ({ size = 16, ...rest }: P) => (
 
 /** 地球仪线框（网络搜索 / 网页抓取步骤用） */
 export const IconGlobeOutline14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
-		<circle cx="8" cy="8" r="6.15" stroke="currentColor" strokeWidth="1.2" />
-		<ellipse cx="8" cy="8" rx="2.65" ry="6.15" stroke="currentColor" strokeWidth="1.1" />
-		<path d="M1.85 8h12.3" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<circle cx="12" cy="12" r="9" />
+		<ellipse cx="12" cy="12" rx="4" ry="9" />
+		<path d="M3.5 12h17" />
 	</svg>
 );
 
@@ -537,9 +532,9 @@ export const IconExternalLink12 = ({ size = 12, ...rest }: P) => (
 
 /** 推演星芒（思考·执行阶段摘要图标，轻量描边统一线宽） */
 export const IconSparkOutline14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<path d="M8 2l1.2 3.3L12.5 6.5 9.2 7.7 8 11 6.8 7.7 3.5 6.5 6.8 5.3z" />
-		<path d="M12.5 11v2.2M11.4 12.1h2.2" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+		<path d="M19 16.5v3M17.5 18h3" />
 	</svg>
 );
 
@@ -553,40 +548,41 @@ export const IconThinkRing14 = ({ size = 14, ...rest }: P) => (
 
 /** 轻量灯泡（单步思考步骤左侧图标） */
 export const IconThinkBulb14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<path d="M6.2 12.2h3.6M6.7 14h2.6" />
-		<path d="M5.4 9.6a3.6 3.6 0 1 1 5.2 0c-.5.5-.8 1.1-.8 1.8H6.2c0-.7-.3-1.3-.8-1.8z" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M9.5 18h5M10 21h4" />
+		<path d="M8.5 14.5a5.5 5.5 0 1 1 7 0c-.7.7-1 1.6-1 2.5h-5c0-.9-.3-1.8-1-2.5z" />
 	</svg>
 );
 
 /** 无边框终端提示符 `>_`（命令步骤左侧图标） */
 export const IconCmdPrompt14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<path d="M3.5 4.8l3.2 3.2-3.2 3.2" />
-		<path d="M8 11.2h4.5" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M5 7l5 5-5 5" />
+		<path d="M12 17h7" />
 	</svg>
 );
 
 /** 简洁斜铅笔（文件编辑步骤左侧图标） */
 export const IconEditPencil14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<path d="M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2L6 12.2 3 13l.8-3z" />
-		<path d="M9.8 4l2.2 2.2" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z" />
+		<path d="M14.5 5.5l4 4" />
 	</svg>
 );
 
 /** 文档+笔（新建/覆写文件左侧图标） */
 export const IconFileWrite14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<path d="M9 2.5H4.5A1.2 1.2 0 0 0 3.3 3.7v8.6a1.2 1.2 0 0 0 1.2 1.2h7a1.2 1.2 0 0 0 1.2-1.2V6.8" />
-		<path d="M11.8 2.2a1.2 1.2 0 0 1 1.7 1.7L8.2 9.2 6.2 9.7l.5-2z" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />
+		<path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z" />
 	</svg>
 );
 
 /** 圆圈叹号（失败步骤左侧图标） */
 export const IconAlertCircle14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...rest}>
-		<circle cx="8" cy="8" r="5.5" />
-		<path d="M8 5.2v3.3M8 10.8v.4" />
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<circle cx="12" cy="12" r="9" />
+		<path d="M12 8v5" />
+		<path d="M12 16.5h.01" />
 	</svg>
 );
