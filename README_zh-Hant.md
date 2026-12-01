@@ -119,7 +119,7 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 
 ### 安全說明
 
-- 區域網、隧道、非迴環繫結、`--public-url` 與代理轉發請求預設開啟認證（`PI_WEB_AUTH=1`）。不帶代理轉發標頭（`x-piweb-remote`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`cf-ray`、`true-client-ip`、`via`，或非迴環/不匹配的 `x-forwarded-*`）的本機迴環直連請求會自動免登入，除非設定了 `PI_WEB_REQUIRE_LOCAL_AUTH=1`（迴環免登入啟用時，一般設定中的「存取認證」列會隱藏）。
+- 區域網、隧道、非迴環繫結、`--public-url` 與代理轉發請求預設開啟認證（`PI_WEB_AUTH=1`）。不帶代理轉發標頭（`x-piweb-remote`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`cf-ray`、`true-client-ip`、`via`，或非迴環/不匹配的 `x-forwarded-*`）的本機迴環直連請求會自動免登入，除非設定了 `PI_WEB_REQUIRE_LOCAL_AUTH=1`（迴環免登入啟用時，一般設定中的「存取驗證」列會隱藏）。
 - `PI_WEB_AUTH=0` 只允許繫結迴環，且不能設定 `--public-url` / `PI_WEB_PUBLIC_URL`。其他組合會被啟動器拒絕。關閉認證時，不會準備內建區域網代理和 Cloudflare 隧道。
 - 開發模式（`--dev` / `PI_WEB_DEV=1`）只允許迴環繫結，因為 Next.js 開發端點不受啟動令牌保護。
 - 在需要認證的請求中，啟動令牌透過 `GET /?token=…` 兌換一張經 HMAC 簽名的 HttpOnly 會話 Cookie（有效期 30 天；在 HTTPS 下設定 `Secure`）；而在迴環免登入生效時，`/?token=…` 會直接跳轉回 `/` 而不消耗令牌。啟動令牌不能用在 API 路徑或 `Authorization` 頭中。沒有密碼登入；設定 `PI_WEB_PASSWORD` 會使啟動器拒絕啟動。
@@ -256,7 +256,7 @@ PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目�
 - [環境變數參考](docs/operations/environment.md)
 - [資料、隱私與留存](docs/operations/data-and-privacy.md)
 - [發布、降級與回滾](docs/operations/release-and-rollback.md)
-- [最新發布說明（0.3.39）](docs/releases/0.3.39.md)
+- [最新發布說明（0.3.40）](docs/releases/0.3.40.md)
 - [擴充功能 Web UI](docs/extension-web-ui.md) 與[擴充功能範例](examples/piweb-extensions/README.md)
 - 文件導覽：[docs/README.md](docs/README.md)
 
