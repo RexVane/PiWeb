@@ -36,13 +36,13 @@ It bundles the official `@earendil-works/pi-*` SDK and shares your existing pi s
 
 ## Features
 
-- **Chat and context** — Stream Markdown, reasoning, and tool calls. Jump through the conversation outline, steer or queue messages during a run, and inspect token usage in the context meter.
+- **Chat and context** — Stream Markdown, reasoning, and tool calls. Upload files or images via the composer **`+`** button, drag-and-drop, or paste; jump through the conversation outline; steer or queue messages during a run; and inspect token usage in the context meter.
 - **Workspaces and sessions** — Organize sessions by project folder. Rename, branch, archive, restore drafts, and export sessions as JSONL or HTML.
 - **Session import** — Search and import local history from Claude Code, Codex, OpenCode, Grok, ZCode, dsh, Kimi Code, WorkBuddy, Antigravity, Antigravity CLI, Qwen Code, and Cursor. PiWeb reads the original files in place.
 - **Files and changes** — Inspect changes by round in the project growth tree, including `SKILL.md` reads and calls inside codemode. Open source, rendered Markdown, and unified or side-by-side diffs, and quote selected lines in chat.
 - **Models, skills, and extensions** — Configure providers, use Pi's MCP tools, and manage Pi packages. [Install packages through Pi](docs/resources.md); native interactions and JSON UI use the built-in web interface.
-- **Context inspector** — Inspect system prompt, memory, skills, tools, and conversation items ordered newest-first inside each category (categories are sorted by size), along with each item's source origin.
-- **Mobile access and languages** — Scan the QR code in Settings → Remote access. The UI is available in English, Simplified Chinese, Traditional Chinese, Japanese, and Russian.
+- **Context inspector** — Explore context allocation in an interactive treemap (**Map view**) or 400-cell waffle grid (**List view**) across five semantic groups (`System prompt`, `Tools`, `Files`, `Tool results`, `Conversation`), inspect prompt cache hit rates, remaining-request estimates, and session trends, drill down into item details, and edit the model **Context window** capacity (`200K`/`1M`) inline.
+- **Mobile access and languages** — Scan the QR code in **Settings → Remote access**, and customize Appearance (theme palettes + Light/Dark/System) and Font size (UI and chat) in General settings. The UI is available in English, Simplified Chinese, Traditional Chinese, Japanese, and Russian.
 
 <details>
 <summary>More screenshots (desktop and mobile)</summary>
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb
 piweb
 ```
 
-PiWeb opens an authenticated page at `http://127.0.0.1:30141` by default (the port auto-increments if busy). Configure a model provider in Settings, or reuse your existing pi configuration. The package registers only the `piweb` command, so it does not conflict with the official `pi` CLI. It ships a sealed production build; if install lifecycle scripts were skipped, the first start builds once before serving. Details are in [install and build](docs/operations/install-and-build.md).
+PiWeb opens `http://127.0.0.1:30141` directly for local loopback browser requests without requiring login (unless `PI_WEB_REQUIRE_LOCAL_AUTH=1` or `--public-url` is set), while LAN and tunnel connections remain authenticated (the port auto-increments if busy). Configure a model provider in Settings, or reuse your existing pi configuration. The package registers only the `piweb` command, so it does not conflict with the official `pi` CLI. It ships a sealed production build; if install lifecycle scripts were skipped, the first start builds once before serving. Details are in [install and build](docs/operations/install-and-build.md).
 
 ## Usage and remote access
 
@@ -109,20 +109,20 @@ piweb -H 0.0.0.0         # also bind the main server to the LAN (authentication 
 | `--no-open` | Do not auto-open the browser |
 | `-h, --help` | Show usage |
 
-On the host, the launcher opens the browser with a private login credential and does not print it. Running `piweb` again reopens the existing instance and signs in.
+On the default loopback bind (without `--public-url` or `PI_WEB_REQUIRE_LOCAL_AUTH=1`), direct loopback access skips login and `/?token=…` redirects cleanly to `/` without consuming the launch token. When local authentication is required (`PI_WEB_REQUIRE_LOCAL_AUTH=1`, a non-loopback `-H`, or `--public-url`), the launcher opens the browser with a private one-time launch token and never prints it; running `piweb` again reopens the existing instance.
 
-On macOS and Linux, clicking **Update** in the web UI (or the update notice) installs the new version, gracefully restarts the server on the same port, and reloads the page automatically. To upgrade manually or on Windows, run `npm install -g @rexvane/piweb@latest`, then restart `piweb`. Uninstall with `npm uninstall -g @rexvane/piweb` — agent data and imported tool history are left untouched. Downgrades are covered in [release and rollback](docs/operations/release-and-rollback.md).
+When started via the `piweb` launcher (`PIWEB_RESTART_SUPPORTED=1`), clicking **Update** in the web UI (or the update notice) works on **macOS, Linux, and Windows global npm installs**: on macOS and Linux it installs in place and gracefully restarts on the same port (exit `75`); on Windows global npm installs the server exits (code `76`) to release directory locks, the launcher upgrades outside the package directory and restarts on the same port while the page reloads automatically (surfacing any error if it falls back to the previous version). For non-launcher runs or if background install fails, stop `piweb` and run `npm install -g @rexvane/piweb@latest`, then restart `piweb`. Uninstall with `npm uninstall -g @rexvane/piweb` — agent data and imported tool history are left untouched. Downgrades are covered in [release and rollback](docs/operations/release-and-rollback.md).
 
-To connect a phone or another device, open **Settings → Remote access** and scan the QR code (or copy the link). The same code works on the same Wi-Fi and from outside the local network; clients need no extra software. The code is a 256-bit one-time credential, valid for 120 seconds. Production startup prepares a mobile-layout proxy on `0.0.0.0:30142` and a Cloudflare quick tunnel (`cloudflared`). The QR code uses the tunnel's HTTPS address and appears only once that address is reachable. `127.0.0.1:30141` on the host serves the desktop page. Development mode stays local.
+To connect a phone or another device, open **Settings → Remote access** and scan the QR code (or copy the link). The same code works on the same Wi-Fi and from outside the local network; clients need no extra software. The code is a 256-bit one-time credential, valid for 120 seconds. Production startup prepares a mobile-layout proxy on `0.0.0.0:30142` and a Cloudflare quick tunnel (`cloudflared`). The QR code uses the tunnel's HTTPS address and appears only once that address is reachable. `127.0.0.1:30141` on the host serves the desktop page. Development mode stays local. Signing out all devices invalidates remote cookies and pairing codes while keeping an active loopback-bypass host session connected.
 
 Direct LAN HTTP is unencrypted. TLS for the QR address terminates at Cloudflare. After a restart the tunnel address can change.
 
 ### Security notes
 
-- Authentication is on by default (`PI_WEB_AUTH=1`) in every launch mode the `piweb` launcher accepts.
+- Authentication is enabled by default (`PI_WEB_AUTH=1`) for LAN, tunnel, non-loopback, `--public-url`, and proxied requests. Direct loopback requests without proxy forwarding headers (`x-piweb-remote`, `forwarded`, `x-real-ip`, `cf-connecting-ip`, `cf-ray`, `true-client-ip`, `via`, or non-loopback/mismatched `x-forwarded-*`) bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1` is set (and the **Access authentication** row in General settings is hidden while loopback bypass is active).
 - `PI_WEB_AUTH=0` is allowed only with a loopback bind and no `--public-url` / `PI_WEB_PUBLIC_URL`. Otherwise the launcher refuses to start. With auth off, the built-in LAN proxy and Cloudflare tunnel are not prepared.
 - Development mode (`--dev` / `PI_WEB_DEV=1`) allows loopback only; Next.js dev endpoints are not protected by the launch-token scheme.
-- The launch token is redeemed at `GET /?token=…` for an HMAC-signed, HttpOnly session cookie (30 days; `Secure` on HTTPS). It is not accepted on API paths or in the `Authorization` header. There is no password login; `PI_WEB_PASSWORD` makes the launcher refuse to start.
+- When authentication applies, the launch token is redeemed at `GET /?token=…` for an HMAC-signed, HttpOnly session cookie (30 days; `Secure` on HTTPS); when loopback bypass is active, `/?token=…` redirects to `/` without consuming the token. The token is not accepted on API paths or in the `Authorization` header. There is no password login; `PI_WEB_PASSWORD` makes the launcher refuse to start.
 - Signing out all devices invalidates existing cookies and pairing codes.
 - For a reverse proxy or your own tunnel, point at `127.0.0.1:30142` (mobile layout) or `127.0.0.1:30141` (desktop), keep auth enabled, and allowlist the external hostname (`PI_WEB_TRUSTED_HOSTS=<your-domain>` or `--public-url`). Otherwise requests return 403 `untrusted host`. `PIWEB_REMOTE_LAN=0` disables automatic preparation of the built-in proxy and quick tunnel.
 
@@ -134,7 +134,8 @@ Values come from the process environment. CLI flags override the equivalent vari
 | --- | --- | --- |
 | `PORT` | `30141` | Main listen port. `piweb -p` takes precedence; the launcher retries with `+1` when the port is busy. |
 | `PI_WEB_HOSTNAME` | `127.0.0.1` | Main bind address (same as `-H`). A non-loopback bind keeps authentication on. |
-| `PI_WEB_AUTH` | `1` | Authentication switch. `0` is accepted only for a loopback bind with no public URL. |
+| `PI_WEB_AUTH` | `1` | Authentication switch. Direct loopback requests bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1`; `0` is accepted only for a loopback bind with no public URL. |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | unset | `1` disables loopback direct-connection auth bypass and enforces launch-token/cookie login on `127.0.0.1` / `localhost` too. |
 | `PI_WEB_PUBLIC_URL` | unset | Public URL (same as `--public-url`). Its hostname is added to the Host allowlist. |
 | `PI_WEB_TRUSTED_HOSTS` | empty | Comma-separated Host allowlist for a custom reverse proxy or named tunnel. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Shared Pi / PiWeb agent directory. It is not the only data root; see [data and privacy](docs/operations/data-and-privacy.md). |
@@ -158,7 +159,7 @@ The tables below list every PiWeb-specific variable found in `src/`, `scripts/`,
 | `PI_WEB_PUBLIC_URL` | unset | Public URL (same as `--public-url`). Its hostname is added to the Host allowlist and used when opening the login page. |
 | `PI_WEB_TRUSTED_HOSTS` | empty | Comma-separated Host allowlist. A custom reverse proxy or named tunnel must be listed, or requests return 403 `untrusted host`. |
 | `PI_WEB_ALLOWED_HOSTS` | empty | Legacy alias from upstream `agegr/pi-web`; merged with `PI_WEB_TRUSTED_HOSTS`. |
-| `PI_WEB_AUTH` | `1` | Authentication switch. `0` is accepted only for a loopback bind with no public URL; remote LAN/tunnel entries are not prepared when auth is off. |
+| `PI_WEB_AUTH` | `1` | Authentication switch. Direct loopback requests bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1`; `0` is accepted only for a loopback bind with no public URL, and remote LAN/tunnel entries are not prepared when auth is off. |
 | `PI_WEB_UPDATE_CHECK` | `1` | `0` skips the one-shot update check at startup. **Settings → Check for updates** still works. |
 | `PI_WEB_NO_OPEN` | unset | `1` does not auto-open a browser (same as `--no-open`). |
 | `PI_WEB_DEV` | unset | `1` starts in development mode (same as `--dev`). Dev mode allows a loopback bind only. |
@@ -185,6 +186,7 @@ Settings → General → Network proxy lets you pick **System proxy (default)**,
 | --- | --- | --- |
 | `PI_WEB_SECRET_FILE` | `<agent dir>/web-secret` | File that holds the HMAC signing key for cookies and pairing codes. |
 | `PI_WEB_SECRET` | unset (read the secret file) | Signing key as **32 bytes, base64url-encoded**. When set, the file is not read. An invalid value is an error, not a silent key rotation. |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | unset | `1` disables loopback direct-connection auth bypass and requires launch-token or session-cookie auth even on direct local requests. |
 | `PI_WEB_PASSWORD` | removed | Password login was removed. If this variable is set, the launcher **refuses to start**. |
 
 #### Data, tools, and retention
@@ -194,8 +196,9 @@ Settings → General → Network proxy lets you pick **System proxy (default)**,
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Shared Pi / PiWeb agent directory: settings, models and credentials, sessions, uploads. It is not the only data root; see [data and privacy](docs/operations/data-and-privacy.md). |
 | `PI_WEB_EDITOR` | `code` | Local editor command for “Open in editor”. Meaningful on the host only. |
 | `PI_WEB_UPLOAD_RETENTION` | `30` (days) | Background sweep threshold for unused files in `web-uploads`. `0` disables that sweep. Sweeps copy to `~/.agents/backups/` first and record an entry in `INDEX.md`. |
-| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | enabled | When a session is deleted, also clean uploads referenced only by that session (backup-then-remove). `0` leaves those uploads in place. |
+| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | enabled | When a session is deleted, also move uploads referenced only by that session to the **system Trash** (no backup copy). `0` leaves those uploads in place. |
 | `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | off | `1` allows model discovery to probe private-network addresses (local inference). Default is off, to limit SSRF. |
+| `PIWEB_AUTO_THINKING_PROBE` | enabled | `0` / `false` / `off` / `no` disables background thinking-level probing for custom OpenAI-compatible models. |
 | `PI_OFFLINE` | unset | `1` / `true` / `yes` skips PiWeb / SDK network actions such as update checks, gh identity lookups, and install telemetry. This is not an OS-level offline mode. |
 | `PI_TELEMETRY` | unset | Pi SDK install-telemetry switch (`1` / `true` / `yes` on, `0` / `false` / `no` off). When unset, the SDK setting `enableInstallTelemetry` (default on) applies. PiWeb source does not read this variable itself; the bundled SDK does. |
 
@@ -235,15 +238,15 @@ These default to off or to a loose cap and do not change historical behavior unt
 
 Do not use these in a deployment. `CI`, `PIWEB_COVERAGE`, `PIWEB_COVERAGE_REPORT_DIR`, `PIWEB_TEST_REPORT`, `PIWEB_TEST_TUNNEL`, and `PIWEB_LINT_SKIP_INSTALL` are for tests and CI only.
 
-The launcher, locks, and tests also inject: `PI_WEB_LAUNCH_TOKEN` (one-time local login token, regenerated each start), `PIWEB_PORT` (actual port mirrored into the child), `PIWEB_HTTP_GUARD`, `PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`, `PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`, `PIWEB_PROXY_SOURCE`, `PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`, `PIWEB_MANAGED_NODE_USE_ENV_PROXY`, `PIWEB_MANAGED_NO_PROXY`, `PIWEB_RESTART_SUPPORTED`, `PIWEB_DEV_ASSET_ID`, `PIWEB_DISABLE_GRACEFUL_SHUTDOWN`, `PIWEB_DEBUG_PROMPT`, and `PIWEB_BROWSER_URL` (temporary URL when opening the host browser on Windows). `PYTHONUTF8` / `PYTHONIOENCODING`, `NODE_OPTIONS`, `NEXT_PHASE`, `NEXT_RUNTIME`, and `NEXT_TELEMETRY_DISABLED` are process or Next.js conventions (build scripts disable Next telemetry).
+The launcher, locks, and tests also inject: `PI_WEB_LAUNCH_TOKEN` (one-time local login token, regenerated each start), `PI_WEB_LISTEN_HOST` (actual bound host mirrored into the child), `PIWEB_PORT` (actual port mirrored into the child), `PIWEB_HTTP_GUARD`, `PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`, `PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`, `PIWEB_PROCESS_LOCK_TRACKED`, `PIWEB_PROXY_SOURCE`, `PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`, `PIWEB_MANAGED_NODE_USE_ENV_PROXY`, `PIWEB_MANAGED_NO_PROXY`, `PIWEB_RESTART_SUPPORTED`, `PIWEB_DEFERRED_UPDATE_ERROR`, `PIWEB_DEV_ASSET_ID`, `PIWEB_DISABLE_GRACEFUL_SHUTDOWN`, `PIWEB_DEBUG_PROMPT`, and `PIWEB_BROWSER_URL` (temporary URL when opening the host browser on Windows). `PYTHONUTF8` / `PYTHONIOENCODING`, `NODE_OPTIONS`, `NEXT_PHASE`, `NEXT_RUNTIME`, and `NEXT_TELEMETRY_DISABLED` are process or Next.js conventions (build scripts disable Next telemetry).
 
-PiWeb also reads OS path variables such as `HOME`, `USERPROFILE`, `TEMP` / `TMP`, `APPDATA`, and `LOCALAPPDATA`, plus optional `WORKBUDDY_CONFIG_DIR` and `QWEN_HOME` for those import sources.
+PiWeb also reads OS path variables such as `HOME`, `USERPROFILE`, `TEMP` / `TMP`, `APPDATA`, `LOCALAPPDATA`, and `XDG_DATA_HOME` (Linux Freedesktop Trash root), plus optional `WORKBUDDY_CONFIG_DIR` and `QWEN_HOME` for those import sources.
 
 </details>
 
 ## How it works
 
-PiWeb is a Next.js 16 + React 19 TypeScript app around the official `@earendil-works/pi-*` SDK. The `piweb` command (`bin/piweb.js` → `scripts/launcher.mjs`) picks a free port, generates a one-time launch token, starts the Next.js server, and opens a local login URL. The server exchanges that token for an HMAC-signed session cookie, and in production (when auth is on) prepares the LAN entry and a Cloudflare quick tunnel.
+PiWeb is a Next.js 16 + React 19 TypeScript app around the official `@earendil-works/pi-*` SDK. The `piweb` command (`bin/piweb.js` → `scripts/launcher.mjs`) picks a free port, generates a one-time launch token, starts the Next.js server, and opens the local URL. Direct loopback requests bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1`, `--public-url`, or a non-loopback bind is set; remote, LAN, and tunnel clients redeem the token or pairing code for an HMAC-signed session cookie, and in production (when auth is on) the server prepares the LAN entry and a Cloudflare quick tunnel.
 
 PiWeb does not replace a separately installed `pi` CLI. They **share the same agent directory** (`~/.pi/agent` by default, or `PI_CODING_AGENT_DIR`). That directory is the main store but not the only data root — session import reads other tools' history from your home directory, and global skills may live in `~/.agents/skills`. See [data, privacy and retention](docs/operations/data-and-privacy.md).
 

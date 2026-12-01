@@ -48,7 +48,7 @@ npx piweb --dev --no-open
 piweb --dev
 ```
 
-The default URL is `http://127.0.0.1:30141` (the port auto-increments if busy). The launcher opens a login URL with a one-time launch token when it is allowed to open a browser; with `--no-open`, use the URL the launcher prints or run `piweb` again on the same port to sign in. Development mode **rejects a non-loopback bind**, because the Next.js dev endpoints are not protected by the launch-token scheme.
+The default URL is `http://127.0.0.1:30141` (the port auto-increments if busy). On the default loopback bind (without `--public-url` or `PI_WEB_REQUIRE_LOCAL_AUTH=1`), direct loopback browser requests bypass login and access `http://127.0.0.1:30141` directly. When local authentication is enforced (`PI_WEB_REQUIRE_LOCAL_AUTH=1` or `--public-url`), the launcher opens a login URL with a one-time launch token when allowed and never prints token-bearing URLs to terminal logs; with `--no-open`, re-run `piweb` (without `--no-open`) on the same port to open the browser with the launch token. Development mode **rejects a non-loopback bind**, because the Next.js dev endpoints are not protected by the launch-token scheme.
 
 Useful launcher flags are listed in the [README](README.md#usage-and-remote-access): `-p` / `--port`, `-H` / `--hostname`, `--public-url`, `--dev`, `--no-open`, `-h` / `--help`.
 
@@ -62,7 +62,7 @@ Useful launcher flags are listed in the [README](README.md#usage-and-remote-acce
 | `src/app/` | Next.js App Router pages, login/pair routes, and `src/app/api/` route handlers. |
 | `src/components/` | React UI (chat, composer, settings, workspace, and related views). |
 | `src/hooks/` | Client hooks. |
-| `src/lib/` | Server and domain logic: auth, remote access, sessions, import, Pi packages, skills, prompt templates, git, models, updates, and related modules. |
+| `src/lib/` | Server and domain logic: auth, remote access, sessions, context inspection, import, Pi packages, skills, prompt templates, git, models, updates, and related modules. |
 | `src/i18n.tsx`, `src/i18n-locales/` | UI strings (English, Simplified Chinese, Traditional Chinese, Japanese, Russian). |
 | `src/instrumentation.ts`, `src/instrumentation-node.ts` | Server startup: publish the launch token, prepare the LAN entry, update check, first-page warmup. |
 | `tests/` | Vitest tests (`tests/**/*.test.{ts,tsx}`). |
@@ -70,7 +70,7 @@ Useful launcher flags are listed in the [README](README.md#usage-and-remote-acce
 | `examples/piweb-extensions/` | Runnable extension examples. |
 | `public/` | Static assets, including vendored file and provider icons. |
 | `assets/` | Screenshots used by the READMEs. |
-| `.github/workflows/` | `check.yml` (required-style CI), `publish.yml` (npm release), `remote-e2e.yml` (public tunnel / pairing tests). |
+| `.github/workflows/` | `check.yml` (required-style CI), `publish.yml` (npm release), `remote-e2e.yml` (public tunnel / pairing tests), `pi-auto-update.yml` (automated daily Pi SDK update workflow backed by `.github/scripts/pi-auto-update.mjs`). |
 
 ## Architecture
 
@@ -78,7 +78,7 @@ PiWeb is a Next.js 16 + React 19 TypeScript web shell around the official `@eare
 
 `piweb` → `bin/piweb.js` → `scripts/launcher.mjs` (port, launch token, child env) → Next.js server → `src/instrumentation-node.ts` (token, LAN/tunnel preparation when auth is on, update check, warmup).
 
-Authentication exchanges a one-time launch token for an HMAC-signed HttpOnly session cookie. Production startup can prepare a LAN proxy and a Cloudflare quick tunnel for remote access. PiWeb shares the agent directory (`~/.pi/agent` or `PI_CODING_AGENT_DIR`) with a separately installed `pi` CLI; it does not replace that CLI.
+Direct loopback requests without proxy forwarding headers bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1`, `--public-url`, or a non-loopback bind is set; remote, LAN, and tunnel proxies always enforce authentication, exchanging a one-time launch token or pairing code for an HMAC-signed HttpOnly session cookie. Production startup can prepare a LAN proxy and a Cloudflare quick tunnel for remote access. PiWeb shares the agent directory (`~/.pi/agent` or `PI_CODING_AGENT_DIR`) with a separately installed `pi` CLI; it does not replace that CLI.
 
 The [README “How it works”](README.md#how-it-works) and [usage and remote access](README.md#usage-and-remote-access) sections describe this in more detail. The sidebar keeps skills, extensions and prompt templates. Extensions manage existing Pi packages; new packages are installed with `pi install <source>`. There is no custom resource host, iframe view registry or design workspace.
 

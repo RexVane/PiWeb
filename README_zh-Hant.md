@@ -36,13 +36,13 @@
 
 ## 特色功能
 
-- **對話與上下文** — 流式顯示 Markdown、思考過程和工具呼叫。透過對話大綱跳轉，執行時可補充指示或排隊傳送訊息，也能在上下文用量指示中檢視 token 用量。
+- **對話與上下文** — 流式顯示 Markdown、思考過程和工具呼叫。支援透過輸入框 **`+`** 按鈕、拖放或貼上上傳檔案或圖片，透過對話大綱跳轉，執行時可補充指示或排隊傳送訊息，也能在上下文用量指示中檢視 token 用量。
 - **工作區與會話** — 按專案資料夾組織會話。支援重新命名、分支、封存、恢復草稿，以及匯出為 JSONL 或 HTML。
 - **會話匯入** — 搜尋並匯入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本機歷史。PiWeb 就地讀取原始檔案。
 - **檔案與改動** — 在專案生長樹中按輪檢視改動，包括 `SKILL.md` 讀取步驟和 codemode 內的呼叫。支援原始碼、Markdown 預覽、統一或並排 Diff，以及在對話中引用選取的行。
 - **模型、技能與擴充功能** — 配置模型供應商，使用 Pi 的 MCP 工具並管理 Pi 套件。[透過 Pi 安裝擴充功能](docs/resources.md)，使用內建互動介面與 JSON UI。
-- **上下文檢查器** — 檢視系統提示詞、記憶、技能、工具和對話項目及其資源來源；各類別內按時間降序排列（最新優先），類別按佔用大小排序。
-- **手機訪問與語言** — 在「設定 → 遠端連線」掃碼連線。介面支援英語、簡體中文、繁體中文、日語和俄語。
+- **上下文檢查器** — 支援互動式矩形樹圖（**圖模式**）與 400 格華夫格（**清單模式**），按五大語意分組（`系統提示詞`、`工具`、`檔案`、`工具結果`、`對話內容`）檢視上下文分佈、提示詞快取命中率、剩餘請求估算與本工作階段趨勢，點擊下鑽檢視項目詳情，並可在標題列內嵌修改模型**上下文視窗**上限（支援 `200K`/`1M`）。
+- **手機訪問與語言** — 在「設定 → 遠端連線」掃碼連線，並在一般設定中自訂外觀（主題配色與淺色/深色/跟隨系統）與字體（介面字型和對話字型）。介面支援英語、簡體中文、繁體中文、日語和俄語。
 
 <details>
 <summary>更多截圖（桌面端與手機端）</summary>
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb
 piweb
 ```
 
-PiWeb 預設開啟帶認證的 `http://127.0.0.1:30141` 頁面（連接埠被佔用時自動遞增）。在設定中配置模型供應商，或沿用既有的 pi 設定。發布套件只註冊 `piweb` 命令，不會與官方 `pi` CLI 衝突。包內已包含封存的生產構建；如果安裝時跳過了生命週期腳本，第一次啟動會先構建一次再提供服務。詳見[安裝與建置](docs/operations/install-and-build.md)。
+PiWeb 預設直接在本機迴環開啟 `http://127.0.0.1:30141` 頁面且無需登入（除非設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1` 或 `--public-url`），同時區域網與隧道連線仍保持認證開啟（連接埠被佔用時自動遞增）。在設定中配置模型供應商，或沿用既有的 pi 設定。發布套件只註冊 `piweb` 命令，不會與官方 `pi` CLI 衝突。包內已包含封存的生產構建；如果安裝時跳過了生命週期腳本，第一次啟動會先構建一次再提供服務。詳見[安裝與建置](docs/operations/install-and-build.md)。
 
 ## 使用與遠端連線
 
@@ -109,20 +109,20 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 | `--no-open` | 不自動開啟瀏覽器 |
 | `-h, --help` | 顯示用法 |
 
-在本機上，啟動器會用私有登入憑據開啟瀏覽器，並且不會把該憑據列印出來。再次執行 `piweb` 會重新開啟已有例項並登入。
+在預設迴環繫結下（未設定 `--public-url` 或 `PI_WEB_REQUIRE_LOCAL_AUTH=1`），本機迴環直連會跳過登入，`/?token=…` 會乾淨跳轉回 `/` 而不消耗啟動令牌。當要求本機認證時（設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、非迴環 `-H` 或 `--public-url`），啟動器會用私有一次性啟動令牌開啟瀏覽器且不會把令牌列印到終端；再次執行 `piweb` 會重新開啟已有例項。
 
-在 macOS 和 Linux 上，於網頁設定或提示條點擊「更新」會自動安裝新版本、在原連接埠優雅重啟服務並自動重新整理頁面；手動升級或 Windows 使用者可執行 `npm install -g @rexvane/piweb@latest`，然後重啟 `piweb`。解除安裝：`npm uninstall -g @rexvane/piweb` —— agent 資料和已匯入的工具歷史不會被改動。降級見[發布、降級與回滾](docs/operations/release-and-rollback.md)。
+透過 `piweb` 啟動器啟動時（`PIWEB_RESTART_SUPPORTED=1`），**macOS、Linux 與 Windows 全域 npm 安裝**均支援在網頁設定或更新提示條點擊「更新」：macOS 和 Linux 會在原地安裝並在原連接埠優雅重啟（退出碼 `75`）；Windows 全域 npm 安裝會讓服務先退出（退出碼 `76`）以釋放目錄佔用，啟動器在安裝目錄外完成升級並在原連接埠自動重啟、隨後自動重新整理頁面（若後台安裝失敗回退舊版本，會在介面展示錯誤原因）。非啟動器託管執行或後台安裝失敗時，請先停掉 `piweb` 再執行 `npm install -g @rexvane/piweb@latest`，然後重啟 `piweb`。解除安裝：`npm uninstall -g @rexvane/piweb` —— agent 資料和已匯入的工具歷史不會被改動。降級見[發布、降級與回滾](docs/operations/release-and-rollback.md)。
 
-連線手機或其他裝置時，開啟 **設定 → 遠端連線**，掃描 QR Code（或複製連結）。同一張碼在同一 Wi-Fi 和區域網外都可以用，客戶端無需額外軟體。這是一個 256 位一次性憑據，有效期 120 秒。生產啟動會準備 `0.0.0.0:30142` 上的手機排版代理，以及 Cloudflare 快速隧道（`cloudflared`）。QR Code使用隧道的 HTTPS 地址，只有該地址可達後才會出現。本機的 `127.0.0.1:30141` 提供桌面頁面。開發模式保持本機訪問。
+連線手機或其他裝置時，開啟 **設定 → 遠端連線**，掃描 QR Code（或複製連結）。同一張碼在同一 Wi-Fi 和區域網外都可以用，客戶端無需額外軟體。這是一個 256 位一次性憑據，有效期 120 秒。生產啟動會準備 `0.0.0.0:30142` 上的手機排版代理，以及 Cloudflare 快速隧道（`cloudflared`）。QR Code使用隧道的 HTTPS 地址，只有該地址可達後才會出現。本機的 `127.0.0.1:30141` 提供桌面頁面。開發模式保持本機訪問。「讓所有裝置重新登入」會使遠端 Cookie 和配對碼失效，同時保持處於本機迴環免認證狀態的宿主工作階段連線。
 
 直連區域網的 HTTP 不加密。QR Code地址的 TLS 在 Cloudflare 終止。重啟後隧道地址可能變化。
 
 ### 安全說明
 
-- 在 `piweb` 啟動器接受的所有啟動方式中，認證預設開啟（`PI_WEB_AUTH=1`）。
+- 區域網、隧道、非迴環繫結、`--public-url` 與代理轉發請求預設開啟認證（`PI_WEB_AUTH=1`）。不帶代理轉發標頭（`x-piweb-remote`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`cf-ray`、`true-client-ip`、`via`，或非迴環/不匹配的 `x-forwarded-*`）的本機迴環直連請求會自動免登入，除非設定了 `PI_WEB_REQUIRE_LOCAL_AUTH=1`（迴環免登入啟用時，一般設定中的「存取認證」列會隱藏）。
 - `PI_WEB_AUTH=0` 只允許繫結迴環，且不能設定 `--public-url` / `PI_WEB_PUBLIC_URL`。其他組合會被啟動器拒絕。關閉認證時，不會準備內建區域網代理和 Cloudflare 隧道。
 - 開發模式（`--dev` / `PI_WEB_DEV=1`）只允許迴環繫結，因為 Next.js 開發端點不受啟動令牌保護。
-- 啟動令牌透過 `GET /?token=…` 兌換一張經 HMAC 簽名的 HttpOnly 會話 Cookie（有效期 30 天；在 HTTPS 下設定 `Secure`）。它不能用在 API 路徑或 `Authorization` 頭中。沒有密碼登入；設定 `PI_WEB_PASSWORD` 會使啟動器拒絕啟動。
+- 在需要認證的請求中，啟動令牌透過 `GET /?token=…` 兌換一張經 HMAC 簽名的 HttpOnly 會話 Cookie（有效期 30 天；在 HTTPS 下設定 `Secure`）；而在迴環免登入生效時，`/?token=…` 會直接跳轉回 `/` 而不消耗令牌。啟動令牌不能用在 API 路徑或 `Authorization` 頭中。沒有密碼登入；設定 `PI_WEB_PASSWORD` 會使啟動器拒絕啟動。
 - 「讓所有裝置重新登入」會使現有 Cookie 和配對碼失效。
 - 自建反向代理或隧道時，將代理指向 `127.0.0.1:30142`（手機排版）或 `127.0.0.1:30141`（桌面），保持認證開啟，並把外部主機名加入白名單（`PI_WEB_TRUSTED_HOSTS=<your-domain>` 或 `--public-url`）。否則請求會返回 403 `untrusted host`。`PIWEB_REMOTE_LAN=0` 會關閉內建代理和快速隧道的自動準備。
 
@@ -134,7 +134,8 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 | --- | --- | --- |
 | `PORT` | `30141` | 主監聽連接埠。`piweb -p` 優先；連接埠被佔用時啟動器會按 `+1` 重試。 |
 | `PI_WEB_HOSTNAME` | `127.0.0.1` | 主繫結地址（等同 `-H`）。非迴環繫結仍會保持認證開啟。 |
-| `PI_WEB_AUTH` | `1` | 認證開關。`0` 僅在繫結迴環且沒有公開地址時被接受。 |
+| `PI_WEB_AUTH` | `1` | 認證開關。本機迴環直連預設免登入（除非設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`）；`0` 僅在繫結迴環且沒有公開地址時被接受。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未設定 | 設為 `1` 時停用本機迴環直連免認證，強制 `127.0.0.1` / `localhost` 也必須透過啟動令牌或工作階段 Cookie 登入。 |
 | `PI_WEB_PUBLIC_URL` | 未設定 | 公開地址（等同 `--public-url`）。其主機名會加入 Host 白名單。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 自建反代或命名隧道的 Host 白名單，逗號分隔。 |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb 共用的 agent 目錄。它不是唯一資料根，見[資料與隱私](docs/operations/data-and-privacy.md)。 |
@@ -158,7 +159,7 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 | `PI_WEB_PUBLIC_URL` | 未設定 | 公開地址（等同 `--public-url`）。其主機名會加入 Host 白名單，並用於開啟登入頁。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 逗號分隔的 Host 白名單。自建反代或命名隧道必須列入，否則返回 403 `untrusted host`。 |
 | `PI_WEB_ALLOWED_HOSTS` | 空 | 上游 `agegr/pi-web` 的舊變數名，與 `PI_WEB_TRUSTED_HOSTS` 合併生效。 |
-| `PI_WEB_AUTH` | `1` | 認證開關。`0` 僅在繫結迴環且沒有公開地址時被接受；關閉認證時不會準備區域網/隧道入口。 |
+| `PI_WEB_AUTH` | `1` | 認證開關。本機迴環直連預設免登入（除非設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`）；`0` 僅在繫結迴環且沒有公開地址時被接受，關閉認證時不會準備區域網/隧道入口。 |
 | `PI_WEB_UPDATE_CHECK` | `1` | 設為 `0` 時跳過啟動時的一次性更新檢查。**設定 → 檢查更新** 仍可用。 |
 | `PI_WEB_NO_OPEN` | 未設定 | `1` 表示啟動後不自動開啟瀏覽器（等同 `--no-open`）。 |
 | `PI_WEB_DEV` | 未設定 | `1` 以開發模式啟動（等同 `--dev`）。開發模式只允許迴環繫結。 |
@@ -185,6 +186,7 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 | --- | --- | --- |
 | `PI_WEB_SECRET_FILE` | `<agent 目錄>/web-secret` | 用於 Cookie 和配對碼 HMAC 簽名的金鑰檔案。 |
 | `PI_WEB_SECRET` | 未設定（讀金鑰檔案） | 簽名金鑰，格式為 **32 位元組的 base64url 編碼**。設定後不再讀檔案。非法值會報錯，而不是靜默輪換金鑰。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未設定 | 設為 `1` 時停用本機迴環直連免認證，即使是本機直連請求也要求透過啟動令牌或工作階段 Cookie 認證。 |
 | `PI_WEB_PASSWORD` | 已移除 | 密碼登入已刪除。若設定此變數，啟動器會**拒絕啟動**。 |
 
 #### 資料、工具與留存
@@ -194,8 +196,9 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb 共用的 agent 目錄：設定、模型與憑據、會話、上傳。它不是唯一資料根，見[資料與隱私](docs/operations/data-and-privacy.md)。 |
 | `PI_WEB_EDITOR` | `code` | 「在編輯器中開啟」使用的本機編輯器命令，僅對本機操作者有意義。 |
 | `PI_WEB_UPLOAD_RETENTION` | `30`（天） | `web-uploads` 中未被引用檔案的後臺清掃閾值。`0` 關閉該清掃。清掃會先複製到 `~/.agents/backups/`，並記入 `INDEX.md`。 |
-| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 啟用 | 刪除會話時，一併清理僅被該會話引用的上傳檔案（先備份再刪除）。`0` 保留這些上傳。 |
+| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 啟用 | 刪除會話時，一併把僅被該會話引用的上傳檔案移入**系統資源回收桶**（不另存備份副本）。`0` 保留這些上傳。 |
 | `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | 關閉 | `1` 允許模型發現探測私網地址（本地推理常用）。預設關閉，以限制 SSRF。 |
+| `PIWEB_AUTO_THINKING_PROBE` | 啟用 | `0` / `false` / `off` / `no` 關閉自訂 OpenAI 相容模型的背景思考等級探測。 |
 | `PI_OFFLINE` | 未設定 | `1` / `true` / `yes` 跳過 PiWeb / SDK 的聯網動作，例如更新檢查、gh 身份查詢和安裝遙測。這不是作業系統級斷網。 |
 | `PI_TELEMETRY` | 未設定 | Pi SDK 的安裝遙測開關（`1` / `true` / `yes` 開啟，`0` / `false` / `no` 關閉）。未設定時由 SDK 的 `enableInstallTelemetry`（預設開啟）決定。PiWeb 原始碼本身不讀取該變數，由捆綁的 SDK 消費。 |
 
@@ -235,15 +238,15 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 
 不要在部署中使用這些變數。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL` 和 `PIWEB_LINT_SKIP_INSTALL` 僅用於測試和 CI。
 
-啟動器、鎖和測試還會注入：`PI_WEB_LAUNCH_TOKEN`（一次性本機登入令牌，每次啟動重新生成）、`PIWEB_PORT`（寫入子行程的實際連接埠）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上開啟本機瀏覽器時的臨時地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 屬於程序或 Next.js 約定（建置腳本會關閉 Next 遙測）。
+啟動器、鎖和測試還會注入：`PI_WEB_LAUNCH_TOKEN`（一次性本機登入令牌，每次啟動重新生成）、`PI_WEB_LISTEN_HOST`（寫入子行程的實際繫結主機名）、`PIWEB_PORT`（寫入子行程的實際連接埠）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上開啟本機瀏覽器時的臨時地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 屬於程序或 Next.js 約定（建置腳本會關閉 Next 遙測）。
 
-PiWeb 還會讀取 `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA` 等作業系統路徑變數，以及可選的 `WORKBUDDY_CONFIG_DIR` 和 `QWEN_HOME`（用於對應的會話匯入來源）。
+PiWeb 還會讀取 `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA`、`XDG_DATA_HOME`（Linux Freedesktop 回收桶根目錄）等作業系統路徑變數，以及可選的 `WORKBUDDY_CONFIG_DIR` 和 `QWEN_HOME`（用於對應的會話匯入來源）。
 
 </details>
 
 ## 工作原理
 
-PiWeb 是基於 Next.js 16 + React 19 的 TypeScript 應用，封裝了官方 `@earendil-works/pi-*` SDK。`piweb` 命令（`bin/piweb.js` → `scripts/launcher.mjs`）會選擇空閒連接埠、生成一次性啟動令牌、拉起 Next.js 服務，並開啟本機登入地址。服務將令牌兌換為經 HMAC 簽名的會話 Cookie；在生產模式且認證開啟時，還會準備區域網入口和 Cloudflare 快速隧道。
+PiWeb 是基於 Next.js 16 + React 19 的 TypeScript 應用，封裝了官方 `@earendil-works/pi-*` SDK。`piweb` 命令（`bin/piweb.js` → `scripts/launcher.mjs`）會選擇空閒連接埠、生成一次性啟動令牌、拉起 Next.js 服務，並開啟本機地址。未設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、`--public-url` 或非迴環繫結時，本機迴環直連免登入；遠端、區域網與隧道用戶端則將令牌或配對碼兌換為經 HMAC 簽名的會話 Cookie，在生產模式且認證開啟時還會準備區域網入口和 Cloudflare 快速隧道。
 
 PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目錄**（預設 `~/.pi/agent`，或由 `PI_CODING_AGENT_DIR` 指定）。該目錄是主要儲存，但不是唯一資料根——會話匯入會讀取家目錄下其他工具的歷史，全域性技能可能位於 `~/.agents/skills`。詳見[資料、隱私與留存](docs/operations/data-and-privacy.md)。
 
@@ -253,6 +256,7 @@ PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目�
 - [環境變數參考](docs/operations/environment.md)
 - [資料、隱私與留存](docs/operations/data-and-privacy.md)
 - [發布、降級與回滾](docs/operations/release-and-rollback.md)
+- [最新發布說明（0.3.39）](docs/releases/0.3.39.md)
 - [擴充功能 Web UI](docs/extension-web-ui.md) 與[擴充功能範例](examples/piweb-extensions/README.md)
 - 文件導覽：[docs/README.md](docs/README.md)
 

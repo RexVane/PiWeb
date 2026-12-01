@@ -2,7 +2,11 @@
 
 Release procedure for maintainers. For user installation and rollback, see the [operations guide](../docs/operations/README.md).
 
-Releases are **manual**. Prepare changes on a reviewed feature branch and update the version in `package.json` and `package-lock.json` in the same commit. Merge the release PR only after its checks pass, then trigger [publish.yml](workflows/publish.yml) on `main`. The workflow does not require a particular source branch name.
+PiWeb supports both **manual** releases (via reviewed PR + `publish.yml`) and **automated Pi SDK releases** (via [pi-auto-update.yml](workflows/pi-auto-update.yml) and `.github/scripts/pi-auto-update.mjs`).
+
+### Manual releases
+
+Prepare changes on a reviewed feature branch and update the version in `package.json` and `package-lock.json` in the same commit. Merge the release PR only after its checks pass, then trigger [publish.yml](workflows/publish.yml) on `main`. The workflow does not require a particular source branch name.
 
 The workflow:
 
@@ -24,6 +28,10 @@ git fetch origin
 git merge origin/main
 ```
 
+### Automated Pi SDK updates
+
+[pi-auto-update.yml](workflows/pi-auto-update.yml) runs daily at `04:00 UTC` (12:00 Asia/Shanghai) and supports `workflow_dispatch` (including a `dry_run` toggle). Using `.github/scripts/pi-auto-update.mjs`, it checks whether `@earendil-works/pi-*` on npm has a minor/major bump or a patch lag of at least 2 versions; when triggered, it pins all 8 Pi runtime packages (including `@earendil-works/chord`), syncs provider icons and `src/lib/model-defaults.ts`, bumps the PiWeb patch version, updates `ACKNOWLEDGEMENTS.md`, creates `docs/releases/<version>.md`, opens a `bot/pi-sdk-<version>` PR, runs [check.yml](workflows/check.yml), fast-forwards `main` if `main` has not moved, and dispatches [publish.yml](workflows/publish.yml) (or opens an Issue on failure).
+
 ## Local verification
 
 Use a separate checkout or staging directory with its own build output. `npm run build` writes `.next`; do not run it against the installation serving an active session. Preserve existing user data and uncommitted changes. Use a separate `PI_CODING_AGENT_DIR` for checks, never a directory containing personal model credentials.
@@ -39,7 +47,7 @@ npm run build
 npm run verify:package
 ```
 
-The check workflow also runs `npm audit --audit-level=high` and pins third-party Actions to commit SHAs. See [Operations](../docs/operations/README.md) for environment variables, data isolation, privacy behavior and release rollback guidance.
+The check workflow also runs `npm audit --omit=dev --audit-level=high` and pins third-party Actions to commit SHAs. See [Operations](../docs/operations/README.md) for environment variables, data isolation, privacy behavior and release rollback guidance.
 
 For coverage, set `PIWEB_COVERAGE=1`, `PIWEB_COVERAGE_REPORT_DIR` to an evidence directory and `PIWEB_TEST_REPORT` to the Vitest JSON report path. After testing, run `node scripts/testing/check-skips.mjs` in the same environment: it reads `PIWEB_TEST_REPORT`, not a positional filename argument. Missing required SDK tools or native Windows coverage must not be hidden by adding permissive skips. Public tunnel verification is separately enabled with `PIWEB_TEST_TUNNEL=1`; run it only against isolated fixture data, not a user's live port.
 
@@ -57,7 +65,7 @@ Before removing generated directories, identify the active selection, previous/l
 
 Publishing uses the repository secret `NPM_TOKEN`. Refresh an expired token through `gh secret set NPM_TOKEN`; never put credentials in source or release notes.
 
-Production authentication stays enabled by default. Installed checks must acquire their own local launch credential and cookie. The launcher does not print token-bearing login URLs, so do not scrape logs for credentials or disable authentication to make a release probe pass.
+Production authentication stays enabled by default (`PI_WEB_AUTH=1`), though direct loopback connections without proxy forwarding headers bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1` is set. Installed auth verification probes testing loopback endpoints MUST set `PI_WEB_REQUIRE_LOCAL_AUTH=1` (or test via proxy headers / non-loopback) and acquire their own local launch credential and cookie. The launcher does not print token-bearing login URLs, so do not scrape logs for credentials or disable authentication to make a release probe pass.
 
 ## Retrying
 

@@ -25,7 +25,7 @@ The `qrcode` package is recorded in this repository only as the npm dependency o
 | Project | Link | License | PiWeb files |
 | --- | --- | --- | --- |
 | [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (`material-icon-theme`) | https://github.com/material-extensions/vscode-material-icon-theme | MIT (copied into `public/file-icons/LICENSE`; copyright “Material Extensions”, 2025) | `public/file-icons/*`, `src/lib/file-icons.json`, `scripts/sync-file-icons.mjs` (`npm run sync:file-icons`) |
-| [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`) | https://github.com/lobehub/lobe-icons | MIT (dependency `package.json`) | `public/provider-icons/*`, `scripts/sync-provider-icons.mjs` (`npm run sync:provider-icons`) |
+| [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`) | https://github.com/lobehub/lobe-icons | MIT (`devDependencies`, package `package.json`) | `public/provider-icons/*`, `scripts/sync-provider-icons.mjs` (`npm run sync:provider-icons`) |
 
 ## Referenced design and source
 

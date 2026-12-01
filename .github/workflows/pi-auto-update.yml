@@ -229,7 +229,7 @@ jobs:
           RESULTS: "detect=${{ needs.detect.result }}, prepare=${{ needs.prepare.result }}, check=${{ needs.check.result }}, merge=${{ needs.merge.result }}, publish=${{ needs.publish.result }}"
         run: |
           set -euo pipefail
-          body="The automated Pi SDK update \`$PREVIOUS\` → \`$PI\` did not complete, so nothing new was published (unless the publish stage itself failed after npm accepted the version — see RELEASING.md \"Retrying\").
+          body="The automated Pi SDK update \`$PREVIOUS\` → \`$PI\` did not complete, so nothing new was published (unless the publish stage itself failed after npm accepted the version — see .github/RELEASING.md \"Retrying\").
 
           - Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           - PR: ${PR:-not created}

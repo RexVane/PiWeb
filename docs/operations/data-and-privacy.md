@@ -10,7 +10,7 @@
 
 | 位置 | 内容 | 代码位置 |
 | --- | --- | --- |
-| `<agent 目录>`（`PI_CODING_AGENT_DIR`） | `settings.json`、`models.json`、`auth.json`、`sessions/`、`skills/`、`web-skills/`、`web-uploads/`、`web-growth/`（普通目录的生长树快照）、`web-workspaces.json`、`web-devices.json`、`web-revocations.json`、`web-proxy.json`（直连代理模式配置）、`web-secret`、`trust.json`、`web-bin/`、`web-launch/`、`npm/` | `src/lib/pi.ts`、`pi-settings.ts`、`web-secret.ts`、`files-service.ts` 等 |
+| `<agent 目录>`（`PI_CODING_AGENT_DIR`） | `settings.json`、`models.json`、`auth.json`、`sessions/`、`skills/`、`web-skills/`、`web-uploads/`、`web-growth/`（普通目录的生长树快照）、`web-workspaces.json`、`web-devices.json`、`web-revocations.json`、`web-proxy.json`（直连代理模式配置）、`web-thinking-cache.json`（自定义兼容模型思考档位探测缓存）、`web-secret`、`trust.json`、`web-bin/`、`web-launch/`、`npm/` | `src/lib/pi.ts`、`pi-settings.ts`、`automatic-thinking.ts`、`web-secret.ts`、`files-service.ts` 等 |
 | `<agent 目录>`（Pi 原生包） | `git/` 与 `npm/node_modules/` 是 Pi 的个人包目录，声明和启停状态保存在 `settings.json`；项目包使用工作区的 `.pi/` | `src/lib/plugins-service.ts` |
 | `$HOME` / `%USERPROFILE%` 下的导入来源 | 会话导入只读取、不修改：`~/.claude/projects`、`~/.codex/sessions`、`~/.grok/sessions`、`~/.dsh/sessions`、`~/.zcode/cli/db/db.sqlite`、`~/.local/share/opencode/opencode.db`、`~/.kimi`、`~/.workbuddy` / `~/.workbuddy-ai`（支持 `WORKBUDDY_CONFIG_DIR`）、`~/.gemini/antigravity`、`~/.gemini/antigravity-cli`、`~/.qwen`（支持 `QWEN_HOME`）、`~/.cursor/chats` | `src/lib/session-import/paths.ts` |
 | `~/.agents/skills` | 全局技能目录（个人技能来源之一） | `src/lib/skills-service.ts` |
@@ -101,8 +101,8 @@ $env:APPDATA = 'D:\srv\piweb\appdata'; $env:LOCALAPPDATA = 'D:\srv\piweb\localap
 
 ## 导出与敏感信息
 
-- **默认脱敏**：设置弹窗顶部的「打开配置文件」（`GET /api/config`）默认对 `settings.json` 里的代理凭据/密钥/trackingId 等打码，响应带 `X-PiWeb-Redacted: 1`；需要原始字节时显式加 `?raw=1`。
-- **会话导出默认脱敏**：JSONL/HTML 导出默认脱敏，需要完整原文时显式加 `?raw=1`。
+- **会话导出默认脱敏**：`GET /api/sessions/[id]/export` 导出的 JSONL / HTML 默认对敏感凭据与代理口令等打码，响应带 `X-PiWeb-Redacted: 1`；需要完整原文时显式加 `?raw=1`。
+- **配置与代理回显脱敏**：`GET / PUT /api/pi-settings` 对 `httpProxy` 中的账号口令打码、`GET /api/proxy` 仅返回代理 origin、`GET /api/models` 对自定义提供方密钥/敏感请求头打码（凭据本体仍按原样保存在本地配置文件中）。
 - 凭据本体仍在 agent 目录内明文保存（`auth.json`、`models.json`、`settings.json` 的 `httpProxy`、`web-secret`），请按密钥文件保护：限制目录权限、不要放进备份共享区、不要提交到仓库。
 - 会话 JSONL、上传附件、导出文件都包含完整对话与工具输出，可能含路径、密钥片段与业务数据；分享前自行检查。
 

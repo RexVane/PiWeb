@@ -36,13 +36,13 @@
 
 ## 機能
 
-- **チャットとコンテキスト** — Markdown、思考過程、ツール呼び出しをストリーミング表示します。会話のアウトラインから移動し、実行中に追加の指示を送ったり、メッセージをキューに入れたりできます。コンテキスト使用量も確認できます。
+- **チャットとコンテキスト** — Markdown、思考過程、ツール呼び出しをストリーミング表示します。入力欄の **`+`** ボタン、ドラッグ＆ドロップ、貼り付けでファイルや画像をアップロードでき、会話のアウトラインから移動し、実行中に追加の指示を送ったりメッセージをキューに入れたりできます。コンテキスト使用量も確認できます。
 - **ワークスペースとセッション** — プロジェクトフォルダーごとに会話を整理します。名前変更、分岐、アーカイブ、下書きの復元、JSONL または HTML へのエクスポートが可能です。
 - **会話のインポート** — Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code、Cursor のローカル履歴を検索して取り込みます。元のファイルはその場所のまま読み取ります。
 - **ファイルと変更** — プロジェクトの変更履歴ツリーでターンごとの変更を確認し、`SKILL.md` の読み込みや codemode 内の呼び出しを追跡できます。ソース、Markdown プレビュー、統合または左右並列の差分を開き、選んだ行を会話に引用できます。
 - **モデル、スキル、拡張機能** — プロバイダー、Pi の MCP ツールとパッケージを管理します。[Pi で拡張機能をインストール](docs/resources.md)し、標準の対話 UI と JSON UI を利用できます。
-- **コンテキストインスペクター** — システムプロンプト、メモリ、スキル、ツール、会話項目とその提供元を確認できます。カテゴリーはサイズ順、各カテゴリー内の項目は新しい順（時刻の降順）で並びます。
-- **モバイルと表示言語** — 「設定 → リモートアクセス」の QR コードを読み取ります。英語、簡体字中国語、繁体字中国語、日本語、ロシア語に対応しています。
+- **コンテキストインスペクター** — 対話型の矩形ツリーマップ（**マップ表示**）と 400 マスのワッフルグリッド（**リスト表示**）で 5 つの意味グループ（`システム指示`、`ツール`、`ファイル`、`ツール結果`、`会話内容`）のコンテキスト内訳、プロンプトキャッシュのヒット率、残りリクエスト数の目安、セッションの推移を確認し、項目の詳細へドリルダウンして、ヘッダーからモデルの**コンテキストウィンドウ**上限（`200K`/`1M`）をインライン編集できます。
+- **モバイルと表示言語** — 「設定 → リモート接続」の QR コードを読み取り、一般設定で外観（テーマ配色とライト／ダーク／システムに合わせる）とフォント（インターフェースと会話のフォントサイズ）を調整できます。英語、簡体字中国語、繁体字中国語、日本語、ロシア語に対応しています。
 
 <details>
 <summary>スクリーンショットをさらに見る（デスクトップとモバイル）</summary>
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb
 piweb
 ```
 
-既定では認証付きのページが `http://127.0.0.1:30141` で開きます。ポートが使用中の場合は番号が自動的に増えます。設定でモデルプロバイダーを登録するか、既存の pi 設定を利用してください。公開パッケージが登録するのは `piweb` コマンドだけなので、公式の `pi` CLI と衝突しません。封入済みの本番ビルドが同梱されます。インストール時にライフサイクルスクリプトをスキップした場合、初回起動時に一度だけビルドしてから提供します。詳細は[インストールとビルド](docs/operations/install-and-build.md)を参照してください。
+既定では、ローカルのループバックからの直接ブラウザーアクセスはログインなしで `http://127.0.0.1:30141` を直接開きます（`PI_WEB_REQUIRE_LOCAL_AUTH=1` または `--public-url` を指定した場合を除く）。一方、LAN とトンネル経由の接続では認証が引き続き有効です（ポート使用中は番号が自動で増えます）。設定でモデルプロバイダーを登録するか、既存の pi 設定を利用してください。公開パッケージが登録するのは `piweb` コマンドだけなので、公式の `pi` CLI と衝突しません。封入済みの本番ビルドが同梱されます。インストール時にライフサイクルスクリプトをスキップした場合、初回起動時に一度だけビルドしてから提供します。詳細は[インストールとビルド](docs/operations/install-and-build.md)を参照してください。
 
 ## 使い方とリモートアクセス
 
@@ -109,20 +109,20 @@ piweb -H 0.0.0.0         # メインサーバーも LAN にバインドする（
 | `--no-open` | ブラウザーを自動で開かない |
 | `-h, --help` | 使い方を表示 |
 
-ホスト上では、ランチャーが非公開のログイン資格情報でブラウザーを開き、その値を端末に出力しません。もう一度 `piweb` を実行すると、既存のインスタンスを開いてサインインします。
+既定のループバックバインド（`--public-url` と `PI_WEB_REQUIRE_LOCAL_AUTH=1` がいずれも未指定）では、ループバック直接アクセスはログインを省略し、`/?token=…` は起動トークンを消費せずクリーンに `/` へリダイレクトします。ローカル認証が有効な場合（`PI_WEB_REQUIRE_LOCAL_AUTH=1`、非ループバックの `-H`、または `--public-url`）、ランチャーは非公開のワンタイム起動トークンでブラウザーを開き、端末にはその値を出力しません。もう一度 `piweb` を実行すると既存のインスタンスを再度開きます。
 
-macOS と Linux では、Web の設定または更新通知から **更新** をクリックすると、新バージョンをインストールして同じポートでサーバーを自動再起動し、ページも自動で再読み込みします。手動更新や Windows の場合は `npm install -g @rexvane/piweb@latest` のあと、`piweb` を再起動してください。アンインストールは `npm uninstall -g @rexvane/piweb` です。agent のデータと取り込んだツールの履歴はそのまま残ります。ダウングレードは[リリースとロールバック](docs/operations/release-and-rollback.md)を参照してください。
+`piweb` ランチャーから起動している場合（`PIWEB_RESTART_SUPPORTED=1`）、**macOS、Linux、および Windows のグローバル npm インストール**のすべてで、Web の設定や更新通知から **更新** をクリックできます。macOS と Linux ではその場でインストールして同じポートで自動再起動し（終了コード `75`）、Windows のグローバル npm インストールではサーバーが終了コード `76` で終了してディレクトリのロックを解放し、ランチャーがパッケージディレクトリ外でアップグレードを完了したあと同じポートで再起動し、ページも自動で再読み込みします（失敗して旧版へ戻った場合はエラー理由を表示します）。ランチャー管理外の実行やバックグラウンド更新の失敗時は、`piweb` を停止してから `npm install -g @rexvane/piweb@latest` を実行し、`piweb` を再起動してください。アンインストールは `npm uninstall -g @rexvane/piweb` です。agent のデータと取り込んだツールの履歴はそのまま残ります。ダウングレードは[リリースとロールバック](docs/operations/release-and-rollback.md)を参照してください。
 
-スマートフォンや別のデバイスから接続するには、**設定 → リモートアクセス** を開き、QR コードを読み取るかリンクをコピーします。同じコードは同一 Wi-Fi でも、ローカルネットワークの外からでも使えます。クライアント側に追加のソフトは不要です。コードは 256 ビットのワンタイム資格情報で、有効期限は 120 秒です。本番起動では `0.0.0.0:30142` のモバイルレイアウト用プロキシと、Cloudflare のクイックトンネル（`cloudflared`）を準備します。QR コードはトンネルの HTTPS アドレスを使い、そのアドレスに到達できるようになってから表示されます。ホストの `127.0.0.1:30141` はデスクトップページを提供します。開発モードはローカルのままです。
+スマートフォンや別のデバイスから接続するには、**設定 → リモート接続** を開き、QR コードを読み取るかリンクをコピーします。同じコードは同一 Wi-Fi でも、ローカルネットワークの外からでも使えます。クライアント側に追加のソフトは不要です。コードは 256 ビットのワンタイム資格情報で、有効期限は 120 秒です。本番起動では `0.0.0.0:30142` のモバイルレイアウト用プロキシと、Cloudflare のクイックトンネル（`cloudflared`）を準備します。QR コードはトンネルの HTTPS アドレスを使い、そのアドレスに到達できるようになってから表示されます。ホストの `127.0.0.1:30141` はデスクトップページを提供します。開発モードはローカルのままです。すべてのデバイスからサインアウトするとリモートの Cookie とペアリングコードは無効になりますが、ループバック認証バイパス中のホストセッションは接続を保ちます。
 
 LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は Cloudflare で終端されます。再起動後はトンネルアドレスが変わることがあります。
 
 ### セキュリティに関する注意
 
-- `piweb` ランチャーが受け入れるどの起動方法でも、認証は既定で有効です（`PI_WEB_AUTH=1`）。
+- LAN、トンネル、非ループバックバインド、`--public-url`、およびプロキシ経由のリクエストでは認証が既定で有効です（`PI_WEB_AUTH=1`）。プロキシ転送ヘッダー（`x-piweb-remote`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`cf-ray`、`true-client-ip`、`via`、または非ループバック／不一致の `x-forwarded-*`）を持たないループバック直接リクエストは、`PI_WEB_REQUIRE_LOCAL_AUTH=1` が設定されていない限りログインをバイパスします（バイパス有効時は一般設定の「アクセス認証」行が非表示になります）。
 - `PI_WEB_AUTH=0` は、ループバックへのバインドで、かつ `--public-url` / `PI_WEB_PUBLIC_URL` がない場合にだけ許可されます。それ以外はランチャーが起動を拒否します。認証を切ると、組み込みの LAN プロキシと Cloudflare トンネルは準備されません。
 - 開発モード（`--dev` / `PI_WEB_DEV=1`）はループバックのみです。Next.js の開発用エンドポイントは起動トークンでは保護されません。
-- 起動トークンは `GET /?token=…` で HMAC 署名付きの HttpOnly セッション Cookie（30 日、HTTPS では `Secure`）に交換されます。API パスや `Authorization` ヘッダーでは受け付けられません。パスワードログインはありません。`PI_WEB_PASSWORD` を設定するとランチャーは起動を拒否します。
+- 認証が必要な場合、起動トークンは `GET /?token=…` で HMAC 署名付きの HttpOnly セッション Cookie（30 日、HTTPS では `Secure`）に交換されます。ループバックバイパスが有効なときは、`/?token=…` はトークンを消費せず `/` にリダイレクトします。起動トークンは API パスや `Authorization` ヘッダーでは受け付けられません。パスワードログインはありません。`PI_WEB_PASSWORD` を設定するとランチャーは起動を拒否します。
 - すべてのデバイスからサインアウトすると、既存の Cookie とペアリングコードは無効になります。
 - 独自のリバースプロキシやトンネルを使う場合は、`127.0.0.1:30142`（モバイルレイアウト）または `127.0.0.1:30141`（デスクトップ）を向き先にし、認証を有効のまま、外部ホスト名を許可リストに追加してください（`PI_WEB_TRUSTED_HOSTS=<your-domain>` または `--public-url`）。追加しないと 403 `untrusted host` が返ります。`PIWEB_REMOTE_LAN=0` は、組み込みプロキシとクイックトンネルの自動準備を無効にします。
 
@@ -134,7 +134,8 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 | --- | --- | --- |
 | `PORT` | `30141` | メインの待ち受けポート。`piweb -p` が優先され、使用中ならランチャーが `+1` して再試行します。 |
 | `PI_WEB_HOSTNAME` | `127.0.0.1` | メインのバインドアドレス（`-H` と同じ）。ループバック以外でも認証は有効のままです。 |
-| `PI_WEB_AUTH` | `1` | 認証スイッチ。`0` はループバックバインドかつ公開 URL がない場合にだけ受け付けられます。 |
+| `PI_WEB_AUTH` | `1` | 認証スイッチ。ループバック直接アクセスは `PI_WEB_REQUIRE_LOCAL_AUTH=1` がない限りログイン不要です。`0` はループバックバインドかつ公開 URL がない場合にだけ受け付けられます。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未設定 | `1` でループバック直接接続の認証バイパスを無効にし、`127.0.0.1` / `localhost` でも起動トークンまたは Cookie ログインを必須にします。 |
 | `PI_WEB_PUBLIC_URL` | 未設定 | 公開 URL（`--public-url` と同じ）。ホスト名は Host 許可リストに追加されます。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 独自のリバースプロキシやネームドトンネル用の Host 許可リスト（カンマ区切り）。 |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb が共有する agent ディレクトリ。唯一のデータルートではありません。[データとプライバシー](docs/operations/data-and-privacy.md) を参照してください。 |
@@ -158,7 +159,7 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 | `PI_WEB_PUBLIC_URL` | 未設定 | 公開 URL（`--public-url` と同じ）。ホスト名は Host 許可リストに追加され、ログインページを開くときにも使われます。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | カンマ区切りの Host 許可リスト。独自のリバースプロキシやネームドトンネルは必ず列挙してください。でないと 403 `untrusted host` が返ります。 |
 | `PI_WEB_ALLOWED_HOSTS` | 空 | 上流の `agegr/pi-web` の旧変数名。`PI_WEB_TRUSTED_HOSTS` と結合されます。 |
-| `PI_WEB_AUTH` | `1` | 認証スイッチ。`0` はループバックバインドかつ公開 URL がない場合にだけ受け付けられます。認証を切ると LAN / トンネル入口は準備されません。 |
+| `PI_WEB_AUTH` | `1` | 認証スイッチ。ループバック直接アクセスは `PI_WEB_REQUIRE_LOCAL_AUTH=1` がない限りログイン不要です。`0` はループバックバインドかつ公開 URL がない場合にだけ受け付けられ、認証を切ると LAN / トンネル入口は準備されません。 |
 | `PI_WEB_UPDATE_CHECK` | `1` | `0` で起動時の一回限りの更新確認をスキップします。**設定 → 更新を確認** は引き続き使えます。 |
 | `PI_WEB_NO_OPEN` | 未設定 | `1` でブラウザーを自動で開きません（`--no-open` と同じ）。 |
 | `PI_WEB_DEV` | 未設定 | `1` で開発モードで起動します（`--dev` と同じ）。開発モードはループバックのみです。 |
@@ -185,6 +186,7 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 | --- | --- | --- |
 | `PI_WEB_SECRET_FILE` | `<agent ディレクトリ>/web-secret` | Cookie とペアリングコードの HMAC 署名鍵ファイル。 |
 | `PI_WEB_SECRET` | 未設定（鍵ファイルを読む） | 署名鍵（**32 バイトの base64url エンコード**）。設定するとファイルは読みません。不正な値はエラーになり、黙って鍵を回すことはありません。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未設定 | `1` でループバック直接接続の認証バイパスを無効にし、ローカル直接アクセスでも起動トークンまたはセッション Cookie 認証を必須にします。 |
 | `PI_WEB_PASSWORD` | 削除済み | パスワードログインは廃止されました。この変数が設定されていると、ランチャーは**起動を拒否**します。 |
 
 #### データ、ツール、保持期間
@@ -194,8 +196,9 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb が共有する agent ディレクトリ：設定、モデルと認証情報、セッション、アップロード。唯一のデータルートではありません。[データとプライバシー](docs/operations/data-and-privacy.md) を参照してください。 |
 | `PI_WEB_EDITOR` | `code` | 「エディターで開く」に使うローカルのエディターコマンド。ホスト上の操作者にだけ意味があります。 |
 | `PI_WEB_UPLOAD_RETENTION` | `30`（日） | `web-uploads` 内の未参照ファイルを掃除する閾値。`0` で掃除を無効にします。掃除の前に `~/.agents/backups/` へコピーし、`INDEX.md` に記録します。 |
-| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 有効 | セッション削除時に、そのセッションだけが参照するアップロードも掃除します（先にバックアップしてから削除）。`0` で残します。 |
+| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 有効 | セッション削除時に、そのセッションだけが参照するアップロードを**システムのゴミ箱**へ移動します（バックアップコピーは作りません）。`0` で残します。 |
 | `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | オフ | `1` でモデル検出がプライベートネットワークアドレスを調べることを許可します（ローカル推論向け）。既定はオフで、SSRF を抑えます。 |
+| `PIWEB_AUTO_THINKING_PROBE` | 有効 | `0` / `false` / `off` / `no` でカスタム OpenAI 互換モデルに対するバックグラウンドの思考レベル検出を無効にします。 |
 | `PI_OFFLINE` | 未設定 | `1` / `true` / `yes` で、更新確認、gh の識別情報照会、インストールテレメトリなど PiWeb / SDK のネットワーク動作をスキップします。OS レベルのオフラインモードではありません。 |
 | `PI_TELEMETRY` | 未設定 | Pi SDK のインストールテレメトリ（`1` / `true` / `yes` でオン、`0` / `false` / `no` でオフ）。未設定時は SDK の `enableInstallTelemetry`（既定はオン）に従います。PiWeb のソース自体はこの変数を読まず、同梱 SDK が消費します。 |
 
@@ -235,15 +238,15 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 
 デプロイでは使わないでください。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL`、`PIWEB_LINT_SKIP_INSTALL` はテストと CI 専用です。
 
-ランチャー、ロック、テストは次も注入します：`PI_WEB_LAUNCH_TOKEN`（起動のたびに作り直す、本機用ワンタイムログイントークン）、`PIWEB_PORT`（子プロセスに渡す実際のポート）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`、`PIWEB_BROWSER_URL`（Windows でホストのブラウザーを開くときの一時 URL）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME`、`NEXT_TELEMETRY_DISABLED` はプロセスまたは Next.js の規約です（ビルドスクリプトは Next のテレメトリを無効にします）。
+ランチャー、ロック、テストは次も注入します：`PI_WEB_LAUNCH_TOKEN`（起動のたびに作り直す、本機用ワンタイムログイントークン）、`PI_WEB_LISTEN_HOST`（子プロセスに渡す実際のバインドホスト）、`PIWEB_PORT`（子プロセスに渡す実際のポート）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`、`PIWEB_BROWSER_URL`（Windows でホストのブラウザーを開くときの一時 URL）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME`、`NEXT_TELEMETRY_DISABLED` はプロセスまたは Next.js の規約です（ビルドスクリプトは Next のテレメトリを無効にします）。
 
-PiWeb は `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA` などの OS パス変数と、該当するインポート元のための任意の `WORKBUDDY_CONFIG_DIR` と `QWEN_HOME` も読みます。
+PiWeb は `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA`、`XDG_DATA_HOME`（Linux Freedesktop のゴミ箱ルート）などの OS パス変数と、該当するインポート元のための任意の `WORKBUDDY_CONFIG_DIR` と `QWEN_HOME` も読みます。
 
 </details>
 
 ## 仕組み
 
-PiWeb は、公式の `@earendil-works/pi-*` SDK を包む Next.js 16 + React 19 の TypeScript アプリです。`piweb` コマンド（`bin/piweb.js` → `scripts/launcher.mjs`）は空きポートを選び、ワンタイムの起動トークンを生成し、Next.js サーバーを起動して、ローカルのログイン URL を開きます。サーバーはそのトークンを HMAC 署名付きセッション Cookie に交換し、本番（認証がオンのとき）では LAN 入口と Cloudflare クイックトンネルを準備します。
+PiWeb は、公式の `@earendil-works/pi-*` SDK を包む Next.js 16 + React 19 の TypeScript アプリです。`piweb` コマンド（`bin/piweb.js` → `scripts/launcher.mjs`）は空きポートを選び、ワンタイムの起動トークンを生成し、Next.js サーバーを起動してローカル URL を開きます。`PI_WEB_REQUIRE_LOCAL_AUTH=1`、`--public-url`、または非ループバックバインドが指定されていない限り、ループバック直接接続はログインをバイパスします。リモート、LAN、トンネルのクライアントはトークンまたはペアリングコードを HMAC 署名付きセッション Cookie に交換し、本番（認証がオンのとき）では LAN 入口と Cloudflare クイックトンネルを準備します。
 
 PiWeb は、別途インストールした `pi` CLI を置き換えません。両者は**同じ agent ディレクトリ**（既定は `~/.pi/agent`、または `PI_CODING_AGENT_DIR`）を共有します。このディレクトリが主な保存先ですが、唯一のデータルートではありません。セッションのインポートはホームディレクトリにある他ツールの履歴を読み、グローバルスキルは `~/.agents/skills` に置かれる場合があります。詳細は[データ、プライバシー、保持期間](docs/operations/data-and-privacy.md)を参照してください。
 
@@ -253,6 +256,7 @@ PiWeb は、別途インストールした `pi` CLI を置き換えません。�
 - [環境変数リファレンス](docs/operations/environment.md)
 - [データ、プライバシー、保持期間](docs/operations/data-and-privacy.md)
 - [リリース、ダウングレード、ロールバック](docs/operations/release-and-rollback.md)
+- [最新リリースノート（0.3.39）](docs/releases/0.3.39.md)
 - [拡張機能の Web UI](docs/extension-web-ui.md) と[拡張機能の例](examples/piweb-extensions/README.md)
 - ドキュメント案内：[docs/README.md](docs/README.md)
 

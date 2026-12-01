@@ -36,13 +36,13 @@
 
 ## 特色功能
 
-- **对话与上下文** — 流式显示 Markdown、思考过程和工具调用。通过对话大纲跳转，运行时可补充指示或排队发送消息，也能在上下文用量指示中查看 token 用量。
+- **对话与上下文** — 流式显示 Markdown、思考过程和工具调用。支持通过输入框 **`+`** 按钮、拖拽或粘贴上传文件或图片，通过对话大纲跳转，运行时可补充指示或排队发送消息，也能在上下文用量指示中查看 token 用量。
 - **工作区与会话** — 按项目文件夹组织会话。支持重命名、分支、归档、恢复草稿，以及导出为 JSONL 或 HTML。
 - **会话导入** — 搜索并导入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本机历史。PiWeb 就地读取原始文件。
 - **文件与改动** — 在项目生长树中按轮查看改动，包括 `SKILL.md` 读取步骤和 codemode 内的调用。支持源码、Markdown 预览、统一或并排 Diff，以及在对话中引用选中的行。
 - **模型、技能与扩展** — 配置模型提供方，使用 Pi 的 MCP 工具并管理 Pi 包。[通过 Pi 安装扩展](docs/resources.md)，使用内置交互界面与 JSON UI。
-- **上下文检查器** — 查看系统提示词、记忆、技能、工具和对话条目及其资源来源；各类别内按时间降序排列（最新优先），类别按占用大小排序。
-- **手机访问与语言** — 在「设置 → 远程访问」扫码连接。界面支持英语、简体中文、繁体中文、日语和俄语。
+- **上下文检查器** — 支持交互式矩形树图（**图模式**）与 400 格华夫格（**列表模式**），按五大语义分组（`系统提示词`、`工具`、`文件`、`工具结果`、`会话内容`）查看上下文分布、提示词缓存命中率、剩余请求估算与本会话趋势，点击下钻查看条目详情，并可在标题栏内联修改模型**上下文窗口**上限（支持 `200K`/`1M`）。
+- **手机访问与语言** — 在「设置 → 远程连接」扫码连接，并在通用设置中自定义外观（主题配色与浅色/深色/跟随系统）与字体（界面字体和对话字体）。界面支持英语、简体中文、繁体中文、日语和俄语。
 
 <details>
 <summary>更多截图（桌面端与手机端）</summary>
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb
 piweb
 ```
 
-PiWeb 默认打开带认证的 `http://127.0.0.1:30141` 页面（端口占用时自动递增）。在设置中配置模型提供方，或复用已有的 pi 配置。发布包只注册 `piweb` 命令，不会与官方 `pi` CLI 冲突。包内已包含封存的生产构建；如果安装时跳过了生命周期脚本，第一次启动会先构建一次再提供服务。详见[安装与构建](docs/operations/install-and-build.md)。
+PiWeb 默认直接在本机回环打开 `http://127.0.0.1:30141` 页面且无需登录（除非设置 `PI_WEB_REQUIRE_LOCAL_AUTH=1` 或 `--public-url`），同时局域网与隧道连接仍保持认证开启（端口占用时自动递增）。在设置中配置模型提供方，或复用已有的 pi 配置。发布包只注册 `piweb` 命令，不会与官方 `pi` CLI 冲突。包内已包含封存的生产构建；如果安装时跳过了生命周期脚本，第一次启动会先构建一次再提供服务。详见[安装与构建](docs/operations/install-and-build.md)。
 
 ## 使用与远程访问
 
@@ -109,20 +109,20 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 | `--no-open` | 不自动打开浏览器 |
 | `-h, --help` | 显示用法 |
 
-在本机上，启动器会用私有登录凭据打开浏览器，并且不会把该凭据打印出来。再次运行 `piweb` 会重新打开已有实例并登录。
+在默认回环绑定下（未设置 `--public-url` 或 `PI_WEB_REQUIRE_LOCAL_AUTH=1`），本机回环直连会跳过登录，`/?token=…` 会干净跳转回 `/` 而不消耗启动令牌。当要求本机认证时（设置 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、非回环 `-H` 或 `--public-url`），启动器会用私有一次性启动令牌打开浏览器且不会把令牌打印到终端；再次运行 `piweb` 会重新打开已有实例。
 
-在 macOS 和 Linux 上，在网页设置或提示条点击「更新」会自动安装新版本、在原端口优雅重启服务并自动刷新页面；手动升级或 Windows 用户可执行 `npm install -g @rexvane/piweb@latest`，然后重启 `piweb`。卸载：`npm uninstall -g @rexvane/piweb` —— agent 数据和已导入的工具历史不会被改动。降级见[发布、降级与回滚](docs/operations/release-and-rollback.md)。
+通过 `piweb` 启动器启动时（`PIWEB_RESTART_SUPPORTED=1`），**macOS、Linux 与 Windows 全局 npm 安装**均支持在网页设置或更新提示条点击「更新」：macOS 和 Linux 会在原地安装并在原端口优雅重启（退出码 `75`）；Windows 全局 npm 安装会让服务先退出（退出码 `76`）以释放目录占用，启动器在安装目录外完成升级并在原端口自动重启、随后自动刷新页面（若后台安装失败回退旧版本，会在界面展示错误原因）。非启动器托管运行或后台安装失败时，请先停掉 `piweb` 再执行 `npm install -g @rexvane/piweb@latest`，然后重启 `piweb`。卸载：`npm uninstall -g @rexvane/piweb` —— agent 数据和已导入的工具历史不会被改动。降级见[发布、降级与回滚](docs/operations/release-and-rollback.md)。
 
-连接手机或其他设备时，打开 **设置 → 远程访问**，扫描二维码（或复制链接）。同一张码在同一 Wi-Fi 和局域网外都可以用，客户端无需额外软件。这是一个 256 位一次性凭据，有效期 120 秒。生产启动会准备 `0.0.0.0:30142` 上的手机排版代理，以及 Cloudflare 快速隧道（`cloudflared`）。二维码使用隧道的 HTTPS 地址，只有该地址可达后才会出现。本机的 `127.0.0.1:30141` 提供桌面页面。开发模式保持本机访问。
+连接手机或其他设备时，打开 **设置 → 远程连接**，扫描二维码（或复制链接）。同一张码在同一 Wi-Fi 和局域网外都可以用，客户端无需额外软件。这是一个 256 位一次性凭据，有效期 120 秒。生产启动会准备 `0.0.0.0:30142` 上的手机排版代理，以及 Cloudflare 快速隧道（`cloudflared`）。二维码使用隧道的 HTTPS 地址，只有该地址可达后才会出现。本机的 `127.0.0.1:30141` 提供桌面页面。开发模式保持本机访问。「让所有设备重新登录」会使远程 Cookie 和配对码失效，同时保持处于本机回环免认证状态的宿主会话连接。
 
 直连局域网的 HTTP 不加密。二维码地址的 TLS 在 Cloudflare 终止。重启后隧道地址可能变化。
 
 ### 安全说明
 
-- 在 `piweb` 启动器接受的所有启动方式中，认证默认开启（`PI_WEB_AUTH=1`）。
+- 局域网、隧道、非回环绑定、`--public-url` 与代理转发请求默认开启认证（`PI_WEB_AUTH=1`）。不带代理转发头（`x-piweb-remote`、`forwarded`、`x-real-ip`、`cf-connecting-ip`、`cf-ray`、`true-client-ip`、`via`，或非回环/不匹配的 `x-forwarded-*`）的本机回环直连请求会自动免登录，除非设置了 `PI_WEB_REQUIRE_LOCAL_AUTH=1`（回环免登录启用时，通用设置中的「访问认证」行会隐藏）。
 - `PI_WEB_AUTH=0` 只允许绑定回环，且不能设置 `--public-url` / `PI_WEB_PUBLIC_URL`。其他组合会被启动器拒绝。关闭认证时，不会准备内置局域网代理和 Cloudflare 隧道。
 - 开发模式（`--dev` / `PI_WEB_DEV=1`）只允许回环绑定，因为 Next.js 开发端点不受启动令牌保护。
-- 启动令牌通过 `GET /?token=…` 兑换一张经 HMAC 签名的 HttpOnly 会话 Cookie（有效期 30 天；在 HTTPS 下设置 `Secure`）。它不能用在 API 路径或 `Authorization` 头中。没有密码登录；设置 `PI_WEB_PASSWORD` 会使启动器拒绝启动。
+- 在需要认证的请求中，启动令牌通过 `GET /?token=…` 兑换一张经 HMAC 签名的 HttpOnly 会话 Cookie（有效期 30 天；在 HTTPS 下设置 `Secure`）；而在回环免登录生效时，`/?token=…` 会直接跳转回 `/` 而不消耗令牌。启动令牌不能用在 API 路径或 `Authorization` 头中。没有密码登录；设置 `PI_WEB_PASSWORD` 会使启动器拒绝启动。
 - 「让所有设备重新登录」会使现有 Cookie 和配对码失效。
 - 自建反向代理或隧道时，将代理指向 `127.0.0.1:30142`（手机排版）或 `127.0.0.1:30141`（桌面），保持认证开启，并把外部主机名加入白名单（`PI_WEB_TRUSTED_HOSTS=<your-domain>` 或 `--public-url`）。否则请求会返回 403 `untrusted host`。`PIWEB_REMOTE_LAN=0` 会关闭内置代理和快速隧道的自动准备。
 
@@ -134,7 +134,8 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 | --- | --- | --- |
 | `PORT` | `30141` | 主监听端口。`piweb -p` 优先；端口被占用时启动器会按 `+1` 重试。 |
 | `PI_WEB_HOSTNAME` | `127.0.0.1` | 主绑定地址（等同 `-H`）。非回环绑定仍会保持认证开启。 |
-| `PI_WEB_AUTH` | `1` | 认证开关。`0` 仅在绑定回环且没有公开地址时被接受。 |
+| `PI_WEB_AUTH` | `1` | 认证开关。本机回环直连默认免登录（除非设置 `PI_WEB_REQUIRE_LOCAL_AUTH=1`）；`0` 仅在绑定回环且没有公开地址时被接受。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未设置 | 设为 `1` 时禁用本机回环直连免认证，强制 `127.0.0.1` / `localhost` 也必须通过启动令牌或会话 Cookie 登录。 |
 | `PI_WEB_PUBLIC_URL` | 未设置 | 公开地址（等同 `--public-url`）。其主机名会加入 Host 白名单。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 自建反代或命名隧道的 Host 白名单，逗号分隔。 |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb 共用的 agent 目录。它不是唯一数据根，见[数据与隐私](docs/operations/data-and-privacy.md)。 |
@@ -158,7 +159,7 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 | `PI_WEB_PUBLIC_URL` | 未设置 | 公开地址（等同 `--public-url`）。其主机名会加入 Host 白名单，并用于打开登录页。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 逗号分隔的 Host 白名单。自建反代或命名隧道必须列入，否则返回 403 `untrusted host`。 |
 | `PI_WEB_ALLOWED_HOSTS` | 空 | 上游 `agegr/pi-web` 的旧变量名，与 `PI_WEB_TRUSTED_HOSTS` 合并生效。 |
-| `PI_WEB_AUTH` | `1` | 认证开关。`0` 仅在绑定回环且没有公开地址时被接受；关闭认证时不会准备局域网/隧道入口。 |
+| `PI_WEB_AUTH` | `1` | 认证开关。本机回环直连默认免登录（除非设置 `PI_WEB_REQUIRE_LOCAL_AUTH=1`）；`0` 仅在绑定回环且没有公开地址时被接受，关闭认证时不会准备局域网/隧道入口。 |
 | `PI_WEB_UPDATE_CHECK` | `1` | 设为 `0` 时跳过启动时的一次性更新检查。**设置 → 检查更新** 仍可用。 |
 | `PI_WEB_NO_OPEN` | 未设置 | `1` 表示启动后不自动打开浏览器（等同 `--no-open`）。 |
 | `PI_WEB_DEV` | 未设置 | `1` 以开发模式启动（等同 `--dev`）。开发模式只允许回环绑定。 |
@@ -185,6 +186,7 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 | --- | --- | --- |
 | `PI_WEB_SECRET_FILE` | `<agent 目录>/web-secret` | 用于 Cookie 和配对码 HMAC 签名的密钥文件。 |
 | `PI_WEB_SECRET` | 未设置（读密钥文件） | 签名密钥，格式为 **32 字节的 base64url 编码**。设置后不再读文件。非法值会报错，而不是静默轮换密钥。 |
+| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未设置 | 设为 `1` 时禁用本机回环直连免认证，即使是本机直连请求也要求通过启动令牌或会话 Cookie 认证。 |
 | `PI_WEB_PASSWORD` | 已移除 | 密码登录已删除。若设置此变量，启动器会**拒绝启动**。 |
 
 #### 数据、工具与留存
@@ -194,8 +196,9 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb 共用的 agent 目录：设置、模型与凭据、会话、上传。它不是唯一数据根，见[数据与隐私](docs/operations/data-and-privacy.md)。 |
 | `PI_WEB_EDITOR` | `code` | 「在编辑器中打开」使用的本机编辑器命令，仅对本机操作者有意义。 |
 | `PI_WEB_UPLOAD_RETENTION` | `30`（天） | `web-uploads` 中未被引用文件的后台清扫阈值。`0` 关闭该清扫。清扫会先复制到 `~/.agents/backups/`，并记入 `INDEX.md`。 |
-| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 启用 | 删除会话时，一并清理仅被该会话引用的上传文件（先备份再删除）。`0` 保留这些上传。 |
+| `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 启用 | 删除会话时，一并把仅被该会话引用的上传文件移入**系统回收站**（不另存备份副本）。`0` 保留这些上传。 |
 | `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | 关闭 | `1` 允许模型发现探测私网地址（本地推理常用）。默认关闭，以限制 SSRF。 |
+| `PIWEB_AUTO_THINKING_PROBE` | 启用 | `0` / `false` / `off` / `no` 关闭自定义 OpenAI 兼容模型的后台思考档位探测。 |
 | `PI_OFFLINE` | 未设置 | `1` / `true` / `yes` 跳过 PiWeb / SDK 的联网动作，例如更新检查、gh 身份查询和安装遥测。这不是操作系统级断网。 |
 | `PI_TELEMETRY` | 未设置 | Pi SDK 的安装遥测开关（`1` / `true` / `yes` 开启，`0` / `false` / `no` 关闭）。未设置时由 SDK 的 `enableInstallTelemetry`（默认开启）决定。PiWeb 源码本身不读取该变量，由捆绑的 SDK 消费。 |
 
@@ -235,15 +238,15 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 
 不要在部署中使用这些变量。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL` 和 `PIWEB_LINT_SKIP_INSTALL` 仅用于测试和 CI。
 
-启动器、锁和测试还会注入：`PI_WEB_LAUNCH_TOKEN`（一次性本机登录令牌，每次启动重新生成）、`PIWEB_PORT`（写入子进程的实际端口）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上打开本机浏览器时的临时地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 属于进程或 Next.js 约定（构建脚本会关闭 Next 遥测）。
+启动器、锁和测试还会注入：`PI_WEB_LAUNCH_TOKEN`（一次性本机登录令牌，每次启动重新生成）、`PI_WEB_LISTEN_HOST`（写入子进程的实际绑定主机名）、`PIWEB_PORT`（写入子进程的实际端口）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上打开本机浏览器时的临时地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 属于进程或 Next.js 约定（构建脚本会关闭 Next 遥测）。
 
-PiWeb 还会读取 `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA` 等操作系统路径变量，以及可选的 `WORKBUDDY_CONFIG_DIR` 和 `QWEN_HOME`（用于对应的会话导入来源）。
+PiWeb 还会读取 `HOME`、`USERPROFILE`、`TEMP` / `TMP`、`APPDATA`、`LOCALAPPDATA`、`XDG_DATA_HOME`（Linux Freedesktop 回收站根目录）等操作系统路径变量，以及可选的 `WORKBUDDY_CONFIG_DIR` 和 `QWEN_HOME`（用于对应的会话导入来源）。
 
 </details>
 
 ## 工作原理
 
-PiWeb 是基于 Next.js 16 + React 19 的 TypeScript 应用，封装了官方 `@earendil-works/pi-*` SDK。`piweb` 命令（`bin/piweb.js` → `scripts/launcher.mjs`）会选择空闲端口、生成一次性启动令牌、拉起 Next.js 服务，并打开本机登录地址。服务将令牌兑换为经 HMAC 签名的会话 Cookie；在生产模式且认证开启时，还会准备局域网入口和 Cloudflare 快速隧道。
+PiWeb 是基于 Next.js 16 + React 19 的 TypeScript 应用，封装了官方 `@earendil-works/pi-*` SDK。`piweb` 命令（`bin/piweb.js` → `scripts/launcher.mjs`）会选择空闲端口、生成一次性启动令牌、拉起 Next.js 服务，并打开本机地址。未设置 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、`--public-url` 或非回环绑定时，本机回环直连免登录；远程、局域网与隧道客户端则将令牌或配对码兑换为经 HMAC 签名的会话 Cookie，在生产模式且认证开启时还会准备局域网入口和 Cloudflare 快速隧道。
 
 PiWeb 不会取代单独安装的 `pi` CLI。两者**共用同一个 agent 目录**（默认 `~/.pi/agent`，或由 `PI_CODING_AGENT_DIR` 指定）。该目录是主要存储，但不是唯一数据根——会话导入会读取家目录下其他工具的历史，全局技能可能位于 `~/.agents/skills`。详见[数据、隐私与留存](docs/operations/data-and-privacy.md)。
 

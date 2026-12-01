@@ -1,10 +1,10 @@
 # 发布、降级与回滚
 
-维护日期：2026-11-28。本文是**用户/部署者**的升级、降级与故障回滚手册；维护者发布流程见 [.github/RELEASING.md](../../.github/RELEASING.md)。数据目录与备份约定见[数据目录、隐私与留存](data-and-privacy.md)。
+维护日期：2026-12-02。本文是**用户/部署者**的升级、降级与故障回滚手册；维护者发布流程见 [.github/RELEASING.md](../../.github/RELEASING.md)。数据目录与备份约定见[数据目录、隐私与留存](data-and-privacy.md)。
 
 ## 先记住三件事
 
-1. **升级/降级前先停 `piweb`**。运行中的实例不要直接替换安装目录或 `.next`。
+1. **手动升级/降级前先停 `piweb`**。运行中的实例不要直接手动替换安装目录或 `.next`（Windows 上通过 `piweb` 启动器托管的全局 npm 安装走应用内更新时，由服务端先退出释放目录占用并交由启动器自动完成替换）。
 2. **先备份数据**：复制整个 agent 目录（默认 `~/.pi/agent`，或 `PI_CODING_AGENT_DIR` 指向的目录）以及 `~/.agents/skills`、`~/.agents/backups`。升级不迁移数据，但降级可能遇到旧版本不认识的字段。
 3. **以 npm 安装形态为准**：本文件默认你通过 `npm install -g @rexvane/piweb` 安装。源码检出的自动更新另见“源码检出的自动更新”一节，风险更高。
 
@@ -27,9 +27,9 @@ piweb
 ```
 
 - 指定版本：`npm install -g @rexvane/piweb@0.3.35`。
-- 应用内更新（设置 → 通用中的「PiWeb 版本」/ 右下角提示条；内置 Pi 内核随 PiWeb 发版升级）：
+- 应用内更新（设置 → 通用中的「PiWeb 版本」/ 右下角提示条；内置 Pi 依赖随 PiWeb 发版升级）：
   - 在 macOS / Linux 上通过 `piweb` 启动器运行的全局 npm 安装或 Git 检出，点击「更新」后会自动安装新版本、优雅停机（退出码 `75`）、在原端口自动拉起新实例（不重复打开浏览器）并在就绪后自动刷新页面；
-  - Windows 上因为运行中的文件被占用，面板仍会给出“先停 `piweb` 再运行”的命令和复制按钮。
+  - 在 Windows 上通过 `piweb` 启动器托管（`PIWEB_RESTART_SUPPORTED=1`）的全局 npm 安装同样支持应用内一键更新：服务端先校验目标版本并确认无活跃阻塞状态后以退出码 `76` 优雅停机并释放安装目录占用，父启动器切换到系统临时目录执行 `npm install -g @rexvane/piweb@latest --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org`（自动沿用当前代理设置），校验安装目录与 `.next` 后在原端口自动拉起新版本并自动刷新页面；若后台安装失败，启动器会自动恢复原服务并通过 `PIWEB_DEFERRED_UPDATE_ERROR` 在界面展示错误原因。只有在非 `piweb` 启动器托管（未启用 `PIWEB_RESTART_SUPPORTED`）的 Windows npm 安装中，面板才会退回给出“先停 `piweb` 再运行”的命令和复制按钮。
 - 发布包自带已封存的 `.next`，正常升级不需要本机编译；只有安装不完整或跳过生命周期脚本时，首次启动才会现场构建一次（见[安装与构建机制](install-and-build.md)）。
 
 ## 降级（回滚到旧版本）
@@ -52,7 +52,7 @@ piweb
 
 | 现象 | 处理 |
 | --- | --- |
-| 面板提示先停止 `piweb` 再运行命令（Windows 文件占用） | 停掉 `piweb`，在终端执行面板给出的 `npm install -g @rexvane/piweb@latest`，再启动。 |
+| Windows 延迟自更新失败（`PIWEB_DEFERRED_UPDATE_ERROR`）或未托管实例提示手动命令 | 若为启动器托管的延迟自更新失败（`EBUSY` / `EACCES` / 网络超时），先关闭占用安装目录的终端或文件管理器后重试，或停止 `piweb` 后在终端手动执行 `npm install -g @rexvane/piweb@latest`；若面板直接显示手动命令（非 `piweb` 启动器托管），停掉 `piweb` 后执行复制出来的命令再启动。 |
 | 更新命令失败（网络/registry 报错） | 直接重试；国内镜像同步延迟时加 `--registry=https://registry.npmjs.org`。 |
 | 更新完成但版本没变 | `npm ls -g --depth=0 @rexvane/piweb` 确认是否更新到了其它副本；当前安装若是项目依赖而非全局包，按当初安装方式更新。 |
 | 更新后无法启动、构建校验失败 | 先重装当前版本：`npm install -g @rexvane/piweb@latest`；仍失败则重装上一个已知可用版本（降级）。 |

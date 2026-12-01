@@ -5,14 +5,14 @@ PiWeb 本体以 MIT 许可证发布，全文见仓库根目录的 [LICENSE](./LI
 中使用到的第三方组件，以及它们的许可证、来源与获取方式。
 
 > 本文件是合规信息汇总，不构成法律意见；最终使用以各组件自身的许可证原文为准。
-> 数据基线：仓库 HEAD 的 `package-lock.json`（lockfileVersion 3，508 个包条目），
+> 数据基线：仓库 HEAD 的 `package-lock.json`（lockfileVersion 3，509 个包条目），
 > 由审计脚本逐包读取 `node_modules/<pkg>/package.json` 的 `license` 字段与 lock 字段核对；
 > 审计证据目录与按日期的审计报告已随 2026-11-15 收尾清理移出仓库（可由 git 历史恢复）；本文件的许可证数据以当前 `package-lock.json` 与 `node_modules` 为准。
 
 ## 1. 总体情况
 
 - PiWeb 自身：MIT（`package.json` 的 `"license": "MIT"`，`LICENSE` 首行为 `MIT License`）。
-- 依赖树许可证分布（按包条目计）：MIT 357、Apache-2.0 78、BSD-3-Clause 17、ISC 17、MPL-2.0 12、
+- 依赖树许可证分布（按包条目计）：MIT 357、Apache-2.0 79、BSD-3-Clause 17、ISC 17、MPL-2.0 12、
   LGPL-3.0-or-later 10、Apache-2.0 AND LGPL-3.0-or-later 3、BlueOak-1.0.0 3、MIT-0 2、0BSD 2、
   BSD-2-Clause 2、Apache-2.0 AND LGPL-3.0-or-later AND MIT 1、CC-BY-4.0 1、
   (BSD-3-Clause AND Apache-2.0) 1、Unlicense 1、CC0-1.0 1；无 GPL/AGPL，无未知/缺失许可证条目。
