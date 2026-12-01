@@ -17,7 +17,6 @@ type ContextMessage = ContextMessageLike & {
 };
 
 type ContextSource = {
-	systemChars: number;
 	/** 直接传入消息（测试 / 静态场景） */
 	messages?: ContextMessage[];
 	/** 惰性取最新消息：打开弹窗时才读，父组件流式更新不需要换 source 引用 */

@@ -495,19 +495,6 @@ export const IconWrapTextOutline14 = ({ size = 14, ...rest }: P) => (
 	</svg>
 );
 
-/** 对话气泡描边图标（「在会话中创建」等用） */
-export const IconChatBubbleOutline16 = ({ size = 16, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
-		<path
-			d="M8 1.75C4.27208 1.75 1.25 4.39152 1.25 7.65C1.25 9.1046 1.85296 10.4366 2.85355 11.4664C2.73517 12.2389 2.41615 13.0913 1.98156 13.7848C1.83842 14.0133 2.02096 14.3036 2.28862 14.2739C3.41068 14.1494 4.53359 13.7704 5.39412 13.1904C6.20885 13.4241 7.08703 13.55 8 13.55C11.7279 13.55 14.75 10.9085 14.75 7.65C14.75 4.39152 11.7279 1.75 8 1.75Z"
-			stroke="currentColor"
-			strokeWidth="1.3"
-			strokeLinejoin="round"
-		/>
-		<path d="M5.25 6.8H10.75M5.25 9.1H8.75" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-	</svg>
-);
-
 /** 地球仪线框（网络搜索 / 网页抓取步骤用） */
 export const IconGlobeOutline14 = ({ size = 14, ...rest }: P) => (
 	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>

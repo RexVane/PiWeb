@@ -53,7 +53,7 @@ import { recycleTemporaryDirectory } from "./recycle-temporary";
 import { projectedContextUsage } from "./session/metrics";
 import { TrajLedger, buildTrajectoryFromEntries, toolStepPreview, toTrajTokens } from "./trajectory";
 import { sanitizeToolOutput } from "./text-sanitize";
-import { redactJsonl, redactSecrets } from "./secret-redaction";
+import { redactJsonl } from "./secret-redaction";
 import { isAbortMessage, isCancellationError } from "./chat/cancellation";
 import { isClaudeTaskNotification } from "./chat/task-notification";
 import { SessionDiskTracker } from "./session-disk-sync";

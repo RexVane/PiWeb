@@ -21,7 +21,7 @@ const WARM: ContextBreakdown = { systemPrompt: 2500, systemTools: 4100, customTo
 const MESSAGES = [{ role: "user", content: [{ type: "text", text: "hello there, please look at the project" }] }];
 
 function meter(breakdown: ContextBreakdown, loadFull?: () => unknown) {
-	return <ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, messages: MESSAGES, breakdown, loadFull }} />;
+	return <ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ messages: MESSAGES, breakdown, loadFull }} />;
 }
 
 describe("上下文圆环直接打开 Magpie 检查器", () => {
@@ -53,7 +53,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 
 	it("打开弹窗前不读取消息，点圆环打开后才通过惰性 getter 取最新内容", () => {
 		const getMessages = vi.fn(() => MESSAGES);
-		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ systemChars: 0, getMessages, breakdown: WARM }} />);
+		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		expect(getMessages).toHaveBeenCalled();
@@ -79,7 +79,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 			{ role: "summary", summaryKind: "compaction", content: [], timestamp: 2 },
 			{ role: "user", content: [{ type: "text", text: "y".repeat(800) }], timestamp: 3 },
 		];
-		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ systemChars: 0, messages: postMessages, breakdown: COMPACTED }} />);
+		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ messages: postMessages, breakdown: COMPACTED }} />);
 		const button = screen.getByTitle("5.00% 压缩后估算");
 		const ringCircles = button.querySelectorAll("circle");
 		expect(Number.parseFloat((ringCircles[1]?.getAttribute("stroke-dasharray") ?? "0").split(" ")[0])).toBeGreaterThan(0);
@@ -90,7 +90,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 
 		cleanup();
 		const getMessages = vi.fn(() => []);
-		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ systemChars: 0, getMessages, breakdown: WARM }} />);
+		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle("上下文用量未知"));
 		expect(screen.queryByText(/已压缩：真实 Token 用量将在下次对话回复后更新/)).toBeNull();
@@ -122,7 +122,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 
 	it("在「上下文窗口」标题后直接显示数字与带框「修改」按钮，支持实时保存同步重算", async () => {
 		const fetchMock = stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }));
-		const view = render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		const view = render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		const heading = screen.getByRole("heading", { name: "上下文窗口" });
 		expect(heading.parentElement?.textContent).toContain("200K");
@@ -143,16 +143,16 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		expect(screen.getByRole("button", { name: "修改" })).toBeTruthy();
 		expect(screen.getByTitle("2.40% 上下文估算")).toBeTruthy();
 
-		view.rerender(<ContextMeter percent={2.4} tokens={24000} contextWindow={1000000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		view.rerender(<ContextMeter percent={2.4} tokens={24000} contextWindow={1000000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		expect(screen.getByText("1M")).toBeTruthy();
-		view.rerender(<ContextMeter percent={20} tokens={24000} contextWindow={120000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		view.rerender(<ContextMeter percent={20} tokens={24000} contextWindow={120000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		expect(screen.getByText("120K")).toBeTruthy();
 	});
 
 	it("保存后快照还没追上时先显示刚保存的值；props 变成别的值（别处改过）就以 props 为准", async () => {
 		stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }));
 		const renderMeter = (contextWindow: number) => (
-			<ContextMeter percent={12} tokens={24000} contextWindow={contextWindow} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />
+			<ContextMeter percent={12} tokens={24000} contextWindow={contextWindow} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />
 		);
 		const view = render(renderMeter(200000));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
@@ -174,7 +174,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		const save = vi.fn(() => ({ payload: { success: true, data: { contextWindow: 1, builtin: 200000 } } }));
 		const fetchMock = stubModelsApi(save);
 		const outer = vi.fn();
-		render(<div onKeyDown={outer}><ContextMeter percent={12} tokens={24000} contextWindow={128000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} /></div>);
+		render(<div onKeyDown={outer}><ContextMeter percent={12} tokens={24000} contextWindow={128000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} /></div>);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		await screen.findByText("pi 内置目录：200,000");
@@ -197,7 +197,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 
 	it("保存失败留在编辑态并显示原因", async () => {
 		stubModelsApi(() => ({ status: 409, payload: { success: false, error: "models.json 已被修改，请重新加载后再保存" } }));
-		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		fireEvent.keyDown(input(), { key: "Enter" });
@@ -208,7 +208,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 
 	it("contextWindow 为空时有模型仍显示无框「—」与带框「修改」按钮，且 token 单位不误显示成字符", async () => {
 		const fetchMock = stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }), null);
-		render(<ContextMeter percent={null} tokens={88740} contextWindow={null} model={MODEL} source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM }} />);
+		render(<ContextMeter percent={null} tokens={88740} contextWindow={null} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle("上下文用量未知"));
 
 		const heading = screen.getByRole("heading", { name: "上下文窗口" });
@@ -324,7 +324,7 @@ describe("Magpie 上下文分布图、悬停定位与详情折叠", () => {
 				percent={12}
 				tokens={24000}
 				contextWindow={200000}
-				source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM, sessionId: "sess-123" }}
+				source={{ messages: MESSAGES, breakdown: WARM, sessionId: "sess-123" }}
 			/>,
 		);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
@@ -359,7 +359,7 @@ describe("Magpie 上下文分布图、悬停定位与详情折叠", () => {
 				percent={13}
 				tokens={26000}
 				contextWindow={200000}
-				source={{ systemChars: 0, messages: MESSAGES, breakdown: { ...WARM }, sessionId: "sess-123" }}
+				source={{ messages: MESSAGES, breakdown: { ...WARM }, sessionId: "sess-123" }}
 			/>,
 		);
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -399,7 +399,7 @@ describe("Magpie 上下文分布图、悬停定位与详情折叠", () => {
 				percent={12}
 				tokens={24000}
 				contextWindow={200000}
-				source={{ systemChars: 0, messages: MESSAGES, breakdown: WARM, sessionId: "sess-order" }}
+				source={{ messages: MESSAGES, breakdown: WARM, sessionId: "sess-order" }}
 			/>,
 		);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));

@@ -379,35 +379,15 @@ describe("会话分支：树、切换、标签", () => {
 		sm.appendMessage(assistant("新的第二答", 3100));
 		const file = sm.getSessionFile()!;
 		const m = open(file);
-		const { buildSessionTree } = await import("../src/lib/session-tree");
-
-		expect(buildSessionTree(m.sm).nodes.map((node) => [node.text, node.indent, node.forked, node.active, node.current])).toEqual([
-			["第一问", 0, false, true, false],
-			["旧的第二问", 1, true, false, false],
-			["新的第二问", 1, true, true, true],
-		]);
-		expect(buildSessionTree(m.sm).nodes[1].leafId).toBe(a2);
-
-		// 接口返回同一份，并保留最早的两个字段
-		const route = await import("../src/app/api/agent/[id]/tree/route");
-		const { encodeSessionId } = await import("../src/lib/pi");
-		const response = await route.GET(new Request("http://localhost/api/agent/x/tree"), { params: Promise.resolve({ id: encodeSessionId(file) }) });
-		const json = await response.json();
-		expect(json.success).toBe(true);
-		expect(json.data.nodes).toHaveLength(3);
-		expect(json.data.userMessages.map((item: { text: string; depth: number }) => [item.text, item.depth])).toEqual([["第一问", 0], ["旧的第二问", 1], ["新的第二问", 1]]);
-		expect(json.data.activeUserId).toBe(json.data.nodes[2].entryId);
 
 		// 切到旧分支：对话变成那条分支的内容，并通知所有开着这份会话的页面重新取快照
 		const before = frames(m).length;
 		expect(await manager.execute(m, { cmd: "navigate", entryId: a2 })).toMatchObject({ ok: true, data: { cancelled: false } });
 		expect(frames(m).slice(before).some((frame) => frame.type === "resync")).toBe(true);
 		expect(visible((await manager.buildSnapshot(m)).messages).map(textOf)).toEqual(["第一问", "第一答", "旧的第二问", "旧的第二答"]);
-		expect(buildSessionTree(m.sm).nodes.map((node) => [node.text, node.active])).toEqual([["第一问", true], ["旧的第二问", true], ["新的第二问", false]]);
 
 		// 标签存进会话文件（pi 终端的 /tree 读的也是它）：重新从磁盘打开还在
 		expect(await manager.execute(m, { cmd: "setLabel", entryId: u2, text: "  回滚点 " })).toEqual({ ok: true, data: { label: "回滚点" } });
-		expect(buildSessionTree(m.sm).nodes.find((node) => node.entryId === u2)?.label).toBe("回滚点");
 		const { SessionManager } = await import("../src/lib/pi");
 		expect(SessionManager.open(file).getLabel(u2)).toBe("回滚点");
 		// 打标签不改变眼前的对话

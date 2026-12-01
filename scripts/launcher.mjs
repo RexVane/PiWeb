@@ -13,7 +13,7 @@ import { readSystemProxy } from "./system-proxy.mjs";
 import { launchTokenIpcPath, launchIpcProof, validLaunchIpcProof } from "./web-auth-protocol.mjs";
 import { lockChildEnvironment } from "./lock-child-env.mjs";
 import { isolatedCommandEnv, OFFICIAL_REGISTRY_ARGS, readHttpProxySetting } from "./update-environment.mjs";
-import { applyProxyEnv, nodeSupportsEnvProxy } from "./proxy-env.mjs";
+import { applyProxyEnv } from "./proxy-env.mjs";
 export { readHttpProxySetting } from "./update-environment.mjs";
 export { applyProxyEnv, nodeSupportsEnvProxy } from "./proxy-env.mjs";
 export { isMainModule } from "./entrypoint.mjs";

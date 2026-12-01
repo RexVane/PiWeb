@@ -219,23 +219,6 @@ export function Row({ title, desc, children }: { title: string; desc?: string; c
 	);
 }
 
-/** 标题在上、内容整行在下（dsh 外观三卡的排布） */
-export function RowColumn({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
-	return (
-		<div className="hairline-b flex flex-col gap-3 pb-5">
-			<div>
-				<div style={{ fontSize: "var(--dsh-content-font-size)", fontWeight: 400 }}>{title}</div>
-				{desc && (
-					<div className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>
-						{desc}
-					</div>
-				)}
-			</div>
-			{children}
-		</div>
-	);
-}
-
 /** 字号步进器：− 值 ＋（越界禁用；点中间数值回到 14 默认） */
 export function FontSizeStepper({ value, onChange, max }: { value: number; onChange: (v: number) => void; max: number }) {
 	return (

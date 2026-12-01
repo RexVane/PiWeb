@@ -7,7 +7,6 @@ import { BoundaryError } from "@/lib/path-security";
 import { POST as create } from "@/app/api/agent/new/route";
 import { GET as resources } from "@/app/api/agent/resources/route";
 import { POST as command } from "@/app/api/agent/[id]/route";
-import { GET as tree } from "@/app/api/agent/[id]/tree/route";
 import { GET as exportSession } from "@/app/api/sessions/[id]/export/route";
 import { POST as prompt } from "@/app/api/prompts/route";
 const context = () => ({ params: Promise.resolve({ id: "probe" }) });
@@ -23,7 +22,6 @@ it.each([
 	["create", () => create(post("agent/new", { cwd: "/project" }))],
 	["resources", () => resources(get("agent/resources?cwd=project"))],
 	["command", () => command(post("agent/probe", { cmd: "abort" }), context())],
-	["tree", () => tree(get("agent/probe/tree"), context())],
 	["export", () => exportSession(get("sessions/probe/export"), context())],
 	["prompt body", () => prompt(post("prompts", { action: "read", cwd: "/project", filePath: "AGENTS.md" }))],
 ] as const)("%s failures preserve OS categories without exposing server paths", async (_name, request) => {

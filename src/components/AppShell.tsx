@@ -641,12 +641,6 @@ export function AppShell() {
 	}, [snapshot?.contextResources]);
 	const contextLookup = useCallback((path: string) => contextResourcesRef.current.find((r) => r.path === path)?.content, []);
 
-	// 上下文分段的数据源：系统提示词按注入资源字符数（很便宜）；
-	// 消息字符统计交给 ContextMeter 弹窗打开时再算，避免每次 token 增量全量扫描
-	const contextSystemChars = useMemo(
-		() => (snapshot?.contextResources ?? []).reduce((sum, r) => sum + (r.content?.length ?? 0), 0),
-		[snapshot?.contextResources],
-	);
 	// 上下文圆环不跟着消息数组换引用：弹窗打开时才通过 getter 读最新消息。
 	// ref 每次渲染更新，getter 与 source 对象保持稳定，输入区因此不会被 token 流击穿。
 	const latestMessagesRef = useRef(state.messages);
@@ -657,14 +651,13 @@ export function AppShell() {
 	const compactedRecently = Boolean((state.compaction?.phase === "end" && !state.compaction?.errorMessage) || latestCompaction);
 	const composerContextSource = useMemo(
 		() => ({
-			systemChars: contextSystemChars,
 			getMessages: getComposerMessages,
 			breakdown: snapshot?.contextBreakdown,
 			compacted: compactedRecently,
 			loadFull: loadFullContext,
 			sessionId: currentId,
 		}),
-		[contextSystemChars, getComposerMessages, snapshot?.contextBreakdown, compactedRecently, loadFullContext, currentId],
+		[getComposerMessages, snapshot?.contextBreakdown, compactedRecently, loadFullContext, currentId],
 	);
 	const isStreaming = snapshot?.isStreaming ?? false;
 	const archiveActivePathRef = useRef(currentPath);

@@ -2239,13 +2239,6 @@ body[data-ds-dark-theme] {
 	color: var(--dsw-label-caption);
 	transition: transform 0.2s var(--isx-ease), color 0.2s var(--isx-ease);
 }
-.pw-fail-dot {
-	width: 5px;
-	height: 5px;
-	border-radius: 50%;
-	background: var(--dsw-danger);
-	flex: none;
-}
 .pw-icon[data-badge="work"],
 .pw-icon[data-badge="think"],
 .pw-icon[data-badge="inspect"],
@@ -2515,10 +2508,6 @@ button.pw-line.pw-phase-head:hover {
 .pw-phase-diff .pw-del {
 	color: var(--dsw-danger);
 }
-.pw-summary-dur {
-	flex: none;
-	font-variant-numeric: tabular-nums;
-}
 .pw-phase-body {
 	display: flex;
 	flex-direction: column;
@@ -2585,38 +2574,6 @@ button.pw-line.pw-think-prose-line:hover {
 button.pw-line:hover .pw-hover-chev,
 .pw-line[aria-expanded="true"] .pw-hover-chev {
 	opacity: 0.88;
-}
-.pw-step-think-quiet {
-	padding-left: 0;
-	min-height: 22px;
-}
-.pw-phase-body .pw-step-think-quiet {
-	padding-left: 25px;
-}
-.pw-step-think-quiet > .pw-body {
-	min-width: 0;
-	flex: 1;
-}
-button.pw-line.pw-think-quiet-line {
-	width: auto;
-	max-width: 100%;
-	margin: 1px 0;
-	padding: 2px 6px 2px 9px;
-	min-height: 22px;
-	line-height: 1.55;
-	border-left: 1.5px solid color-mix(in srgb, var(--dsw-border-l3) 75%, transparent);
-	border-radius: 0 6px 6px 0;
-	font-size: var(--piweb-chat-font-t);
-	color: var(--dsw-label-caption);
-}
-button.pw-line.pw-think-quiet-line:hover {
-	padding-left: 9px;
-	color: var(--dsw-label-secondary);
-	border-left-color: var(--dsw-border-l3);
-}
-.pw-think-quiet-line .pw-gist {
-	flex: 0 1 auto;
-	white-space: normal;
 }
 .pw-work-line {
 	display: flex;
@@ -4517,133 +4474,12 @@ body[data-ds-dark-theme] {
 	}
 }
 
-/* 2. BoardUI <AgentLimitsCard /> Stacked Context Meter & Interactive Dot Legend */
-.pw-agent-limits-bar,
+/* 2. Turn token bar */
 .pw-turn-token-bar {
 	gap: 1.5px;
 	padding: 1px;
 	background: var(--dsw-selector);
 	box-shadow: inset 0 1px 2px var(--pw-specular-inner), 0 0 0 0.5px var(--dsw-border-l2);
-}
-.pw-agent-limits-seg {
-	height: 100%;
-	border-radius: 3px;
-	transition: width 260ms var(--pw-spring-smooth), opacity 180ms ease, filter 180ms ease;
-}
-.pw-agent-limits-seg:first-child {
-	border-top-left-radius: 999px;
-	border-bottom-left-radius: 999px;
-}
-.pw-agent-limits-seg:last-child {
-	border-top-right-radius: 999px;
-	border-bottom-right-radius: 999px;
-}
-.pw-agent-limits-row {
-	padding: 2px 6px;
-	margin: 0 -6px;
-	border-radius: 8px;
-	transition: background 160ms ease, opacity 160ms ease, color 160ms ease;
-}
-.pw-agent-limits-row[data-active="true"] {
-	background: var(--dsw-hover);
-	color: var(--dsw-label-primary);
-}
-.pw-agent-limits-row[data-dimmed="true"] {
-	opacity: 0.9;
-}
-.pw-agent-limits-dot {
-	flex: none;
-	transition: transform 180ms var(--pw-spring-snappy), box-shadow 180ms ease;
-}
-.pw-agent-limits-row[data-active="true"] .pw-agent-limits-dot {
-	transform: scale(1.22);
-}
-.pw-agent-limits-seg[data-clickable="true"] {
-	cursor: pointer;
-}
-.pw-agent-limits-seg[data-clickable="true"]:hover {
-	filter: brightness(1.08);
-}
-.pw-agent-limits-row-clickable {
-	width: calc(100% + 12px);
-	border: 0;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	cursor: pointer;
-}
-.pw-agent-limits-row-clickable:hover {
-	background: var(--dsw-hover);
-	color: var(--dsw-label-primary);
-}
-.pw-ctx-inspector-tab {
-	border-radius: 999px;
-	padding: 4px 10px;
-	font-size: 12px;
-	border: 0.5px solid transparent;
-	background: transparent;
-	color: var(--dsw-label-secondary);
-	cursor: pointer;
-	transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.pw-ctx-inspector-tab:hover {
-	background: var(--dsw-hover);
-	color: var(--dsw-label-primary);
-}
-.pw-ctx-inspector-tab[data-active="true"] {
-	background: var(--dsw-active);
-	border-color: var(--dsw-border-l2);
-	color: var(--dsw-label-primary);
-	font-weight: 600;
-}
-.pw-ctx-inspector-item {
-	border-radius: 10px;
-	border: 0.5px solid var(--dsw-border-l2);
-	background: var(--dsw-bg-elevated, var(--dsw-hover));
-	overflow: hidden;
-}
-.pw-ctx-inspector-item[data-open="true"] {
-	border-color: var(--dsw-border-l3);
-}
-.pw-ctx-inspector-item-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	padding: 8px 10px;
-	border: 0;
-	background: transparent;
-	color: inherit;
-	font-size: var(--dsh-content-font-size-secondary);
-	cursor: pointer;
-}
-.pw-ctx-inspector-item-head:hover {
-	background: var(--dsw-hover);
-}
-.pw-ctx-inspector-tag {
-	border-radius: 999px;
-	padding: 1px 7px;
-	font-size: 10.5px;
-	border: 0.5px solid var(--dsw-border-l2);
-	color: var(--dsw-label-secondary);
-	background: var(--dsw-bg-base, transparent);
-}
-.pw-ctx-inspector-tag[data-error="true"] {
-	border-color: var(--dsw-danger);
-	color: var(--dsw-danger);
-}
-.pw-ctx-inspector-minibar {
-	width: 56px;
-	height: 5px;
-	border-radius: 999px;
-	background: var(--dsw-selector);
-	overflow: hidden;
-	flex: none;
-}
-.pw-ctx-inspector-minibar > span {
-	display: block;
-	height: 100%;
-	border-radius: 999px;
 }
 .pw-ctx-inspector-item-body {
 	border-top: 0.5px solid var(--dsw-border-l2);
@@ -5231,21 +5067,6 @@ body[data-ds-dark-theme] .pw-ctx-health[data-level="critical"] {
 	padding-top: 8px;
 	border-top: 0.5px solid var(--dsw-border-l1);
 }
-.pw-ctx-detail-group {
-	display: flex;
-	flex-direction: column;
-}
-.pw-ctx-detail-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	padding: 6px 4px;
-	border: 0;
-	background: transparent;
-	cursor: pointer;
-	font-size: 13px;
-}
 .pw-ctx-detail-box {
 	border-radius: 10px;
 	border: 0.5px solid var(--dsw-border-l2);
@@ -5609,8 +5430,7 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 		0 3px 10px rgba(0, 0, 0, 0.22);
 }
 
-/* 6. Bencho ToastStack Layered Notification Cards (.pw-toast-stack / .pw-toast-card) */
-.pw-toast-stack,
+/* 6. Bencho Notification Cards (.pw-toast-card) */
 .pw-toast-card {
 	position: relative;
 	isolation: isolate;
@@ -5626,43 +5446,6 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 	box-shadow: var(--pw-shadow-floating);
 	font-size: var(--piweb-chat-font-s, 13px);
 	transition: transform 260ms var(--pw-spring-snappy), box-shadow 260ms ease, border-color 200ms ease;
-}
-/* Tucked peek cards behind the front toast (Bencho ToastStack signature) */
-.pw-toast-stack::before,
-.pw-toast-stack::after {
-	content: "";
-	position: absolute;
-	left: 10px;
-	right: 10px;
-	height: 100%;
-	border-radius: 15px;
-	background: var(--dsw-bg-elevated);
-	border: 1px solid var(--dsw-border-l2);
-	pointer-events: none;
-	transition: transform 280ms var(--pw-spring-snappy), opacity 240ms ease;
-}
-.pw-toast-stack::before {
-	top: -6px;
-	z-index: -1;
-	transform: scale(0.95);
-	opacity: 0.65;
-}
-.pw-toast-stack::after {
-	top: -11px;
-	z-index: -2;
-	transform: scale(0.9);
-	opacity: 0.35;
-}
-.pw-toast-stack:hover {
-	transform: translateY(2px);
-}
-.pw-toast-stack:hover::before {
-	transform: translateY(-4px) scale(0.97);
-	opacity: 0.82;
-}
-.pw-toast-stack:hover::after {
-	transform: translateY(-8px) scale(0.93);
-	opacity: 0.52;
 }
 .pw-toast-icon {
 	display: inline-flex;
@@ -5768,8 +5551,7 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 @media (prefers-reduced-motion: reduce) {
 	.liq-sw,
 	.liq-thumb,
-	.pw-slingshot-btn,
-	.pw-toast-stack {
+	.pw-slingshot-btn {
 		transition-duration: 140ms;
 	}
 }

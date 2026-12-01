@@ -28,13 +28,6 @@ import {
 import { fmtPercent, fmtTokens } from "@/lib/format";
 import { formatCapacity } from "@/lib/model-draft";
 
-export interface ContextCategoryMeta {
-	key: ContextCategoryKey;
-	label: string;
-	color: string;
-	chars: number;
-}
-
 type VizLook = "map" | "grid";
 type ContentsFilter = "all" | TreemapGroupKey;
 type HoverFocus =
@@ -106,7 +99,6 @@ function sortContextItemsByTimeDesc(items: ContextInspectItem[]): ContextInspect
 
 interface InnerProps {
 	initialCategory: ContextCategoryKey | "all";
-	categoryMeta?: ContextCategoryMeta[];
 	messages: ContextMessageLike[];
 	model?: { provider: string; id: string } | null;
 	sessionId?: string | null;
@@ -1262,7 +1254,6 @@ function ContextInspectorModalInner({
 export function ContextInspectorModal({
 	open,
 	initialCategory = "all",
-	categoryMeta,
 	messages,
 	model,
 	sessionId,
@@ -1279,7 +1270,6 @@ export function ContextInspectorModal({
 }: {
 	open: boolean;
 	initialCategory?: ContextCategoryKey | "all";
-	categoryMeta?: ContextCategoryMeta[];
 	messages: ContextMessageLike[];
 	model?: { provider: string; id: string } | null;
 	sessionId?: string | null;
@@ -1299,7 +1289,6 @@ export function ContextInspectorModal({
 		<ContextInspectorModalInner
 			key={initialCategory}
 			initialCategory={initialCategory}
-			categoryMeta={categoryMeta}
 			messages={messages}
 			model={model}
 			sessionId={sessionId}
