@@ -49,6 +49,7 @@ export async function checkInstalledRuntime(root = process.cwd()) {
 	await new Promise((resolve) => reserved.close(resolve));
 	process.env.PORT = process.env.PIWEB_PORT = String(port);
 	process.env.PI_WEB_AUTH = "1";
+	process.env.PI_WEB_REQUIRE_LOCAL_AUTH = "1";
 	installRequestGuard();
 	const app = next({ dev: false, dir: root });
 	const server = http.createServer(app.getRequestHandler());

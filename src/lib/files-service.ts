@@ -747,7 +747,11 @@ export async function sweepUploads(now = Date.now(), retentionDays = UPLOAD_RETE
 	if (!normalized) return [];
 	const deadline = performance.now() + normalized.timeoutMs;
 	const agentDir = getAgentDir();
-	const dir = path.join(agentDir, "web-uploads");
+	const dir = await fs.realpath(path.join(agentDir, "web-uploads")).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return undefined;
+		throw error;
+	});
+	if (!dir) return [];
 	const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
 	const candidates = new Map<string, string[]>();
 	const uploadStamps = new Map<string, UploadStamp>();

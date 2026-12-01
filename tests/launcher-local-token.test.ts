@@ -11,7 +11,7 @@ import { recycleFixture } from "./fixtures/recycle";
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function fixture(handler?: (request: Record<string, string>, socket: net.Socket, file: string) => void | Promise<void>) {
-	const agentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-local-token-"));
+	const agentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "pw-"));
 	cleanups.push(() => recycleFixture(agentRoot));
 	await fs.mkdir(path.join(agentRoot, "web-launch"));
 	const file = path.join(agentRoot, "web-launch", "30141.token");

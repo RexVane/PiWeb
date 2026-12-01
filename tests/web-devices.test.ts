@@ -8,9 +8,20 @@ import { loadSessionRevocations, resetWebSecretCache, revokeAllSessions } from "
 import { recycleFixture } from "./fixtures/recycle";
 import { DELETE, GET } from "@/app/api/web-auth/route";
 const secret = Buffer.alloc(32, 9); let root = "";
-beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-devices-")); vi.stubEnv("PI_CODING_AGENT_DIR", root); vi.stubEnv("PI_WEB_AUTH", "1"); vi.stubEnv("PI_WEB_SECRET", secret.toString("base64url")); resetWebSecretCache(); });
+beforeEach(async () => {
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-devices-"));
+	vi.stubEnv("PI_CODING_AGENT_DIR", root);
+	vi.stubEnv("PI_WEB_AUTH", "1");
+	vi.stubEnv("PI_WEB_SECRET", secret.toString("base64url"));
+	vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
+	vi.stubEnv("PI_WEB_HOSTNAME", "");
+	vi.stubEnv("PI_WEB_PUBLIC_URL", "");
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
+	resetWebSecretCache();
+});
 afterEach(async () => { await flushWebDevices(); vi.restoreAllMocks(); vi.unstubAllEnvs(); resetWebSecretCache(); await recycleFixture(root); });
-const request = (method: string, suffix: string, cookie?: string) => new Request(`http://localhost:30141/api/web-auth${suffix}`, { method, headers: { host: "localhost:30141", ...(cookie ? { cookie } : {}) } });
+const request = (method: string, suffix: string, cookie?: string, headers: Record<string, string> = {}) =>
+	new Request(`http://localhost:30141/api/web-auth${suffix}`, { method, headers: { host: "localhost:30141", ...(cookie ? { cookie } : {}), ...headers } });
 describe("individual authenticated devices", () => {
 	it.each(["{}", "null", '"devices"'])("refuses a non-array registry %s without replacing its contents", async (contents) => {
 		const file = path.join(root, "web-devices.json");
@@ -86,7 +97,27 @@ describe("individual authenticated devices", () => {
 		expect(await listWebDevices()).toHaveLength(1);
 	});
 	it("refuses device enumeration and revocation without a valid session", async () => {
+		expect((await GET(request("GET", "?devices=1", undefined, { "x-piweb-remote": "1" }))).status).toBe(401);
+		expect((await DELETE(request("DELETE", "?device=unknown", undefined, { "x-piweb-remote": "1" }))).status).toBe(401);
+		expect((await GET(request("GET", "?devices=1", undefined, { "x-forwarded-for": "203.0.113.10" }))).status).toBe(401);
+		expect((await GET(request("GET", "?devices=1", undefined, { host: "attacker.example" }))).status).toBe(403);
+		expect((await DELETE(request("DELETE", "?device=unknown", undefined, { origin: "http://attacker.example" }))).status).toBe(403);
+		vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "1");
 		expect((await GET(request("GET", "?devices=1"))).status).toBe(401);
 		expect((await DELETE(request("DELETE", "?device=unknown"))).status).toBe(401);
+	});
+	it("allows loopback direct device enumeration and revocation without a cookie when local auth is not required", async () => {
+		const deviceCookie = createSessionCookie("localhost:30141", secret, Date.now(), "电脑浏览器");
+		const deviceId = sessionCookieId(deviceCookie.value);
+		await rememberWebDevice(deviceId, decodeSessionCookie(deviceCookie.value, secret)!);
+		const listedResponse = await GET(request("GET", "?devices=1"));
+		expect(listedResponse.status).toBe(200);
+		expect(await listedResponse.json()).toMatchObject({
+			success: true,
+			data: { enabled: true, authenticated: true, localBypass: true, devices: [expect.objectContaining({ id: deviceId })] },
+		});
+		expect((await DELETE(request("DELETE", "?device=unknown"))).status).toBe(404);
+		expect((await DELETE(request("DELETE", `?device=${deviceId}`))).status).toBe(200);
+		expect(await listWebDevices()).toHaveLength(0);
 	});
 });

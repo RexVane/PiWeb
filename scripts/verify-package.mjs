@@ -44,7 +44,7 @@ function runNpm(args, options) {
 /** Install the tarball into an empty global prefix; checkout node_modules cannot hide drift. */
 function verifyInstalledRuntime(tarball, tmp, manifest, log) {
 	const prefix = path.join(tmp, "installed");
-	const env = { ...isolatedCommandEnv(process.env), PI_CODING_AGENT_DIR: path.join(tmp, "agent"), PI_OFFLINE: "1" };
+	const env = { ...isolatedCommandEnv(process.env), PI_CODING_AGENT_DIR: path.join(tmp, "ag"), PI_OFFLINE: "1" };
 	runNpm(["install", "--global", "--prefix", prefix, "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", ...OFFICIAL_REGISTRY_ARGS, tarball], {
 		cwd: tmp, env, timeout: 600_000,
 	});
@@ -52,7 +52,7 @@ function verifyInstalledRuntime(tarball, tmp, manifest, log) {
 	const installed = path.join(modules, ...manifest.name.split("/"));
 	run(process.execPath, [path.join(installed, "scripts", "runtime", "check-installed.mjs")], {
 		cwd: installed, timeout: 180_000,
-		env: { ...env, NODE_ENV: "production", PI_WEB_ROOT: installed, PIWEB_REMOTE_LAN: "0", PI_WEB_AUTH: "1", PI_WEB_UPDATE_CHECK: "0", NEXT_TELEMETRY_DISABLED: "1" },
+		env: { ...env, NODE_ENV: "production", PI_WEB_ROOT: installed, PIWEB_REMOTE_LAN: "0", PI_WEB_AUTH: "1", PI_WEB_REQUIRE_LOCAL_AUTH: "1", PI_WEB_UPDATE_CHECK: "0", NEXT_TELEMETRY_DISABLED: "1" },
 	});
 	log("[piweb] Clean global installation: Pi " + verifyPiRuntimePins(manifest) + " SDK, production startup, home page and first-paint APIs passed");
 }
@@ -64,7 +64,7 @@ function verifyInstalledRuntime(tarball, tmp, manifest, log) {
 export function verifyPackedPackage(root, { log = console.log, runtime = false } = {}) {
 	const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 	if (manifest.dependencies?.[PI_PACKAGE]) verifyPiRuntimePins(manifest);
-	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-verify-"));
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pw-v-"));
 	try {
 		const packed = JSON.parse(runNpm(["pack", "--json", "--pack-destination", tmp], { cwd: root, env: isolatedCommandEnv(process.env) }));
 		// npm 12 keys results by package name; earlier versions return an array

@@ -8,7 +8,7 @@ import { recycleFixture } from "./fixtures/recycle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consumeLaunchToken, currentLaunchToken, invalidateLaunchTokens, LAUNCH_TOKEN_TTL_MS, launchTokenFile, launchTokenSocketPath, publishLaunchToken, resetLaunchTokenState } from "@/lib/web-launch-token";
 let root = "";
-beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-token-life-")); vi.stubEnv("PI_CODING_AGENT_DIR", root); vi.stubEnv("PIWEB_PORT", "30188"); resetLaunchTokenState(); });
+beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "pw-life-")); vi.stubEnv("PI_CODING_AGENT_DIR", root); vi.stubEnv("PIWEB_PORT", "30188"); resetLaunchTokenState(); });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); resetLaunchTokenState(); await recycleFixture(root); });
 function refresh(token: string): Promise<{ token?: string; error?: string }> {
 	return new Promise((resolve, reject) => {

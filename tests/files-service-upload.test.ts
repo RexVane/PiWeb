@@ -13,7 +13,7 @@ describe("files-service saveUpload", () => {
 
 	beforeEach(async () => {
 		previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-uploads-"));
+		tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "piweb-uploads-")));
 		process.env.PI_CODING_AGENT_DIR = tempDir;
 		vi.spyOn(os, "homedir").mockReturnValue(tempDir);
 	});
@@ -173,7 +173,7 @@ describe("files-service readUploadFile", () => {
 
 	beforeEach(async () => {
 		previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-upload-read-"));
+		tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "piweb-upload-read-")));
 		process.env.PI_CODING_AGENT_DIR = tempDir;
 	});
 

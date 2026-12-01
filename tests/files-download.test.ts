@@ -14,6 +14,10 @@ beforeEach(async () => {
 	base = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-download-")); root = path.join(base, "workspace"); await fs.mkdir(root);
 	credentials.revocations = { notBefore: 0, revoked: new Map(), unavailable: false };
 	vi.stubEnv("PI_WEB_AUTH", "1");
+	vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
+	vi.stubEnv("PI_WEB_HOSTNAME", "");
+	vi.stubEnv("PI_WEB_PUBLIC_URL", "");
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); await recycleFixture(base); });
 function cookie(authority = "localhost", issued = Date.now()) {
@@ -32,7 +36,7 @@ async function trackOpen() {
 it("streams the complete authenticated file beyond preview limits using at most 64 KiB chunks", async () => {
 	const content = Buffer.alloc(1024 * 1024 + 123); for (let index = 0; index < content.length; index++) content[index] = index % 251;
 	await fs.writeFile(path.join(root, "large.txt"), content); const closes = await trackOpen();
-	const response = await GET(request()); expect(response.status).toBe(200);
+	const response = await GET(request("large.txt", { "x-piweb-remote": "1" })); expect(response.status).toBe(200);
 	expect(response.headers.get("cache-control")).toBe("private, no-store"); expect(response.headers.get("content-length")).toBe(String(content.length));
 	expect(response.headers.get("content-disposition")).toContain("attachment;");
 	const reader = response.body!.getReader(); const chunks: Uint8Array[] = [];
@@ -41,15 +45,33 @@ it("streams the complete authenticated file beyond preview limits using at most 
 });
 it("enforces host, same-origin, cookie authority, expiration, revocation and unavailable revocation state", async () => {
 	await fs.writeFile(path.join(root, "large.txt"), "secret"); const open = vi.spyOn(fs, "open");
-	for (const headers of [{ cookie: "" }, { cookie: "invalid" }, { cookie: cookie("127.0.0.1") }, { cookie: cookie("localhost", Date.now() - (SESSION_MAX_AGE_SECONDS + 1) * 1000) }]) {
-		expect((await GET(request("large.txt", headers))).status).toBe(401);
-	}
-	expect((await GET(request("large.txt", { host: "attacker.example" }))).status).toBe(403);
-	expect((await GET(request("large.txt", { origin: "http://attacker.example" }))).status).toBe(403);
-	expect((await GET(request("large.txt", { "sec-fetch-site": "cross-site" }))).status).toBe(403);
-	const value = createSessionCookie("localhost", credentials.secret); credentials.revocations.revoked.set(sessionCookieId(value.value)!, Date.now());
-	expect((await GET(request("large.txt", { cookie: `${value.name}=${value.value}` }))).status).toBe(401);
-	credentials.revocations.unavailable = true; expect((await GET(request())).status).toBe(503); expect(open).not.toHaveBeenCalled();
+	const checkAuth = async (extra: Record<string, string> = {}) => {
+		for (const headers of [{ cookie: "" }, { cookie: "invalid" }, { cookie: cookie("127.0.0.1") }, { cookie: cookie("localhost", Date.now() - (SESSION_MAX_AGE_SECONDS + 1) * 1000) }]) {
+			expect((await GET(request("large.txt", { ...extra, ...headers }))).status).toBe(401);
+		}
+		expect((await GET(request("large.txt", { ...extra, host: "attacker.example" }))).status).toBe(403);
+		expect((await GET(request("large.txt", { ...extra, origin: "http://attacker.example" }))).status).toBe(403);
+		expect((await GET(request("large.txt", { ...extra, "sec-fetch-site": "cross-site" }))).status).toBe(403);
+		const value = createSessionCookie("localhost", credentials.secret); credentials.revocations.revoked.set(sessionCookieId(value.value)!, Date.now());
+		expect((await GET(request("large.txt", { ...extra, cookie: `${value.name}=${value.value}` }))).status).toBe(401);
+		credentials.revocations.unavailable = true; expect((await GET(request("large.txt", extra))).status).toBe(503);
+		credentials.revocations.unavailable = false;
+	};
+	await checkAuth({ "x-piweb-remote": "1" });
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "1");
+	await checkAuth();
+	expect(open).not.toHaveBeenCalled();
+});
+it("allows loopback direct bypass by default while still enforcing host, origin and proxy-header auth", async () => {
+	await fs.writeFile(path.join(root, "large.txt"), "loopback-ok");
+	const direct = await GET(request("large.txt", { cookie: "" }));
+	expect(direct.status).toBe(200);
+	expect(await direct.text()).toBe("loopback-ok");
+	expect((await GET(request("large.txt", { cookie: "", host: "attacker.example" }))).status).toBe(403);
+	expect((await GET(request("large.txt", { cookie: "", origin: "http://attacker.example" }))).status).toBe(403);
+	expect((await GET(request("large.txt", { cookie: "", "sec-fetch-site": "cross-site" }))).status).toBe(403);
+	expect((await GET(request("large.txt", { cookie: "", "x-forwarded-for": "203.0.113.10" }))).status).toBe(401);
+	expect((await GET(request("large.txt", { cookie: "", "x-piweb-remote": "1" }))).status).toBe(401);
 });
 it("serves byte/suffix ranges, rejects invalid ranges, and closes empty/HEAD handles", async () => {
 	await fs.writeFile(path.join(root, "large.txt"), "0123456789"); await fs.writeFile(path.join(root, "empty.txt"), ""); const closes = await trackOpen();
