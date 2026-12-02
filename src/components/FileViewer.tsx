@@ -21,7 +21,8 @@ import { fileIconSrc } from "@/lib/file-icons";
 import { fmtBytes } from "@/lib/format";
 import { fuzzyScore, type TreeNode } from "@/lib/growth-tree";
 import type { ViewerOpenOptions, ViewerState } from "@/hooks/useFileViewer";
-import { useWorkspaceFiles } from "@/hooks/useWorkspaceFiles";
+import { loadWorkspaceFiles, useWorkspaceFiles } from "@/hooks/useWorkspaceFiles";
+import { isBareFilename, matchBareFilename } from "@/lib/workspace-index";
 import { highlightCode, languageForPath } from "@/lib/highlight";
 import { markdownDocumentImageUrl, resolveMarkdownDocumentPath } from "@/lib/chat/file-path";
 import { useDialog } from "@/hooks/useDialog";
@@ -119,6 +120,8 @@ interface Loaded {
 	encodingUnsupported?: boolean;
 	notice: "deleted" | "historical" | "missing" | "outside" | "omitted" | "omittedDisk" | "revisionDisk" | "patchUnavailable" | "disk" | "nochange" | "metadata" | null;
 	error: string | null;
+	/** 裸文件名在根目录不存在时，按工作区索引命中的多个同名候选 */
+	matches?: string[];
 }
 
 /** 代码全文：行号栏 + 高亮正文 */
@@ -177,12 +180,19 @@ function QuickOpenDialog({
 
 	const quickMatches = useMemo(() => {
 		const q = quickQuery.trim();
+		const qLower = q.toLowerCase();
 		// 树只加载已展开的节点；快速打开必须同时搜索完整索引，并保留快照里的历史文件。
 		const paths = new Set([...growthFilePaths, ...workspaceFiles.candidates.filter((candidate) => !candidate.dir).map((candidate) => candidate.path)]);
 		const scored = [...paths]
-			.map((p) => ({ p, s: fuzzyScore(q, p) }))
+			.map((p) => {
+				const s = fuzzyScore(q, p);
+				const leaf = (p.split("/").pop() ?? p).toLowerCase();
+				// 精确文件名命中（如搜索 route.ts）排在模糊/子串命中之前，方便同名候选直接点选
+				const exactLeaf = qLower && leaf === qLower ? 1 : 0;
+				return { p, s, exactLeaf };
+			})
 			.filter((x) => x.s >= 0)
-			.sort((a, b) => b.s - a.s || a.p.length - b.p.length)
+			.sort((a, b) => b.exactLeaf - a.exactLeaf || b.s - a.s || a.p.length - b.p.length)
 			.slice(0, 50);
 		return scored.map((x) => x.p);
 	}, [quickQuery, growthFilePaths, workspaceFiles.candidates]);
@@ -265,6 +275,7 @@ export function FileViewer({
 	onSelectTab,
 	onCloseTab,
 	onOpen,
+	onReplaceTab,
 	onOpenContent,
 	onReference,
 	onOpenEditor,
@@ -278,6 +289,7 @@ export function FileViewer({
 	onSelectTab: (path: string | null) => void;
 	onCloseTab: (path: string) => void;
 	onOpen: (path: string, opts?: ViewerOpenOptions) => void;
+	onReplaceTab?: (fromPath: string, toPath: string, opts?: ViewerOpenOptions) => void;
 	onOpenContent?: (path: string, content: string, sourcePath?: string, sourceCwd?: string) => void;
 	onReference?: (path: string) => void;
 	onOpenEditor?: (path: string) => void;
@@ -293,11 +305,23 @@ export function FileViewer({
 	const [busyHunk, setBusyHunk] = useState<number | null>(null);
 	const [busyFileAction, setBusyFileAction] = useState(false);
 	const [quickOpen, setQuickOpen] = useState(false);
-	const [quickSearch, setQuickSearch] = useState({ query: "", key: 0 });
-	const openQuickSearch = useCallback((query = "") => {
-		setQuickSearch((previous) => ({ query, key: previous.key + 1 }));
+	const [quickSearch, setQuickSearch] = useState<{ query: string; key: number; replacePath?: string }>({ query: "", key: 0 });
+	const openQuickSearch = useCallback((query = "", replacePath?: string) => {
+		setQuickSearch((previous) => ({ query, key: previous.key + 1, replacePath }));
 		setQuickOpen(true);
 	}, []);
+	const resolveTabTo = useCallback((fromPath: string, toPath: string) => {
+		if (onReplaceTab) {
+			onReplaceTab(fromPath, toPath);
+		} else {
+			onOpen(toPath);
+			onCloseTab(fromPath);
+		}
+	}, [onCloseTab, onOpen, onReplaceTab]);
+	/** 同名多候选已自动弹出过快速打开的裸文件名（防止用户按 Esc 关闭后因重渲染反复弹出） */
+	const autoPromptedRef = useRef(new Set<string>());
+	const growthFilePathsRef = useRef(growth.filePaths);
+	growthFilePathsRef.current = growth.filePaths;
 	const [linkError, setLinkError] = useState<string | null>(null);
 	const [treeFilter, setTreeFilter] = useState("");
 	const deferredTreeFilter = useDeferredValue(treeFilter);
@@ -438,6 +462,36 @@ export function FileViewer({
 					|| (legacy && failure.message === "file not found") || (failure.status === 404 && !failure.code);
 				if (!missing) throw error;
 				if (snapshotError) throw snapshotError;
+				// 对话里常见裸文件名（如 resources.md / usePiWeb.ts）：根目录不存在时按工作区索引自动解析
+				const canResolveBare = notice !== "omittedDisk"
+					&& !tab.git
+					&& !tab.from
+					&& tab.kind !== "upload"
+					&& tab.kind !== "dir"
+					&& tab.sourcePath === undefined
+					&& tab.staticContent === undefined
+					&& isBareFilename(tab.path);
+				if (canResolveBare) {
+					const indexed = await loadWorkspaceFiles(cwd).then(
+						(entry) => entry.candidates.filter((candidate) => !candidate.dir).map((candidate) => candidate.path),
+						() => [] as string[],
+					);
+					if (!alive) return;
+					const matches = matchBareFilename(tab.path, [...indexed, ...growthFilePathsRef.current]);
+					if (matches.length === 1) {
+						resolveTabTo(tab.path, matches[0]);
+						return;
+					}
+					if (matches.length > 1) {
+						done({ notice: "missing", matches });
+						const promptKey = `${cwd}|${tab.path}`;
+						if (!autoPromptedRef.current.has(promptKey)) {
+							autoPromptedRef.current.add(promptKey);
+							openQuickSearch(tab.path, tab.path);
+						}
+						return;
+					}
+				}
 				done({ notice: notice === "omittedDisk" ? "omitted" : "missing" });
 			}
 		};
@@ -567,7 +621,7 @@ export function FileViewer({
 			alive = false;
 			controller.abort();
 		};
-	}, [state.open, activeTab, contentKey, cwd, mode, range, change, growth.rounds, growth.selected, refreshKey, t.viewerLoadFailed]);
+	}, [state.open, activeTab, contentKey, cwd, mode, range, change, growth.rounds, growth.selected, refreshKey, t.viewerLoadFailed, openQuickSearch, resolveTabTo]);
 
 	// 键盘：Esc 关（先关快速打开）、Ctrl/⌘+W 关页签、Ctrl/⌘+P 快速打开、[ ] 上一处下一处
 	useEffect(() => {
@@ -599,7 +653,10 @@ export function FileViewer({
 	}, [state.open, state.active, mode, onClose, onCloseTab, openQuickSearch]);
 
 	useEffect(() => {
-		if (!state.open) setQuickOpen(false);
+		if (!state.open) {
+			setQuickOpen(false);
+			autoPromptedRef.current.clear();
+		}
 	}, [state.open]);
 
 	const linkScope = useRef(activeTab);
@@ -948,7 +1005,7 @@ export function FileViewer({
 							<div className="pw-viewer-notice" data-kind={currentLoaded?.notice}>
 								{noticeText}
 								{currentLoaded?.notice === "missing" && activeTab && (
-									<button type="button" className="pw-chip ml-2" onClick={() => openQuickSearch(activeTab.path.split("/").at(-1))}>{t.viewerFindByName}</button>
+									<button type="button" className="pw-chip ml-2" onClick={() => openQuickSearch(activeTab.path.split("/").at(-1), activeTab.path)}>{t.viewerFindByName}</button>
 								)}
 							</div>
 						)}
@@ -983,6 +1040,23 @@ export function FileViewer({
 							<div className="flex min-h-0 flex-1 items-center justify-center" style={{ fontSize: 12.5, color: "var(--dsw-label-caption)" }}>{t.panelLoading}</div>
 						) : currentLoaded.error ? (
 							<div className="flex min-h-0 flex-1 items-center justify-center" style={{ fontSize: 12.5, color: "var(--dsw-danger)" }}>{currentLoaded.error}</div>
+						) : currentLoaded.notice === "missing" && currentLoaded.matches && currentLoaded.matches.length > 0 && activeTab && !quickOpen ? (
+							<div className="min-h-0 flex-1 overflow-auto p-6">
+								<div className="mx-auto flex w-full max-w-xl flex-col gap-1.5" data-testid="viewer-bare-matches">
+									{currentLoaded.matches.map((match) => (
+										<button
+											key={match}
+											type="button"
+											className="pw-quick-item"
+											onClick={() => resolveTabTo(activeTab.path, match)}
+										>
+											<img className="pw-tree-icon" src={fileIconSrc(match.split("/").pop() ?? match)} alt="" />
+											<span className="truncate">{match.split("/").pop()}</span>
+											<span className="min-w-0 truncate" style={{ color: "var(--dsw-label-caption)", fontSize: 11.5 }}>{match}</span>
+										</button>
+									))}
+								</div>
+							</div>
 						) : currentLoaded.notice === "missing" || currentLoaded.notice === "outside" ? (
 							<div className="flex min-h-0 flex-1 items-center justify-center" style={{ fontSize: 12.5, color: "var(--dsw-label-caption)" }}>{noticeText}</div>
 						) : currentLoaded.binary ? (
@@ -1050,7 +1124,10 @@ export function FileViewer({
 						initialQuery={quickSearch.query}
 						cwd={cwd}
 						growthFilePaths={growth.filePaths}
-						onOpen={onOpen}
+						onOpen={(target) => {
+							if (quickSearch.replacePath) resolveTabTo(quickSearch.replacePath, target);
+							else onOpen(target);
+						}}
 						onClose={closeQuickOpen}
 					/>
 				)}

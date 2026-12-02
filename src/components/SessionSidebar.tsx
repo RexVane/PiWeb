@@ -12,8 +12,80 @@ import { htmlLangOf, type Lang } from "@/lib/lang";
  * 搜索模式（输入框替身标题行，空查询=工作区平铺，输入=会话平铺），
  * 滑杆菜单（分组方式：按工作区/单列表；排序方式：手动排序/最近更新）。
  */
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+const useWindowLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/**
+ * 侧栏行菜单（会话 / 工作区「…」）：挂到 document.body 避免被侧栏 overflow-y-auto 滚动区裁切；
+ * 底部空间不够时自动向上翻转，滚动或缩放时同步更新位置，锚点滚出可视区自动关闭。
+ */
+function AnchoredRowMenu({
+	anchor,
+	menuRef,
+	onClose,
+	children,
+}: {
+	anchor: HTMLElement | null;
+	menuRef: React.RefObject<HTMLDivElement | null>;
+	onClose: () => void;
+	children: React.ReactNode;
+}) {
+	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+	useWindowLayoutEffect(() => {
+		const update = () => {
+			if (!anchor || !anchor.isConnected) {
+				onClose();
+				return;
+			}
+			const rect = anchor.getBoundingClientRect();
+			const scrollParent = anchor.closest<HTMLElement>(".overflow-y-auto");
+			const scrollRect = scrollParent?.getBoundingClientRect();
+			if (scrollRect && scrollRect.height > 0 && rect.height > 0 && (rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom)) {
+				onClose();
+				return;
+			}
+			const popW = menuRef.current?.offsetWidth || 168;
+			const popH = menuRef.current?.offsetHeight || 168;
+			const pad = 8;
+			const gap = 4;
+			const spaceBelow = window.innerHeight - rect.bottom - pad - gap;
+			const spaceAbove = rect.top - pad - gap;
+			const openAbove = spaceBelow < popH && spaceAbove > spaceBelow;
+			const rawTop = openAbove ? rect.top - popH - gap : rect.bottom + gap;
+			const top = Math.max(pad, Math.min(window.innerHeight - popH - pad, rawTop));
+			const left = Math.max(pad, Math.min(rect.right - popW, window.innerWidth - popW - pad));
+			setPos((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }));
+		};
+		update();
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") onClose();
+		};
+		window.addEventListener("resize", update);
+		window.addEventListener("scroll", update, true);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			window.removeEventListener("resize", update);
+			window.removeEventListener("scroll", update, true);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [anchor, menuRef, onClose]);
+
+	if (typeof document === "undefined") return null;
+	return createPortal(
+		<div
+			ref={menuRef}
+			className="popover fixed z-[80] w-max min-w-[168px] py-1 shadow-xl"
+			style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999, opacity: 0 }}
+			onClick={(e) => e.stopPropagation()}
+		>
+			{children}
+		</div>,
+		document.body,
+	);
+}
 import { BrandPi, PiMark } from "@/components/PiMark";
 import {
 	IconArchiveOutline20,
@@ -195,7 +267,12 @@ function SessionSidebarImpl({
 		return () => clearTimeout(timer);
 	}, [onSearchQuery, searchOpen, q]);
 	const menuRef = useRef<HTMLDivElement>(null);
+	const rowMenuRef = useRef<HTMLDivElement>(null);
 	const sessionMenuRef = useRef<HTMLDivElement>(null);
+	const rowMenuAnchorRef = useRef<HTMLElement | null>(null);
+	const sessionMenuAnchorRef = useRef<HTMLElement | null>(null);
+	const closeRowMenu = useCallback(() => setRowMenu(null), []);
+	const closeSessionMenu = useCallback(() => setSessionMenu(null), []);
 	const deleteSessionDialogRef = useRef<HTMLDivElement>(null);
 	const deleteWorkspaceDialogRef = useRef<HTMLDivElement>(null);
 
@@ -289,6 +366,8 @@ function SessionSidebarImpl({
 			if ((e.target as Element | null)?.closest?.("[data-menu-trigger]")) return;
 			if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
 				setViewMenu(false);
+			}
+			if (rowMenuRef.current && !rowMenuRef.current.contains(e.target as Node)) {
 				setRowMenu(null);
 			}
 			if (sessionMenuRef.current && !sessionMenuRef.current.contains(e.target as Node)) {
@@ -614,8 +693,10 @@ function SessionSidebarImpl({
 						data-menu-trigger="session"
 						onClick={(e) => {
 							e.stopPropagation();
+							sessionMenuAnchorRef.current = e.currentTarget;
 							setSessionMenu(sessionMenu === s.path ? null : s.path);
 							setRowMenu(null);
+							setViewMenu(false);
 						}}
 					>
 						<IconEllipsisOutline16 size={14} />
@@ -623,7 +704,7 @@ function SessionSidebarImpl({
 				</span>
 				</div>
 				{sessionMenu === s.path && (
-					<div className="popover absolute right-1 top-8 z-50 w-max min-w-[168px] py-1 shadow-xl" ref={sessionMenuRef}>
+					<AnchoredRowMenu anchor={sessionMenuAnchorRef.current} menuRef={sessionMenuRef} onClose={closeSessionMenu}>
 						<MenuItem
 							icon={<IconEditOutline16 size={14} />}
 							label={t.rename}
@@ -680,7 +761,7 @@ function SessionSidebarImpl({
 								});
 							}}
 						/>
-					</div>
+					</AnchoredRowMenu>
 				)}
 			</div>
 		);
@@ -746,9 +827,11 @@ function SessionSidebarImpl({
 								title="..."
 								aria-label="workspace-actions"
 								data-menu-trigger="workspace"
-								onClick={() => {
+								onClick={(e) => {
+									rowMenuAnchorRef.current = e.currentTarget;
 									setRowMenu(rowMenu === g.cwd ? null : g.cwd);
 									setSessionMenu(null);
+									setViewMenu(false);
 								}}
 							>
 								<IconEllipsisOutline16 size={14} />
@@ -765,7 +848,7 @@ function SessionSidebarImpl({
 					</span>
 				</div>
 				{!isUngrouped && rowMenu === g.cwd && (
-					<div className="popover absolute right-1 top-9 z-50 w-max min-w-[168px] py-1 shadow-xl" ref={menuRef}>
+					<AnchoredRowMenu anchor={rowMenuAnchorRef.current} menuRef={rowMenuRef} onClose={closeRowMenu}>
 						<MenuItem
 							icon={<IconEditOutline16 size={14} />}
 							label={t.rename}
@@ -793,7 +876,7 @@ function SessionSidebarImpl({
 								setDeleteWorkspaceError(null);
 							}}
 						/>
-					</div>
+					</AnchoredRowMenu>
 				)}
 				{open && (
 					<>

@@ -52,7 +52,7 @@ describe("font family is no longer configurable", () => {
 		expect(screen.queryByText("配置作用域")).toBeNull();
 		expect(screen.queryByText("全局设置目录，所有工作区共用")).toBeNull();
 		expect(screen.queryByText("当前工作区")).toBeNull();
-		expect(screen.queryByText("个人目录下的技能，所有工作区都能用")).toBeNull();
+		expect(screen.queryByText("全局目录下的技能，所有工作区都能用")).toBeNull();
 
 		const [uiIncrease] = screen.getAllByRole("button", { name: "increase font size" });
 		for (let i = 0; i < 4; i += 1) fireEvent.click(uiIncrease);

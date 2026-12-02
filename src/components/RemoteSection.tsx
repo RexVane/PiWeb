@@ -138,10 +138,7 @@ export function RemoteSection() {
 	const visiblePair = pair && remaining > 0 && !blocked && (pair.base === "public" ? publicReady : lanReady) ? pair : null;
 
 	return <div className="flex flex-col gap-5">
-		<div>
-			<div style={{ fontSize: "var(--dsh-ui-font-lg)", fontWeight: 500 }}>{t.setRemote}</div>
-			<p style={{ marginTop: 6, fontSize: "var(--dsh-ui-font-125)", lineHeight: 1.6, color: "var(--dsw-label-secondary)" }}>{t.remoteUnifiedHint}</p>
-		</div>
+		<div style={{ fontSize: "var(--dsh-ui-font-lg)", fontWeight: 500 }}>{t.setRemote}</div>
 
 		{blocked ? <div role="status" style={{ fontSize: "var(--dsh-ui-font-125)", lineHeight: 1.6, color: "var(--dsw-label-secondary)" }}>
 			{blocked === "auth" ? t.remoteBlockedAuth : t.remoteBlockedDev}
@@ -178,7 +175,7 @@ export function RemoteSection() {
 		</p> : null}
 		{error ? <div role="alert" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-danger)" }}>{error}</div> : null}
 		{status?.lan.error && !lanReady && !blocked ? <div role="alert" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-danger)" }}>{status.lan.error}<button className="btn-outline" onClick={() => setRefresh((value) => value + 1)}>{t.remoteRetry}</button></div> : null}
-		{status && blocked !== "auth" ? <div className={`flex flex-wrap items-center justify-between gap-3${lanReady ? " hairline-b pb-4" : ""}`}>
+		{status && blocked !== "auth" ? <div className="flex flex-wrap items-center justify-between gap-3">
 			<div className="min-w-0 flex-1">
 				<div style={{ fontSize: "var(--dsh-content-font-size)" }}>{t.remoteSessionsTitle}</div>
 				<p style={{ marginTop: 3, fontSize: "var(--dsh-ui-font-xs)", lineHeight: 1.6, color: "var(--dsw-label-caption)" }}>{t.remoteSessionsHint}</p>
@@ -187,9 +184,6 @@ export function RemoteSection() {
 				{confirmSignOut ? t.remoteSignOutAllConfirm : t.remoteSignOutAll}
 			</button>
 		</div> : null}
-		{lanReady && <div className="flex items-center gap-2 break-all" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>
-			<span className="flex-1">{status?.lan.urls[0]}</span><button type="button" className="btn-outline" onClick={() => void copyText(status!.lan.urls[0]).then((ok) => setCopied(ok ? "ok" : "fail"))}>{t.copy}</button>
-		</div>}
 	</div>;
 
 }

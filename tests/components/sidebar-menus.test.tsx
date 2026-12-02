@@ -297,6 +297,26 @@ describe("sidebar row menus", () => {
 		fireEvent.mouseDown(document.body);
 		expect(screen.queryByText("删除工作区")).toBeNull();
 	});
+
+	it("portals the session menu to body and flips upward when opened near the viewport bottom", () => {
+		const originalHeight = window.innerHeight;
+		Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+		try {
+			renderSidebar("flat");
+			const trigger = screen.getByRole("button", { name: "session-actions" });
+			vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+				top: 740, bottom: 762, left: 220, right: 242, width: 22, height: 22, x: 220, y: 740, toJSON: () => ({}),
+			});
+			press(trigger);
+			const popover = screen.getByRole("button", { name: "删除会话" }).closest<HTMLElement>(".popover");
+			expect(popover).toBeTruthy();
+			expect(popover?.parentElement).toBe(document.body);
+			// 距底仅 38px 放不下 168px 高的菜单，应自动翻转到触发按钮上方
+			expect(parseFloat(popover!.style.top)).toBeLessThan(740);
+		} finally {
+			Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+		}
+	});
 });
 
 describe("confirmed session pin state", () => {

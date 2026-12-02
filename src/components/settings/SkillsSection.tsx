@@ -172,7 +172,6 @@ export function SkillsSection({
 
 	return (
 		<div className="flex flex-col gap-4">
-			{!hideDesc && <div style={{ fontSize: 12, color: "var(--dsw-label-caption)" }}>{t.skillsDesc}</div>}
 			{error && (
 				<div role="alert" className="rounded-lg px-3 py-2" style={{ fontSize: 12.5, background: "var(--dsw-hover)", color: "var(--dsw-danger)" }}>
 					{error}

@@ -1014,15 +1014,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<
 
 	return (
 		<div className="flex flex-col gap-5">
-			<div>
-				<div style={{ fontSize: "var(--dsh-ui-font-md)", fontWeight: 400 }}>{t.modelsTitle}</div>
-				<div className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-125)", color: "var(--dsw-label-caption)" }}>
-					{t.modelsDesc}
-				</div>
-				<div className="mt-1" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>
-					{t.customModelIdentityNotice}
-				</div>
-			</div>
+			<div style={{ fontSize: "var(--dsh-ui-font-md)", fontWeight: 400 }}>{t.modelsTitle}</div>
 
 			{toast && (
 				<div

@@ -58,7 +58,7 @@ describe("automatic remote QR connection", () => {
 		expect(screen.queryByRole("button", { name: "生成二维码" })).toBeNull();
 		expect(fetcher).toHaveBeenCalledWith("/api/remote", expect.objectContaining({ method: "POST", body: JSON.stringify({ action: "connect" }) }));
 		expect(href()).toBe(`${publicOrigin}/pair?code=${code()}`);
-		expect(screen.getByText(/同一 Wi-Fi 或外网都扫这个码/)).toBeTruthy();
+		expect(screen.queryByText(/同一 Wi-Fi 或外网都扫这个码/)).toBeNull();
 		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "复制连接链接" })); });
 		expect(writeText).toHaveBeenCalledWith(href());
 		expect(href()).not.toContain("token=");
@@ -184,6 +184,8 @@ describe("automatic remote QR connection", () => {
 		expect(screen.getByText("已登录的设备")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "让所有设备重新登录" })).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "退出此设备" })).toBeNull();
+		expect(screen.queryByText(lanOrigin)).toBeNull();
+		expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
 		expect(fetcher.mock.calls.some(([url]) => String(url).includes("/api/web-auth?devices="))).toBe(false);
 		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "让所有设备重新登录" })); });
 		expect(screen.getByRole("button", { name: "再点一次确认" })).toBeTruthy();

@@ -1,24 +1,62 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MarkdownBlock, StreamingMarkdownBlock } from "@/components/MarkdownBlock";
+import { I18nProvider } from "@/i18n";
+import { renderMermaid } from "@/lib/mermaid";
 
-afterEach(cleanup);
+vi.mock("@/lib/mermaid", () => ({
+	renderMermaid: vi.fn().mockResolvedValue({
+		svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"/>',
+		width: 240,
+		height: 120,
+	}),
+	mermaidImageUrl: () => "data:image/svg+xml,mock",
+}));
 
-describe("Mermaid Markdown fences (rendered as standard code blocks, no diagram image)", () => {
-	it("renders closed Mermaid fences as ordinary code blocks", () => {
-		const { container } = render(<MarkdownBlock text={'```mermaid\nflowchart LR\n A[中文] --> B[Next]\n```\n\n```ts\nconst a = 1;\n```'} />);
-		expect(container.querySelector(".md-diagram")).toBeNull();
-		expect(container.querySelector("pre code.language-mermaid")?.textContent).toContain("A[中文] --> B[Next]");
-		expect(container.querySelector("pre code.language-ts")).not.toBeNull();
-	});
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
 
-	it("keeps incomplete fences as source during and after streaming", () => {
-		const source = "```mermaid\nflowchart LR\n A --> B\n";
-		const { container, rerender } = render(<StreamingMarkdownBlock text={source} />);
+describe("Markdown Mermaid lazy fence behavior", () => {
+	it("renders closed mermaid fences as diagram cards while keeping unclosed fences as plain source", async () => {
+		const { container, rerender } = render(
+			<I18nProvider>
+				<StreamingMarkdownBlock text={"```mermaid\nflowchart LR\nA -->"} live={true} />
+			</I18nProvider>,
+		);
 		expect(container.querySelector(".md-diagram")).toBeNull();
-		rerender(<StreamingMarkdownBlock text={`${source}\u0060\u0060\u0060\n`} live={false} />);
+		expect(renderMermaid).not.toHaveBeenCalled();
+
+		// Unclosed mermaid block even after streaming ends still stays plain source
+		rerender(
+			<I18nProvider>
+				<MarkdownBlock text={"```mermaid\nflowchart LR\nA -->"} />
+			</I18nProvider>,
+		);
 		expect(container.querySelector(".md-diagram")).toBeNull();
-		expect(container.querySelector("pre code")?.textContent).toContain("A --> B");
+		expect(renderMermaid).not.toHaveBeenCalled();
+
+		// Once closing fence completes (trailing newline during streaming or live={false}), MermaidDiagram lazily renders
+		rerender(
+			<I18nProvider>
+				<StreamingMarkdownBlock text={"```mermaid\nflowchart LR\nA --> B\n```\n"} live={true} />
+			</I18nProvider>,
+		);
+		expect(container.querySelector(".md-diagram")).not.toBeNull();
+		await screen.findByRole("img");
+		expect(renderMermaid).toHaveBeenCalledWith("flowchart LR\nA --> B");
+
+		// Even without trailing newline, finalizing stream (live={false}) renders closed fence
+		vi.mocked(renderMermaid).mockClear();
+		rerender(
+			<I18nProvider>
+				<StreamingMarkdownBlock text={"```mermaid\nflowchart TD\nX --> Y\n```"} live={false} />
+			</I18nProvider>,
+		);
+		expect(container.querySelector(".md-diagram")).not.toBeNull();
+		await screen.findByRole("img");
+		expect(renderMermaid).toHaveBeenCalledWith("flowchart TD\nX --> Y");
 	});
 });

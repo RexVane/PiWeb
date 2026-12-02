@@ -256,7 +256,7 @@ PiWeb не заменяет отдельно установленный `pi` CLI
 - [Справочник переменных среды](docs/operations/environment.md)
 - [Данные, конфиденциальность и хранение](docs/operations/data-and-privacy.md)
 - [Выпуск, понижение версии и откат](docs/operations/release-and-rollback.md)
-- [Последние заметки о выпуске (0.3.40)](docs/releases/0.3.40.md)
+- [Последние заметки о выпуске (0.3.41)](docs/releases/0.3.41.md)
 - [Веб-интерфейс расширений](docs/extension-web-ui.md) и [примеры расширений](examples/piweb-extensions/README.md)
 - Оглавление документации: [docs/README.md](docs/README.md)
 

@@ -1,6 +1,6 @@
 {
 	"name": "@rexvane/piweb",
-	"version": "0.3.40",
+	"version": "0.3.41",
 	"license": "MIT",
 	"type": "module",
 	"description": "Self-hosted web UI for Pi Coding Agent: AI coding in your browser with workspaces, file diffs, MCP, session import and mobile access.",
@@ -86,6 +86,8 @@
 		"highlight.js": "^11.11.1",
 		"ignore": "7.0.8",
 		"jsonc-parser": "3.3.1",
+		"katex": "^0.19.1",
+		"mermaid": "^12.4.1",
 		"next": "16.4.5",
 		"postcss": "^8.5.26",
 		"proper-lockfile": "4.1.2",
@@ -94,7 +96,9 @@
 		"react-dom": "19.3.0",
 		"react-markdown": "^10.1.0",
 		"rehype-highlight": "^7.0.2",
+		"rehype-katex": "^7.0.1",
 		"remark-gfm": "^4.0.1",
+		"remark-math": "^6.0.0",
 		"tailwindcss": "^4.2.2",
 		"typescript": "^7",
 		"yaml": "2.9.0"

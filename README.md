@@ -256,7 +256,7 @@ PiWeb does not replace a separately installed `pi` CLI. They **share the same ag
 - [Environment reference](docs/operations/environment.md)
 - [Data, privacy and retention](docs/operations/data-and-privacy.md)
 - [Release, downgrade and rollback](docs/operations/release-and-rollback.md)
-- [Latest release notes (0.3.40)](docs/releases/0.3.40.md)
+- [Latest release notes (0.3.41)](docs/releases/0.3.41.md)
 - [Extension web UI](docs/extension-web-ui.md) and [extension examples](examples/piweb-extensions/README.md)
 - Documentation index: [docs/README.md](docs/README.md)
 

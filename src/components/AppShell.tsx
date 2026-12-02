@@ -1450,6 +1450,7 @@ export function AppShell() {
 					onSelectTab={viewer.select}
 					onCloseTab={viewer.closeTab}
 					onOpen={viewer.open}
+					onReplaceTab={viewer.replaceTab}
 					onOpenContent={viewer.openStatic}
 					onReference={insertIntoComposer}
 					onOpenEditor={openInEditor}

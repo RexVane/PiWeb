@@ -43,7 +43,6 @@ export function SkillsWorkspaceView({
 	return (
 		<WorkspaceViewShell
 			title={t.navSkills}
-			description={t.skillsDesc}
 			icon={<IconSkillOutline16 size={16} />}
 			actions={
 				<button

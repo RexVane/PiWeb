@@ -17,16 +17,21 @@
  *   避免流式代码块每帧重新高亮。
  * - 贴底听对话区的（见 chat/chat-scroll）；回答结束后换成整段渲染。
  */
+import "katex/dist/katex.min.css";
 import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { preprocessMarkdownMath } from "@/lib/chat/markdown-math";
 import { ChatScrollContext } from "@/components/chat/chat-scroll";
+import { CopyButton } from "@/components/CopyButton";
+import { MermaidDiagram } from "@/components/MermaidDiagram";
 import { PreviewImage } from "@/components/PreviewImage";
 import { useMarkdownActions } from "@/components/chat/markdown-actions";
 import { looksLikeFilePath, referencePath, relativeMarkdownPath, workspaceRelativeReference } from "@/lib/chat/file-path";
-import { IconCheckOutline14, IconChevronDown14, IconChevronUp14, IconCopyOutline16, IconWrapTextOutline14 } from "@/components/icons";
-import { copyText } from "@/lib/clipboard";
+import { IconChevronDown14, IconChevronUp14, IconWrapTextOutline14 } from "@/components/icons";
 import { useI18n } from "@/i18n";
 
 type MarkdownTextNode = { value?: unknown; tagName?: string; properties?: { className?: unknown }; children?: MarkdownTextNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
@@ -53,30 +58,18 @@ function extractCodeLang(node: MarkdownTextNode | undefined): string | undefined
 	return undefined;
 }
 
-function CopyButton({ text }: { text: string }) {
-	const [copied, setCopied] = useState(false);
-	const [copyFailed, setCopyFailed] = useState(false);
-	const { t } = useI18n();
-	return (
-		<>
-			<button
-				type="button"
-				className="icon-btn"
-				title={copyFailed ? t.copyFailed : t.copy}
-				aria-label={t.copy}
-				onClick={() => {
-					void copyText(text).then((ok) => {
-						setCopied(ok);
-						setCopyFailed(!ok);
-						setTimeout(() => { setCopied(false); setCopyFailed(false); }, 1200);
-					});
-				}}
-			>
-				{copied ? <IconCheckOutline14 size={14} /> : <IconCopyOutline16 size={14} />}
-			</button>
-			{copyFailed && <span role="alert" style={{ fontSize: 11, color: "var(--dsw-danger)" }}>{t.copyFailed}</span>}
-		</>
-	);
+function mermaidSource(node: MarkdownTextNode | undefined, markdown: string): string | null {
+	const code = node?.children?.find((child) => child.tagName === "code");
+	if (extractCodeLang(node) !== "mermaid") return null;
+	const start = node?.position?.start.offset;
+	const end = node?.position?.end.offset;
+	if (start === undefined || end === undefined) return null;
+	const fenced = markdown.slice(start, end).split(/\r?\n/);
+	const opening = /^[ \t>]*(`{3,}|~{3,})\s*mermaid(?:\s.*)?$/i.exec(fenced[0] ?? "");
+	if (!opening || fenced.length < 2) return null;
+	const marker = opening[1]!;
+	if (!new RegExp(`^[ \\t>]*${marker[0]}{${marker.length},}[ \\t]*$`).test(fenced.at(-1) ?? "")) return null;
+	return markdownNodeText(code).replace(/\n$/, "");
 }
 
 /** 同源图片可以直接显示；外部地址不行（见 SafeImage）。data: 早被 react-markdown 的默认 URL 过滤掉了 */
@@ -301,10 +294,14 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
 }
 
 const MarkdownContent = memo(function MarkdownContent({ text }: { text: string }) {
+	const processedText = useMemo(() => preprocessMarkdownMath(text), [text]);
 	return (
 		<ReactMarkdown
-			remarkPlugins={[remarkGfm]}
-			rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+			remarkPlugins={[remarkGfm, remarkMath]}
+			rehypePlugins={[
+				[rehypeKatex, { strict: "ignore" }],
+				[rehypeHighlight, { detect: false, ignoreMissing: true }],
+			]}
 			components={{
 				a: ({ node, ...props }) => <MarkdownLink node={node} {...props} />,
 				img: ({ src, alt, title }) => <SafeImage src={src} alt={alt} title={title} />,
@@ -314,6 +311,8 @@ const MarkdownContent = memo(function MarkdownContent({ text }: { text: string }
 					</div>
 				),
 				pre: ({ node, children, ...props }) => {
+					const diagram = mermaidSource(node, processedText);
+					if (diagram !== null) return <MermaidDiagram source={diagram} />;
 					const lang = extractCodeLang(node);
 					return (
 						<MarkdownCodeBlock codeText={markdownNodeText(node)} lang={lang}>
@@ -325,7 +324,7 @@ const MarkdownContent = memo(function MarkdownContent({ text }: { text: string }
 				code: ({ node: _node, className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
 			}}
 		>
-			{text}
+			{processedText}
 		</ReactMarkdown>
 	);
 });

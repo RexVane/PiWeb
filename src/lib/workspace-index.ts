@@ -43,6 +43,38 @@ export function buildCandidates(files: string[], dirs: string[]): PathCandidate[
 	return out;
 }
 
+/** 无目录分隔符的纯文件名（如 resources.md、usePiWeb.ts），用于在根目录找不到时按工作区索引解析 */
+export function isBareFilename(rawPath: string): boolean {
+	const value = rawPath.trim();
+	if (!value || value === "." || value === "..") return false;
+	return !value.includes("/") && !value.includes("\\") && !value.includes(":");
+}
+
+/**
+ * 在工作区文件清单里查找与裸文件名同名的路径：
+ * 优先区分大小写精确匹配，未命中再回退不区分大小写；
+ * 按目录层级升序 → 路径长度升序 → 字典序排列，排除与输入完全相同的根路径。
+ */
+export function matchBareFilename(rawName: string, filePaths: Iterable<string>): string[] {
+	const name = rawName.trim();
+	if (!isBareFilename(name)) return [];
+	const lower = name.toLowerCase();
+	const exact: string[] = [];
+	const loose: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of filePaths) {
+		const normalized = toDisplayPath(raw).replace(/^\/+|\/+$/g, "");
+		if (!normalized || normalized === name || seen.has(normalized)) continue;
+		seen.add(normalized);
+		const leaf = baseName(normalized);
+		if (leaf === name) exact.push(normalized);
+		else if (leaf.toLowerCase() === lower) loose.push(normalized);
+	}
+	const list = exact.length > 0 ? exact : loose;
+	const depthOf = (p: string) => p.split("/").length;
+	return list.sort((a, b) => depthOf(a) - depthOf(b) || a.length - b.length || a.localeCompare(b));
+}
+
 // ---------- 匹配与排序（pi-tui autocomplete.js） ----------
 
 /** pi 一次最多列 20 条 */

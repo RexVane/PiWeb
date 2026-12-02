@@ -3,7 +3,7 @@
  * 与 pi-tui 实现的逐例对照在 tests/mention-parity.test.ts。
  */
 import { describe, expect, it } from "vitest";
-import { MENTION_LIMIT, atToken, buildCandidates, candidateText, dirsOfPaths, suggestPaths } from "../src/lib/workspace-index";
+import { MENTION_LIMIT, atToken, buildCandidates, candidateText, dirsOfPaths, isBareFilename, matchBareFilename, suggestPaths } from "../src/lib/workspace-index";
 
 function candidatesOf(files: string[]) {
 	return buildCandidates(files, dirsOfPaths(files));
@@ -133,5 +133,42 @@ describe("匹配与排序（pi 的 getFuzzyFileSuggestions）", () => {
 		expect(suggestPaths(candidatesOf(many), "f")).toHaveLength(MENTION_LIMIT);
 		expect(suggestPaths(candidatesOf(many), "f29").map((item) => item.label)).toEqual(["f29.ts"]);
 		expect(suggestPaths(candidatesOf(many), "f", 2).map((item) => item.label)).toEqual(["f00.ts", "f01.ts"]);
+	});
+});
+
+describe("裸文件名识别与同名匹配", () => {
+	it("isBareFilename 只放行无目录分隔符和冒号的纯文件名", () => {
+		expect(isBareFilename("resources.md")).toBe(true);
+		expect(isBareFilename("usePiWeb.ts")).toBe(true);
+		expect(isBareFilename("docs/resources.md")).toBe(false);
+		expect(isBareFilename("docs\\resources.md")).toBe(false);
+		expect(isBareFilename("C:/other/a.ts")).toBe(false);
+		expect(isBareFilename(".")).toBe(false);
+		expect(isBareFilename("..")).toBe(false);
+		expect(isBareFilename("")).toBe(false);
+	});
+
+	it("matchBareFilename 精确匹配唯一/多个同名文件并按浅层与长度排序", () => {
+		const pool = [
+			"docs/resources.md",
+			"src/hooks/usePiWeb.ts",
+			"src/app/api/git/route.ts",
+			"src/app/api/files/route.ts",
+			"src/app/pair/route.ts",
+			"tests/api/model-route-errors.test.ts",
+			"docs/README.md",
+		];
+		expect(matchBareFilename("resources.md", pool)).toEqual(["docs/resources.md"]);
+		expect(matchBareFilename("usePiWeb.ts", pool)).toEqual(["src/hooks/usePiWeb.ts"]);
+		expect(matchBareFilename("route.ts", pool)).toEqual([
+			"src/app/pair/route.ts",
+			"src/app/api/git/route.ts",
+			"src/app/api/files/route.ts",
+		]);
+		// 区分大小写未命中时回退不区分大小写
+		expect(matchBareFilename("readme.md", pool)).toEqual(["docs/README.md"]);
+		// 已确认根目录不存在的同名条目不会回到自己
+		expect(matchBareFilename("resources.md", ["resources.md", "docs/resources.md"])).toEqual(["docs/resources.md"]);
+		expect(matchBareFilename("missing.ts", pool)).toEqual([]);
 	});
 });

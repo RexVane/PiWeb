@@ -256,7 +256,7 @@ PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目�
 - [環境變數參考](docs/operations/environment.md)
 - [資料、隱私與留存](docs/operations/data-and-privacy.md)
 - [發布、降級與回滾](docs/operations/release-and-rollback.md)
-- [最新發布說明（0.3.40）](docs/releases/0.3.40.md)
+- [最新發布說明（0.3.41）](docs/releases/0.3.41.md)
 - [擴充功能 Web UI](docs/extension-web-ui.md) 與[擴充功能範例](examples/piweb-extensions/README.md)
 - 文件導覽：[docs/README.md](docs/README.md)
 

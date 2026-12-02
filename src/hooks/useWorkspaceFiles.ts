@@ -62,6 +62,13 @@ function loadIndex(cwd: string): Promise<CachedIndex> {
 	return promise;
 }
 
+/** 一次性取工作区文件索引（复用缓存与并发去重），供裸文件名自动解析等按需查找使用 */
+export function loadWorkspaceFiles(cwd: string): Promise<CachedIndex> {
+	const cached = cache.get(cwd);
+	if (cached && Date.now() - cached.at < TTL_MS) return Promise.resolve(cached);
+	return loadIndex(cwd);
+}
+
 export function useWorkspaceFiles(cwd: string, enabled: boolean): WorkspaceFiles {
 	const [state, setState] = useState<WorkspaceFiles>({ status: "idle", candidates: [], source: null, truncated: false, error: null });
 	const scope = useRef<{ cwd: string; controller: AbortController }>({ cwd: "", controller: new AbortController() });

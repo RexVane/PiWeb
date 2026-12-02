@@ -153,6 +153,31 @@ export function useFileViewer(scope?: ViewerScope) {
 			return { open: true, tabs, active: path };
 		});
 	}, [setState, cwd]);
+	const replaceTab = useCallback((fromPath: string, rawToPath: string, opts: ViewerOpenOptions = {}) => {
+		const path = opts.kind === "upload" ? rawToPath : workspaceTabPath(rawToPath, cwd) ?? rawToPath;
+		setState((s) => {
+			if (fromPath === path) return s;
+			const nextTab: ViewerTab = {
+				path,
+				...(opts.from ? { from: opts.from } : {}),
+				...(opts.lazy !== undefined ? { lazy: opts.lazy } : {}),
+				...(opts.kind ? { kind: opts.kind } : {}),
+				...(opts.git ? { git: opts.git } : {}),
+			};
+			const hasTarget = s.tabs.some((tab) => tab.path === path);
+			const hasFrom = s.tabs.some((tab) => tab.path === fromPath);
+			let tabs: ViewerTab[];
+			if (hasTarget) {
+				tabs = s.tabs.filter((tab) => tab.path !== fromPath).map((tab) => (tab.path === path ? nextTab : tab));
+			} else if (hasFrom) {
+				tabs = s.tabs.map((tab) => (tab.path === fromPath ? nextTab : tab));
+			} else {
+				tabs = [...s.tabs, nextTab];
+			}
+			const active = s.active === fromPath || s.active === path ? path : s.active;
+			return { ...s, open: true, tabs, active };
+		});
+	}, [setState, cwd]);
 	const openTree = useCallback(() => setState((s) => ({ ...s, open: true, active: null })), [setState]);
 	/** 打开内容已就绪的文件（如技能文档）：无需 cwd / 磁盘读取 */
 	const openStatic = useCallback((path: string, content: string, sourcePath = path, sourceCwd?: string) => {
@@ -176,5 +201,5 @@ export function useFileViewer(scope?: ViewerScope) {
 		});
 	}, [setState]);
 	const select = useCallback((path: string | null) => setState((s) => ({ ...s, active: path })), [setState]);
-	return { state, open, openStatic, openTree, close, closeTab, select, reset };
+	return { state, open, replaceTab, openStatic, openTree, close, closeTab, select, reset };
 }

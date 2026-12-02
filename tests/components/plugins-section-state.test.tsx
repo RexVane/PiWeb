@@ -61,9 +61,9 @@ describe("插件页面状态与布局", () => {
 		fireEvent.click(screen.getByText("local-package"));
 		expect(screen.getByText("/workspace/local-package")).toBeTruthy();
 		fireEvent.click(screen.getByText("local-package"));
-		expect(within(rowOf("workspace-file-global-config")).getByText("个人")).toBeTruthy();
+		expect(within(rowOf("workspace-file-global-config")).getByText("全局")).toBeTruthy();
 		expect(within(rowOf("external-file-project-config")).getByText("项目")).toBeTruthy();
-		fireEvent.click(screen.getByRole("tab", { name: /个人/ }));
+		fireEvent.click(screen.getByRole("tab", { name: /全局/ }));
 		expect(screen.getByText("workspace-file-global-config")).toBeTruthy();
 		expect(screen.queryByText("external-file-project-config")).toBeNull();
 		expect(screen.queryByRole("switch", { name: "local-package" })).toBeNull();

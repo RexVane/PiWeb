@@ -256,7 +256,7 @@ PiWeb は、別途インストールした `pi` CLI を置き換えません。�
 - [環境変数リファレンス](docs/operations/environment.md)
 - [データ、プライバシー、保持期間](docs/operations/data-and-privacy.md)
 - [リリース、ダウングレード、ロールバック](docs/operations/release-and-rollback.md)
-- [最新リリースノート（0.3.40）](docs/releases/0.3.40.md)
+- [最新リリースノート（0.3.41）](docs/releases/0.3.41.md)
 - [拡張機能の Web UI](docs/extension-web-ui.md) と[拡張機能の例](examples/piweb-extensions/README.md)
 - ドキュメント案内：[docs/README.md](docs/README.md)
 

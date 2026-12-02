@@ -5,17 +5,19 @@ PiWeb 本体以 MIT 许可证发布，全文见仓库根目录的 [LICENSE](./LI
 中使用到的第三方组件，以及它们的许可证、来源与获取方式。
 
 > 本文件是合规信息汇总，不构成法律意见；最终使用以各组件自身的许可证原文为准。
-> 数据基线：仓库 HEAD 的 `package-lock.json`（lockfileVersion 3，509 个包条目），
+> 数据基线：仓库 HEAD 的 `package-lock.json`（lockfileVersion 3，642 个包条目），
 > 由审计脚本逐包读取 `node_modules/<pkg>/package.json` 的 `license` 字段与 lock 字段核对；
 > 审计证据目录与按日期的审计报告已随 2026-11-15 收尾清理移出仓库（可由 git 历史恢复）；本文件的许可证数据以当前 `package-lock.json` 与 `node_modules` 为准。
 
 ## 1. 总体情况
 
 - PiWeb 自身：MIT（`package.json` 的 `"license": "MIT"`，`LICENSE` 首行为 `MIT License`）。
-- 依赖树许可证分布（按包条目计）：MIT 357、Apache-2.0 79、BSD-3-Clause 17、ISC 17、MPL-2.0 12、
+- 依赖树许可证分布（按包条目计）：MIT 440、Apache-2.0 85、ISC 51、BSD-3-Clause 23、MPL-2.0 12、
   LGPL-3.0-or-later 10、Apache-2.0 AND LGPL-3.0-or-later 3、BlueOak-1.0.0 3、MIT-0 2、0BSD 2、
-  BSD-2-Clause 2、Apache-2.0 AND LGPL-3.0-or-later AND MIT 1、CC-BY-4.0 1、
-  (BSD-3-Clause AND Apache-2.0) 1、Unlicense 1、CC0-1.0 1；无 GPL/AGPL，无未知/缺失许可证条目。
+  BSD-2-Clause 2、Unlicense 2、Apache-2.0 AND LGPL-3.0-or-later AND MIT 1、CC-BY-4.0 1、
+  (BSD-3-Clause AND Apache-2.0) 1、(MPL-2.0 OR Apache-2.0) 1（`dompurify`，按 `Apache-2.0` 选用）、
+  `EPL-2.0 OR GPL-3.0-or-later` 1（`elkjs`，按 `EPL-2.0` 选用）、CC0-1.0 1；另有 1 条目 `khroma`
+  在 `package.json` 未声明 `license` 字段（包内 `license` 文件实为 MIT）。无强制单独 GPL/AGPL 依赖，无真实缺失许可证组件。
 - 绝大多数依赖的许可证原文随包分发在 `node_modules/<包名>/LICENSE*`（或 `COPYING`/`NOTICE`）中；
   也可以按下文“获取方式”从 npm registry 或上游仓库取得。
 
@@ -63,7 +65,16 @@ Tailwind CSS v4 / PostCSS 构建链使用 `lightningcss`（及其平台二进制
 - 归属声明：浏览器兼容性数据 © caniuse.com 贡献者，以 CC-BY-4.0 发布；PiWeb 原样使用、未修改。
   许可证原文：https://creativecommons.org/licenses/by/4.0/legalcode 。
 
-### 2.4 其它 permissive 组件
+### 2.4 双许可与弱 copyleft 传递依赖：elkjs、dompurify（mermaid 12.4.1）
+
+Mermaid 图表按需渲染（`mermaid` 12.4.1，自身为 MIT）引入了两项双许可传递依赖：
+
+- `elkjs`（0.12.2）：`EPL-2.0 OR GPL-3.0-or-later`。PiWeb 在双许可下选用 **EPL-2.0**；
+  PiWeb 未修改 `elkjs` 源码，其原始源码可由 https://github.com/kieler/elkjs 或 npm tarball 取得。
+- `dompurify`（3.5.1）：`MPL-2.0 OR Apache-2.0`。PiWeb 选用 **Apache-2.0**（原文见 `node_modules/dompurify/LICENSE`）。
+- 另：`khroma`（2.1.0，颜色工具传递依赖）在 `package.json` 省略了 `license` 字段，但包内 `node_modules/khroma/license` 原文为标准 MIT 许可证。
+
+### 2.5 其它 permissive 组件
 
 其余依赖为 MIT / Apache-2.0 / BSD / ISC / 0BSD / MIT-0 / Unlicense / CC0-1.0 / BlueOak-1.0.0 等宽松许可证，
 其许可证文本随 npm 包分发，无需额外随附声明，但保留版权与许可声明（见各包 `LICENSE`）。

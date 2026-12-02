@@ -56,7 +56,7 @@ describe("SkillsSection", () => {
 			/>,
 		);
 		await screen.findByText("git-workflow");
-		// 个人 / 全部页签不需要工作区
+		// 全局 / 全部页签不需要工作区
 		expect(screen.queryByText("当前工作区")).toBeNull();
 		fireEvent.click(screen.getByRole("tab", { name: /项目/ }));
 		expect(screen.getByText("当前工作区")).toBeTruthy();
@@ -87,8 +87,8 @@ describe("SkillsSection", () => {
 		expect(screen.getByText("npm:pkg")).toBeTruthy();
 		expect(screen.getByText("已关闭")).toBeTruthy();
 
-		// Scope filter pill: only personal / project remain (包 is an origin badge, not a scope)
-		expect(screen.getByRole("tab", { name: /个人/ })).toBeTruthy();
+		// Scope filter pill: only global / project remain (包 is an origin badge, not a scope)
+		expect(screen.getByRole("tab", { name: /全局/ })).toBeTruthy();
 		fireEvent.click(screen.getByRole("tab", { name: /项目/ }));
 		expect(screen.getByText("db-migrate")).toBeTruthy();
 		expect(screen.queryByText("git-workflow")).toBeNull();

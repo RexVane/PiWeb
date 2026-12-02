@@ -24,7 +24,7 @@ export function WorkspaceViewShell({
 	children,
 }: {
 	title: string;
-	description: string;
+	description?: string;
 	icon: ReactNode;
 	cwd?: string;
 	onCwdChange?: (cwd: string) => void;
@@ -52,9 +52,11 @@ export function WorkspaceViewShell({
 							</span>
 							<h1 style={{ fontSize: "var(--dsh-ui-font-xl)", fontWeight: 600, color: "var(--dsw-label-primary)" }}>{title}</h1>
 						</div>
-						<p className="mt-1.5" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-tertiary)" }}>
-							{description}
-						</p>
+						{description && (
+							<p className="mt-1.5" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-tertiary)" }}>
+								{description}
+							</p>
+						)}
 					</div>
 
 					<div className="flex flex-wrap items-center gap-2.5">
