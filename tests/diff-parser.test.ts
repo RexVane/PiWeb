@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { diffStats, parseUnifiedDiff } from "../src/components/DiffView";
+import { extractDiffBlocks } from "../src/lib/git-hunk";
 
 describe("parseUnifiedDiff", () => {
+	it("preserves change-block anchors for modifications and standalone deletions", () => {
+		const lines = parseUnifiedDiff("@@ -1,4 +1,4 @@\n head\n-a\n+b\n+c\n mid\n-only-del\n");
+		expect(extractDiffBlocks(lines!)).toEqual([
+			{ oldAnchor: 2, newAnchor: 2, delCount: 1, addCount: 2 },
+			{ oldAnchor: 4, newAnchor: 4, delCount: 1, addCount: 0 },
+		]);
+	});
 	it("does not mistake SQL/Lua comment removals or additions for file headers", () => {
 		const parsed = parseUnifiedDiff("--- a/test.sql\n+++ b/test.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new comment\n SELECT 1;\n");
 		expect(parsed).toEqual([

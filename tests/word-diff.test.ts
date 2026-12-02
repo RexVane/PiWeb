@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { annotateHighlightedHtml, computeWordDiffLines, diffLinePair, extractDiffBlocks } from "../src/lib/word-diff";
+import { annotateHighlightedHtml, computeWordDiffLines, diffLinePair } from "../src/lib/word-diff";
 
 describe("word diff engine", () => {
 	it("highlights only changed identifier and CJK tokens without noise", () => {
@@ -60,20 +60,5 @@ describe("word diff engine", () => {
 		expect(pair).not.toBeNull();
 		const out = annotateHighlightedHtml(html, pair!.oldSegments, "del");
 		expect(out).toBe('<span class="hljs-keyword">const</span> title = <span class="hljs-string">&quot;<mark class="pw-diff-word" data-kind="del">old</mark>&quot;</span>;');
-	});
-
-	it("extracts contiguous change blocks with accurate anchors", () => {
-		const blocks = extractDiffBlocks([
-			{ kind: "ctx", old: 1, new: 1, text: "head" },
-			{ kind: "del", old: 2, text: "a" },
-			{ kind: "add", new: 2, text: "b" },
-			{ kind: "add", new: 3, text: "c" },
-			{ kind: "ctx", old: 3, new: 4, text: "mid" },
-			{ kind: "del", old: 4, text: "only-del" },
-		]);
-		expect(blocks).toEqual([
-			{ index: 0, lineStart: 1, lineEnd: 4, delCount: 1, addCount: 2, oldAnchor: 2, newAnchor: 2, kind: "mod" },
-			{ index: 1, lineStart: 5, lineEnd: 6, delCount: 1, addCount: 0, oldAnchor: 4, newAnchor: 4, kind: "del" },
-		]);
 	});
 });

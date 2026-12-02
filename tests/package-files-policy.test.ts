@@ -3,11 +3,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import manifest from "../package.json";
 
-// B-04/P4: the published tarball is driven by the package.json `files` whitelist. Next
-// writes build-machine diagnostics into `.next` (trace 1.36 MB in the audit tarball, plus
-// diagnostics/cache), and the isolated lint toolchain under scripts/testing/lint is a
-// development-only tree. All three must stay out of the package, while the license/
-// third-party notice files must stay in.
 describe("published package file policy", () => {
 	it("excludes every build diagnostic the runtime inventory also ignores", () => {
 		expect(manifest.files).toContain("!.next/cache");
@@ -15,10 +10,12 @@ describe("published package file policy", () => {
 		// Covers both .next/trace and .next/trace-build.
 		expect(manifest.files).toContain("!.next/trace*");
 	});
-	it("keeps the pinned lint toolchain out of the installed artifact", () => {
-		expect(manifest.files).toContain("scripts");
-		expect(manifest.files).toContain("!scripts/testing/lint");
-		expect(manifest.files.indexOf("!scripts/testing/lint")).toBeGreaterThan(manifest.files.indexOf("scripts"));
+	it("excludes the lint toolchain and CI-only scripts from the installed artifact", () => {
+		const scripts = manifest.files.indexOf("scripts");
+		expect(scripts).toBeGreaterThanOrEqual(0);
+		for (const name of ["lint", "check-skips.mjs", "prepare-sdk-tools.mjs"]) {
+			expect(manifest.files.indexOf(`!scripts/testing/${name}`)).toBeGreaterThan(scripts);
+		}
 	});
 	it("ships the third-party license notice that the npm tarball cannot discover automatically", async () => {
 		expect(manifest.files).toContain("THIRD-PARTY-NOTICES.md");

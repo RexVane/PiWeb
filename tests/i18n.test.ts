@@ -1,27 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { API_ERROR_I18N_KEYS } from "@/lib/api-error";
-import { API_ERROR_LOCALE_KEYS, localizeApiError, TRANSLATIONS } from "@/i18n";
+import { localizeApiError, TRANSLATIONS } from "@/i18n";
 import { LANGUAGES, htmlLangOf, isLang } from "@/lib/lang";
 
-/**
- * 前端按 errorCode 本地化：errorCode → 词典 key 的两张表必须一致，
- * 且每种界面语言都有文案；没有映射时保留服务器消息（中文兜底）。
- */
 describe("localizeApiError", () => {
-	it("keeps the server mapping and the client dictionary table in sync", () => {
-		expect(Object.keys(API_ERROR_LOCALE_KEYS).sort()).toEqual(Object.keys(API_ERROR_I18N_KEYS).sort());
-		for (const [code, key] of Object.entries(API_ERROR_I18N_KEYS)) {
-			expect(API_ERROR_LOCALE_KEYS[code]).toBe(key);
-		}
-	});
-
-	it("localizes every mapped errorCode in all five languages", () => {
+	it("localizes supported API errors in all five languages", () => {
+		const codes = [
+			"INVALID_JSON", "VALIDATION_ERROR", "OUT_OF_WORKSPACE", "NOT_FOUND", "NOT_A_FILE",
+			"FILE_NOT_FOUND", "IS_DIRECTORY", "QUEUE_CHANGED", "QUEUE_EDIT_UNSUPPORTED", "ENOENT",
+			"EACCES", "EPERM", "ELOCKED", "EBUSY", "ENOSPC", "ETIMEDOUT", "REQUEST_FAILED", "TRASH_UNAVAILABLE",
+		];
 		for (const { value: lang } of LANGUAGES) {
-			for (const code of Object.keys(API_ERROR_I18N_KEYS)) {
+			for (const code of codes) {
 				const message = localizeApiError(lang, code, "__fallback__");
 				expect(message, `${lang}:${code}`).not.toBe("__fallback__");
 				expect(message, `${lang}:${code}`).not.toBe("");
 			}
+			expect(localizeApiError(lang, "NOT_FOUND")).toBe(TRANSLATIONS[lang].apiErrorEnoent);
+			expect(localizeApiError(lang, "FILE_NOT_FOUND")).toBe(TRANSLATIONS[lang].apiErrorEnoent);
+			expect(localizeApiError(lang, "IS_DIRECTORY")).toBe(TRANSLATIONS[lang].apiErrorNotAFile);
 		}
 	});
 

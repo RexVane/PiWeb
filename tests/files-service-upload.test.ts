@@ -2,12 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveUpload, saveUploadStream, sweepUploads } from "../src/lib/files-service";
+import { saveUploadStream, sweepUploads } from "../src/lib/files-service";
 import { GET, POST } from "../src/app/api/files/route";
 import { recycleFixture } from "./fixtures/recycle";
 
 /** 拖拽上传的限额与安全（dsh 语义：原样字节保存 + 路径引用） */
-describe("files-service saveUpload", () => {
+describe("files-service saveUploadStream", () => {
 	let tempDir = "";
 	let previousAgentDir: string | undefined;
 
@@ -25,7 +25,15 @@ describe("files-service saveUpload", () => {
 		await recycleFixture(tempDir);
 	});
 
-	const b64 = (bytes: number) => Buffer.alloc(bytes, 7).toString("base64");
+	function streamOf(...chunks: Uint8Array[]) {
+		return new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const chunk of chunks) controller.enqueue(chunk);
+				controller.close();
+			},
+		});
+	}
+
 	it.each([null, [], true, 4, "text"].map((body) => ({ body })))("rejects a non-object file action body $body without opening anything", async ({ body }) => {
 		const open = vi.spyOn(fs, "open");
 		const response = await POST(new Request("http://localhost/api/files", { method: "POST", body: JSON.stringify(body) }));
@@ -85,8 +93,7 @@ describe("files-service saveUpload", () => {
 	});
 
 	it("saves the payload byte-for-byte into web-uploads and reports path/size", async () => {
-		const data = Buffer.from([0x50, 0x4b, 0x03, 0x04]).toString("base64");
-		const r = await saveUpload("archive.zip", data);
+		const r = await saveUploadStream("archive.zip", streamOf(Uint8Array.of(0x50, 0x4b), Uint8Array.of(0x03, 0x04)), 4);
 		expect(r.name).toBe("archive.zip");
 		expect(r.size).toBe(4);
 		// 落在 agent 目录的 web-uploads 下，内容逐字节一致
@@ -95,21 +102,15 @@ describe("files-service saveUpload", () => {
 		expect([...stored]).toEqual([0x50, 0x4b, 0x03, 0x04]);
 	});
 
-	it("streams an upload without base64 and removes an empty partial file", async () => {
-		const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-		const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } });
-		const saved = await saveUploadStream("stream.zip", stream);
-		expect(saved.size).toBe(bytes.length);
-		expect([...await fs.readFile(saved.path)]).toEqual([...bytes]);
-		const empty = new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } });
-		await expect(saveUploadStream("empty-stream.zip", empty)).rejects.toThrow("empty upload");
-		expect((await fs.readdir(path.join(tempDir, "web-uploads"))).some((name) => name.endsWith("empty-stream.zip"))).toBe(false);
+	it("rejects an empty stream and removes its partial file", async () => {
+		await expect(saveUploadStream("empty-stream.zip", streamOf())).rejects.toThrow("empty upload");
+		expect(await fs.readdir(path.join(tempDir, "web-uploads"))).toEqual([]);
 	});
 
 	it("rejects truncated or surplus streams and removes their partial files", async () => {
-		const stream = () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([1, 2, 3, 4])); controller.close(); } });
-		await expect(saveUploadStream("short.bin", stream(), 5)).rejects.toThrow("incomplete upload");
-		await expect(saveUploadStream("long.bin", stream(), 3)).rejects.toThrow("declared length");
+		const bytes = Uint8Array.of(1, 2, 3, 4);
+		await expect(saveUploadStream("short.bin", streamOf(bytes), 5)).rejects.toThrow("incomplete upload");
+		await expect(saveUploadStream("long.bin", streamOf(bytes), 3)).rejects.toThrow("declared length");
 		expect(await fs.readdir(path.join(tempDir, "web-uploads"))).toEqual([]);
 	});
 
@@ -137,7 +138,7 @@ describe("files-service saveUpload", () => {
 	});
 
 	it("sanitizes names: strips path components and control characters", async () => {
-		const r = await saveUpload("..\\..\\evil/名称\x00带控制.zip", b64(4));
+		const r = await saveUploadStream("..\\..\\evil/名称\x00带控制.zip", streamOf(Uint8Array.of(7)));
 		expect(r.name).not.toContain("/");
 		expect(r.name).not.toContain("\\");
 		expect(r.name).not.toContain("\x00");
@@ -145,24 +146,30 @@ describe("files-service saveUpload", () => {
 		expect(path.dirname(r.path)).toBe(path.join(tempDir, "web-uploads"));
 	});
 
-	it("rejects empty and oversized payloads (100MB defense cap)", async () => {
-		await expect(saveUpload("empty.zip", "")).rejects.toThrow();
-		// 100MB + 1 字节越界（100MB 恰好可过：> 才拒绝，此处只验证拒绝侧）
-		await expect(saveUpload("big.zip", b64(100 * 1024 * 1024 + 1))).rejects.toThrow("too large");
+	it("rejects a stream one byte over the 100MB cap and removes its partial file", async () => {
+		const stream = streamOf(Uint8Array.of(7), new Uint8Array(100 * 1024 * 1024));
+		await expect(saveUploadStream("big.zip", stream)).rejects.toThrow("too large");
+		expect(await fs.readdir(path.join(tempDir, "web-uploads"))).toEqual([]);
 	});
 
 	it("never overwrites: same-name saves produce distinct paths", async () => {
-		const a = await saveUpload("dup.zip", b64(4));
-		const b = await saveUpload("dup.zip", b64(4));
+		const [a, b] = await Promise.all([
+			saveUploadStream("dup.zip", streamOf(Uint8Array.of(1))),
+			saveUploadStream("dup.zip", streamOf(Uint8Array.of(2))),
+		]);
 		expect(a.path).not.toBe(b.path);
 		// 两个文件都真实存在且内容完好
-		expect((await fs.stat(a.path)).size).toBe(4);
-		expect((await fs.stat(b.path)).size).toBe(4);
+		expect([...await fs.readFile(a.path)]).toEqual([1]);
+		expect([...await fs.readFile(b.path)]).toEqual([2]);
 	});
 
 	it("accepts a 100MB file at the exact cap", async () => {
-		const r = await saveUpload("cap.bin", b64(100 * 1024 * 1024));
-		expect(r.size).toBe(100 * 1024 * 1024);
+		const chunk = new Uint8Array(1024 * 1024);
+		const size = 100 * chunk.byteLength;
+		const stream = streamOf(...Array<Uint8Array>(100).fill(chunk));
+		const r = await saveUploadStream("cap.bin", stream, size);
+		expect(r.size).toBe(size);
+		expect((await fs.stat(r.path)).size).toBe(size);
 	}, 30_000);
 });
 

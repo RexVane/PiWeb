@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { API_ERROR_I18N_KEYS, apiError, apiErrorI18nKey } from "@/lib/api-error";
+import { apiError } from "@/lib/api-error";
 import { BoundaryError } from "@/lib/path-security";
 
 /** 后端错误 → 稳定 errorCode 的契约：前端按 errorCode 本地化，缺失时回退服务器消息。 */
@@ -50,36 +50,5 @@ describe("apiError", () => {
 		expect(apiError(Object.assign(new Error("x"), { code: "ENOSPC" })).errorCode).toBe("ENOSPC");
 		expect(apiError(Object.assign(new Error("x"), { code: "custom" })).errorCode).toBe("REQUEST_FAILED");
 		expect(apiError(Object.assign(new Error("x"), { code: "X".repeat(60) })).errorCode).toBe("REQUEST_FAILED");
-	});
-
-	it("maps every localizable errorCode to a client dictionary key", () => {
-		const expected: Record<string, string> = {
-			INVALID_JSON: "apiErrorInvalidJson",
-			VALIDATION_ERROR: "apiErrorValidation",
-			OUT_OF_WORKSPACE: "apiErrorOutOfWorkspace",
-			NOT_FOUND: "apiErrorEnoent",
-			NOT_A_FILE: "apiErrorNotAFile",
-			FILE_NOT_FOUND: "apiErrorEnoent",
-			IS_DIRECTORY: "apiErrorNotAFile",
-			QUEUE_CHANGED: "apiErrorQueueChanged",
-			QUEUE_EDIT_UNSUPPORTED: "apiErrorQueueEditUnsupported",
-			ENOENT: "apiErrorEnoent",
-			EACCES: "apiErrorEacces",
-			EPERM: "apiErrorEperm",
-			ELOCKED: "apiErrorElocked",
-			EBUSY: "apiErrorEbusy",
-			ENOSPC: "apiErrorEnospc",
-			ETIMEDOUT: "apiErrorEtimedout",
-			REQUEST_FAILED: "apiErrorRequestFailed",
-			TRASH_UNAVAILABLE: "apiErrorTrashUnavailable",
-		};
-		expect(API_ERROR_I18N_KEYS).toEqual(expected);
-		for (const [code, key] of Object.entries(expected)) {
-			expect(apiErrorI18nKey(code)).toBe(key);
-			expect(key).toMatch(/^apiError[A-Z][A-Za-z]+$/);
-		}
-		expect(apiErrorI18nKey(undefined)).toBeUndefined();
-		expect(apiErrorI18nKey("")).toBeUndefined();
-		expect(apiErrorI18nKey("GROWTH_NOT_A_REPO")).toBeUndefined();
 	});
 });

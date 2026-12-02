@@ -499,7 +499,6 @@ export async function readWorkspaceImage(cwdValue: unknown, imagePath: unknown, 
 
 /** 单文件上传上限：100 MB（与 ChatInput 本地校验一致） */
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
-const MAX_UPLOAD_BASE64_CHARS = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
 
 async function openUniqueUpload(name: string) {
 	const safeName = sanitizeUploadName(name);
@@ -522,30 +521,6 @@ function sanitizeUploadName(name: string): string {
 	const base = name.replace(/[\\/\u0000-\u001f\u007f]/g, "_").trim();
 	const trimmed = base.slice(0, 120);
 	return trimmed || "upload.bin";
-}
-
-/**
- * 保存拖入的普通文件（非图片）：原样字节落盘到 ~/.pi/agent/web-uploads/，
- * 返回绝对路径供消息引用（agent 用 read/bash 等工具访问）。
- */
-export async function saveUpload(name: unknown, dataBase64: unknown): Promise<{ path: string; name: string; size: number }> {
-	if (typeof name !== "string" || typeof dataBase64 !== "string" || !dataBase64) throw new BoundaryError("missing upload payload");
-	if (dataBase64.length > MAX_UPLOAD_BASE64_CHARS) throw new BoundaryError("file too large (max 100 MB)");
-	const buffer = Buffer.from(dataBase64, "base64");
-	if (buffer.length === 0) throw new BoundaryError("empty upload");
-	if (buffer.length > MAX_UPLOAD_BYTES) throw new BoundaryError("file too large (max 100 MB)");
-
-	const { handle, target, safeName } = await openUniqueUpload(name);
-	try {
-		await handle.writeFile(buffer);
-	} catch (error) {
-		await handle.close();
-		await fs.unlink(target).catch(() => undefined);
-		throw error;
-	}
-	await handle.close();
-	scheduleUploadSweep();
-	return { path: target, name: safeName, size: buffer.length };
 }
 
 /** 上传超过这么多天、且没有任何会话记录提到它，才会被清理 */

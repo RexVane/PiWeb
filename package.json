@@ -47,7 +47,9 @@
 		"!.next/cache",
 		"!.next/trace*",
 		"!.next/diagnostics",
-		"!scripts/testing/lint"
+		"!scripts/testing/lint",
+		"!scripts/testing/check-skips.mjs",
+		"!scripts/testing/prepare-sdk-tools.mjs"
 	],
 	"scripts": {
 		"dev": "node scripts/dev.mjs",

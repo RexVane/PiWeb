@@ -2,7 +2,6 @@
  * Pure diff utilities shared by inline DiffView and full-file FullDiff:
  * - Token-level word diff pairing deleted/added lines inside change blocks
  * - HTML-safe overlay of word diff highlights onto highlight.js markup
- * - Change-block extraction for hunk ribbons, navigation, and surgical staging
  */
 
 export interface DiffSegment {
@@ -15,23 +14,6 @@ export interface DiffLineShape {
 	old?: number;
 	new?: number;
 	text: string;
-}
-
-export interface DiffChangeBlock {
-	/** 0-based index within the file diff */
-	index: number;
-	/** First line index in DiffLineShape[] */
-	lineStart: number;
-	/** Exclusive end index in DiffLineShape[] */
-	lineEnd: number;
-	delCount: number;
-	addCount: number;
-	/** 1-based start line on the old side (or anchor line after which insertion occurs) */
-	oldAnchor: number;
-	/** 1-based start line on the new side (or anchor line after which deletion occurs) */
-	newAnchor: number;
-	/** Kind summary for ticks/ribbons */
-	kind: "add" | "del" | "mod";
 }
 
 const MAX_WORD_DIFF_LINE_LEN = 1500;
@@ -345,54 +327,4 @@ export function annotateHighlightedHtml(
 
 	closeMark();
 	return cursor === totalLen ? out : html;
-}
-
-/** Extract contiguous change blocks (`del` / `add` runs) from parsed diff lines. */
-export function extractDiffBlocks(lines: readonly DiffLineShape[]): DiffChangeBlock[] {
-	const blocks: DiffChangeBlock[] = [];
-	let i = 0;
-	let lastOld = 0;
-	let lastNew = 0;
-	while (i < lines.length) {
-		const line = lines[i];
-		if (line.kind === "ctx") {
-			if (line.old !== undefined) lastOld = line.old;
-			if (line.new !== undefined) lastNew = line.new;
-			i += 1;
-			continue;
-		}
-		if (line.kind === "hunk" || line.kind === "file") {
-			i += 1;
-			continue;
-		}
-		const lineStart = i;
-		let delCount = 0;
-		let addCount = 0;
-		let firstOld: number | undefined;
-		let firstNew: number | undefined;
-		while (i < lines.length && (lines[i].kind === "del" || lines[i].kind === "add")) {
-			const cur = lines[i];
-			if (cur.kind === "del") {
-				delCount += 1;
-				if (firstOld === undefined && cur.old !== undefined) firstOld = cur.old;
-				if (cur.old !== undefined) lastOld = cur.old;
-			} else {
-				addCount += 1;
-				if (firstNew === undefined && cur.new !== undefined) firstNew = cur.new;
-				if (cur.new !== undefined) lastNew = cur.new;
-			}
-			i += 1;
-		}
-		blocks.push({
-			index: blocks.length,
-			lineStart,
-			lineEnd: i,
-			delCount,
-			addCount,
-			oldAnchor: firstOld ?? lastOld,
-			newAnchor: firstNew ?? lastNew,
-			kind: delCount > 0 && addCount > 0 ? "mod" : delCount > 0 ? "del" : "add",
-		});
-	}
-	return blocks;
 }

@@ -844,37 +844,6 @@ html[data-pw-background] *::after {
 	transform: scale(0.94);
 }
 
-/* 页签（Iconsax 风格：激活态高对比文字 + 底部发光短横条） */
-.tab-underline {
-	position: relative;
-	padding: 6px 2px;
-	font-size: var(--dsh-ui-font-135);
-	color: var(--dsw-label-tertiary);
-	transition: color 0.24s var(--isx-ease);
-}
-.tab-underline:hover {
-	color: var(--dsw-label-primary);
-}
-.tab-underline[data-active="true"] {
-	color: var(--dsw-label-primary);
-	font-weight: 600;
-}
-.tab-underline::after {
-	content: "";
-	position: absolute;
-	left: 50%;
-	width: 0;
-	bottom: -1px;
-	height: 2px;
-	border-radius: 2px;
-	background: var(--dsw-label-primary);
-	transform: translateX(-50%);
-	transition: width 0.26s var(--isx-ease);
-}
-.tab-underline[data-active="true"]::after {
-	width: 100%;
-}
-
 .settings-tab-underline {
 	position: relative;
 	padding: 6px 4px 10px;
@@ -4474,13 +4443,6 @@ body[data-ds-dark-theme] {
 	}
 }
 
-/* 2. Turn token bar */
-.pw-turn-token-bar {
-	gap: 1.5px;
-	padding: 1px;
-	background: var(--dsw-selector);
-	box-shadow: inset 0 1px 2px var(--pw-specular-inner), 0 0 0 0.5px var(--dsw-border-l2);
-}
 .pw-ctx-inspector-item-body {
 	border-top: 0.5px solid var(--dsw-border-l2);
 	padding: 8px 10px 10px;

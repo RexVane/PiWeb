@@ -963,7 +963,7 @@ const zh = {
 	promptTemplatesUnreadable: "模板无法解析或读取，请检查文件格式、权限和大小。",
 	promptTemplatesRefreshWarning: "更改已保存，资源刷新失败，请重载会话。",
 	workspaceScope: "当前工作区",
-	// 后端错误码对应的前端文案（与 src/lib/api-error.ts 的 API_ERROR_I18N_KEYS 同名）
+	// API 错误提示
 	apiErrorRequestFailed: "请求失败，请重试。",
 	apiErrorTrashUnavailable: "无法移到系统回收站，未执行永久删除。请检查回收站、磁盘和系统权限后重试。",
 	apiErrorInvalidJson: "请求内容不是有效的 JSON。",
@@ -1940,12 +1940,7 @@ const dicts: Record<Lang, Dict> = { zh, en, ja, ru, "zh-Hant": zhHant };
 /** Exposed for tests: every supported language's dictionary (same keys, translated values). */
 export const TRANSLATIONS: Record<Lang, Dict> = dicts;
 
-/**
- * errorCode → dictionary key. Mirrors `API_ERROR_I18N_KEYS` in
- * `src/lib/api-error.ts`; that module is server-only, so the client keeps its
- * own table. Tests assert both tables and both dictionaries stay in sync.
- */
-export const API_ERROR_LOCALE_KEYS: Readonly<Record<string, keyof Dict>> = {
+const API_ERROR_LOCALE_KEYS: Readonly<Record<string, keyof Dict>> = {
 	INVALID_JSON: "apiErrorInvalidJson",
 	VALIDATION_ERROR: "apiErrorValidation",
 	OUT_OF_WORKSPACE: "apiErrorOutOfWorkspace",
