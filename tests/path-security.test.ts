@@ -38,4 +38,24 @@ describe("filesystem boundaries", () => {
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	});
+	it("accepts a pending session before Pi has created the session store, but nothing outside it", async () => {
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-session-lazy-store-"));
+		try {
+			const agentDir = path.join(root, "agent");
+			const sessionsDir = path.join(agentDir, "sessions");
+			await fs.mkdir(agentDir);
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+
+			const pending = path.join(sessionsDir, "--workspace--", "pending.jsonl");
+			await expect(resolveSessionPath(encodeSessionId(pending), { allowPending: true })).resolves.toBe(pending);
+			await expect(resolveSessionPath(encodeSessionId(pending))).rejects.toBeInstanceOf(BoundaryError);
+			await expect(resolveSessionPath(encodeSessionId(path.join(agentDir, "other", "pending.jsonl")), { allowPending: true })).rejects.toBeInstanceOf(BoundaryError);
+			await expect(resolveSessionPath(encodeSessionId(path.join(root, "pending.jsonl")), { allowPending: true })).rejects.toBeInstanceOf(BoundaryError);
+		} finally {
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previous;
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 });

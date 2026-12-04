@@ -39,8 +39,15 @@ export async function resolveSessionPath(id: string, options?: { allowPending?: 
 			throw error;
 		});
 		if (realParent) {
-			if (!isPathInside(realRoot, realParent)) throw new BoundaryError("session path escapes the Pi session store");
-			return decoded;
+			if (isPathInside(realRoot, realParent)) return decoded;
+			// Pi 1.8 also creates the session store itself lazily. When the walk stops at an
+			// existing ancestor of the store, every segment below it is missing and cannot be
+			// a link, so a path lexically inside the store stays inside it once created.
+			if (isPathInside(parent, sessionsRoot) && isPathInside(sessionsRoot, decoded)) {
+				const pendingRoot = path.join(realParent, path.relative(parent, sessionsRoot));
+				if (isPathInside(pendingRoot, path.join(realParent, path.relative(parent, decoded)))) return decoded;
+			}
+			throw new BoundaryError("session path escapes the Pi session store");
 		}
 		const next = path.dirname(parent);
 		if (next === parent) throw new BoundaryError("session store not found");
