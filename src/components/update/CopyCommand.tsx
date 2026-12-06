@@ -19,7 +19,7 @@ export function CopyCommand({ command }: { command: string }) {
 			<button
 				type="button"
 				className="btn-outline flex-none"
-				style={{ height: 22, padding: "0 8px", fontSize: 11, color: copied === "fail" ? "var(--dsw-danger)" : undefined }}
+				style={{ minHeight: 0, height: 22, padding: "0 8px", fontSize: 11, color: copied === "fail" ? "var(--dsw-danger)" : undefined }}
 				onClick={() => {
 					void copyText(command).then((ok) => {
 						setCopied(ok ? "ok" : "fail");

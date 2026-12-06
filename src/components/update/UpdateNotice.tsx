@@ -3,7 +3,8 @@
 import { safeLocalStorage } from "@/lib/browser-storage";
 
 /**
- * 右下角的更新提示条：每次服务启动提醒一次（按启动标识记在 safeLocalStorage，刷新、多开标签页不重复）。
+ * 左下角的轻量更新提示卡片：贴在侧栏底部「设置」上方，不遮挡对话与输入区；
+ * 每次服务启动提醒一次（按启动标识记在 safeLocalStorage，刷新、多开标签页不重复）。
  *
  * 只列启动检查时就有新版本的那几项：
  * - 能直接更新的点「更新」，只更新 PiWeb；内置 Pi 随发行版升级；
@@ -68,41 +69,70 @@ export function UpdateNotice() {
 	};
 	const title = restarting ? t.updateNoticeRestartingTitle : updating ? t.updateNoticeUpdatingTitle : anyUpdated && !updatable.length ? t.updateNoticeDoneTitle : t.updateNoticeTitle;
 
+	const hasError = items.some((item) => item.phase === "error");
+
 	return (
 		<div
 			role="status"
-			className="pointer-events-auto flex flex-col gap-2 rounded-xl px-3 py-2.5"
-			style={{ fontSize: 12.5, background: "var(--dsw-glass-popover)", border: "0.5px solid var(--dsw-border-l2)", boxShadow: "var(--dsw-elevation-soft)", borderLeft: "3px solid var(--dsw-accent)" }}
+			className="pointer-events-auto fixed left-3 top-14 z-[110] flex w-[min(calc(100vw-24px),240px)] flex-col gap-1.5 rounded-xl px-2.5 py-2 sm:top-auto sm:bottom-14"
+			style={{
+				fontSize: 11.5,
+				lineHeight: 1.4,
+				background: "var(--dsw-glass-popover)",
+				backdropFilter: "blur(16px)",
+				WebkitBackdropFilter: "blur(16px)",
+				border: "0.5px solid var(--dsw-border-l2)",
+				boxShadow: "var(--dsw-elevation-soft)",
+			}}
 			data-testid="update-notice"
 		>
-			<span style={{ fontWeight: 600, color: "var(--dsw-label-primary)" }}>{title}</span>
+			<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+				<span className="flex items-center gap-1.5" style={{ fontWeight: 600, color: "var(--dsw-label-primary)" }}>
+					<span
+						className="inline-block h-1.5 w-1.5 flex-none rounded-full"
+						aria-hidden="true"
+						style={{ background: hasError ? "var(--dsw-danger)" : anyUpdated && !updatable.length ? "var(--dsw-success)" : "var(--dsw-accent)" }}
+					/>
+					<span>{title}</span>
+				</span>
+				{!updating ? (
+					<div className="ml-auto flex items-center gap-1">
+						<button
+							type="button"
+							className="rounded-full transition-colors hover:bg-[var(--dsw-hover)]"
+							style={{ height: 22, padding: "0 7px", fontSize: 11, color: "var(--dsw-label-tertiary)" }}
+							onClick={dismiss}
+						>
+							{anyUpdated || !updatable.length ? t.updateNoticeOk : t.updateNoticeLater}
+						</button>
+						{updatable.length ? (
+							<button
+								type="button"
+								className="btn-primary-white"
+								style={{ minHeight: 0, height: 22, padding: "0 9px", fontSize: 11 }}
+								onClick={() => void updateAll()}
+							>
+								{t.updateNoticeUpdate}
+							</button>
+						) : null}
+					</div>
+				) : null}
+			</div>
 			{items.map((item) => (
 				<div key={item.target} className="flex flex-col gap-1">
-					<span className="flex items-center gap-1.5" style={{ color: "var(--dsw-label-secondary)" }}>
+					<span className="flex items-center gap-1.5" style={{ fontSize: 11, color: "var(--dsw-label-secondary)", fontVariantNumeric: "tabular-nums" }}>
 						<span style={{ color: "var(--dsw-label-primary)" }}>{LABEL[item.target]}</span>
 						<ItemStatus item={item} />
 					</span>
 					{item.command && item.phase === "available" ? (
 						<span className="flex flex-col gap-1">
-							<span style={{ fontSize: 11.5, color: "var(--dsw-label-tertiary)" }}>{t.updateRunCommandHint}</span>
+							<span style={{ fontSize: 11, color: "var(--dsw-label-tertiary)" }}>{t.updateRunCommandHint}</span>
 							<CopyCommand command={item.command} />
 						</span>
 					) : null}
 				</div>
 			))}
-			{anyUpdated && !updating ? <span style={{ fontSize: 11.5, color: "var(--dsw-label-tertiary)" }}>{t.updateRestartHint}</span> : null}
-			{!updating ? (
-				<div className="flex justify-end gap-2">
-					<button type="button" className="btn-outline" style={{ height: 26, padding: "0 12px", fontSize: 12 }} onClick={dismiss}>
-						{anyUpdated || !updatable.length ? t.updateNoticeOk : t.updateNoticeLater}
-					</button>
-					{updatable.length ? (
-						<button type="button" className="btn-primary-white" style={{ height: 26, padding: "0 12px", fontSize: 12 }} onClick={() => void updateAll()}>
-							{t.updateNoticeUpdate}
-						</button>
-					) : null}
-				</div>
-			) : null}
+			{anyUpdated && !updating ? <span style={{ fontSize: 11, color: "var(--dsw-label-tertiary)" }}>{t.updateRestartHint}</span> : null}
 		</div>
 	);
 }

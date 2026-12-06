@@ -67,6 +67,9 @@ describe("更新提示条", () => {
 		stubFetch({ piweb: PIWEB, pi: { ...PI, latest: PI.current, canUpdate: false } });
 		const { unmount } = render(<UpdateNotice />);
 		const notice = await screen.findByTestId("update-notice");
+		expect(notice.className).toContain("left-3");
+		expect(notice.className).toContain("sm:bottom-14");
+		expect(notice.className).toContain("240px");
 		expect(notice.textContent).toContain("有新版本");
 		expect(notice.textContent).toContain("PiWeb");
 		expect(notice.textContent).toContain("0.3.18 → 0.3.20");

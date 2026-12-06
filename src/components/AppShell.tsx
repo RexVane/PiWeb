@@ -1463,10 +1463,9 @@ export function AppShell() {
 
 			{/* 只有远程设备（手机走 tailnet）会走到这里：本机仍然用系统原生对话框 */}
 			{dirPickerOpen && <DirectoryPicker open onConfirm={(path) => void confirmDirPicker(path)} onCancel={cancelDirPicker} />}
-			<ExtensionNotices notices={state.extensionNotices} onDismiss={dismissExtensionNotice}>
-				{/* 每次启动提醒一次有没有新版本（PiWeb / pi），和扩展通知摞在同一处 */}
-				<UpdateNotice />
-			</ExtensionNotices>
+			<ExtensionNotices notices={state.extensionNotices} onDismiss={dismissExtensionNotice} />
+			{/* 每次启动在左下角轻量提醒有没有 PiWeb 新版本，不遮挡右侧对话与输入区 */}
+			<UpdateNotice />
 			{settingsLoaded && (
 				<SettingsPanel
 					open={settingsOpen}
