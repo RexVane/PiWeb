@@ -5,7 +5,7 @@
  * 紧凑行（22px）、material 图标、名字按状态着色、行尾 +/− 与 A/M/D/R 角标、目录汇总角标、
  * 生成中呼吸态、新步入场动画、窗口化渲染、键盘导航（↑↓ 移动，←→ 收展，Enter 打开）。
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { IconAtOutline16, IconFileOutline16, IconFolderClose16, IconTriangleRightFill14 } from "@/components/icons";
 import { useI18n } from "@/i18n";
 import { fileIconSrc, folderIconSrc } from "@/lib/file-icons";
@@ -31,6 +31,7 @@ export interface GrowthTreeProps {
 	revealPath?: string | null;
 	revealKey?: number;
 	emptyText?: string;
+	scale?: number;
 }
 
 function statusColor(status?: TreeNode["status"]): string | undefined {
@@ -66,8 +67,10 @@ export const GrowthTree = memo(function GrowthTree({
 	revealPath,
 	revealKey,
 	emptyText,
+	scale = 1,
 }: GrowthTreeProps) {
 	const { t } = useI18n();
+	const rowHeight = Math.max(12, Math.round(ROW_H * scale));
 	const rows = useMemo(() => flattenTree(tree, expanded, { onlyChanges, filter }), [tree, expanded, onlyChanges, filter]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [viewport, setViewport] = useState({ top: 0, height: 600 });
@@ -95,9 +98,9 @@ export const GrowthTree = memo(function GrowthTree({
 		setFocused(treeNodeKey(rows[idx].node));
 		const el = scrollRef.current;
 		if (!el) return;
-		const top = idx * ROW_H;
-		if (top < el.scrollTop || top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTo({ top: Math.max(0, top - el.clientHeight / 2) });
-	}, [revealPath, revealKey, rows]);
+		const top = idx * rowHeight;
+		if (top < el.scrollTop || top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTo({ top: Math.max(0, top - el.clientHeight / 2) });
+	}, [revealPath, revealKey, rowHeight, rows]);
 
 	const activate = useCallback(
 		(row: FlatRow) => {
@@ -119,9 +122,9 @@ export const GrowthTree = memo(function GrowthTree({
 			setFocused(treeNodeKey(target.node));
 			const el = scrollRef.current;
 			if (!el) return;
-			const top = Math.max(0, Math.min(rows.length - 1, i)) * ROW_H;
+			const top = Math.max(0, Math.min(rows.length - 1, i)) * rowHeight;
 			if (top < el.scrollTop) el.scrollTop = top;
-			else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
+			else if (top + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + rowHeight - el.clientHeight;
 		};
 		if (e.key === "ArrowDown") {
 			e.preventDefault();
@@ -153,9 +156,17 @@ export const GrowthTree = memo(function GrowthTree({
 		}
 	};
 
-	const start = Math.max(0, Math.floor(viewport.top / ROW_H) - OVERSCAN);
-	const end = Math.min(rows.length, Math.ceil((viewport.top + viewport.height) / ROW_H) + OVERSCAN);
+	const start = Math.max(0, Math.floor(viewport.top / rowHeight) - OVERSCAN);
+	const end = Math.min(rows.length, Math.ceil((viewport.top + viewport.height) / rowHeight) + OVERSCAN);
 	const visible = rows.slice(start, end);
+	const treeStyle = scale !== 1
+		? ({
+			fontSize: `calc(var(--dsh-ui-font-125) * ${scale})`,
+			lineHeight: `${rowHeight}px`,
+			"--pw-tree-row-h": `${rowHeight}px`,
+			"--pw-tree-icon-size": `${Math.round(16 * scale)}px`,
+		} as CSSProperties)
+		: undefined;
 
 	return (
 		<div
@@ -163,6 +174,7 @@ export const GrowthTree = memo(function GrowthTree({
 			// overflow-x-hidden 是必须的：.pw-tree-row:hover 会 translateX(2px)，
 			// 单写 overflow-auto 时这 2px 会撑出横向滚动区，底部冒出一条滑块。
 			className="pw-tree min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none"
+			style={treeStyle}
 			tabIndex={0}
 			role="tree"
 			onKeyDown={onKeyDown}
@@ -172,14 +184,14 @@ export const GrowthTree = memo(function GrowthTree({
 			}}
 		>
 			{rows.length === 0 ? (
-				<div style={{ fontSize: 12.5, color: "var(--dsw-label-caption)", padding: "10px 12px" }}>{emptyText ?? t.filesEmpty}</div>
+				<div style={{ fontSize: Math.round(12.5 * scale * 100) / 100, color: "var(--dsw-label-caption)", padding: "10px 12px" }}>{emptyText ?? t.filesEmpty}</div>
 			) : (
-				<div style={{ height: rows.length * ROW_H, position: "relative" }}>
+				<div style={{ height: rows.length * rowHeight, position: "relative" }}>
 					{visible.map((row, i) => (
 						<TreeRow
 							key={treeNodeKey(row.node)}
 							row={row}
-							top={(start + i) * ROW_H}
+							top={(start + i) * rowHeight}
 							fresh={row.node.kind === "file" && Boolean(fresh?.has(row.node.path))}
 							selected={row.node.kind === "file" && selectedPath === row.node.path}
 							focused={focused === treeNodeKey(row.node)}

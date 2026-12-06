@@ -69,7 +69,7 @@ describe("GitPanel compact workbench", () => {
 				{ path: "staged.ts", kind: "modified", indexStatus: "M", workStatus: " " },
 				{ path: "work.ts", kind: "modified", indexStatus: " ", workStatus: "M" },
 			],
-			commits: [{ hash: "abc1234", subject: "feat: upgrade", author: "dev", relative: "1h ago" }],
+			commits: [{ hash: "abc1234", subject: "feat: upgrade", author: "dev", relative: "2026-12-04 20:10", timestamp: new Date(2026, 11, 4, 20, 10).getTime() }],
 		};
 
 		const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -139,6 +139,15 @@ describe("GitPanel compact workbench", () => {
 			hash: "abc1234",
 			label: "abc1234 · feat: upgrade",
 		});
+
+		// Pull sits on the branch row and Push sits on the upstream row directly below it
+		const branchRow = screen.getByTestId("git-branch-row");
+		const upstreamRow = screen.getByTestId("git-upstream-row");
+		expect(branchRow.textContent).toContain("main");
+		expect(branchRow.textContent).toContain("拉取");
+		expect(upstreamRow.textContent).toContain("origin/main");
+		expect(upstreamRow.textContent).toContain("推送");
+		expect(screen.getByText("dev · 2026-12-04 20:10")).toBeTruthy();
 
 		// Push button dispatches push POST
 		fireEvent.click(screen.getByRole("button", { name: "推送" }));

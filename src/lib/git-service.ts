@@ -43,8 +43,16 @@ export interface GitCommit {
 	hash: string;
 	subject: string;
 	author: string;
-	/** git 的相对时间（"2 hours ago"） */
+	/** 精确提交时间（YYYY-MM-DD HH:mm，字段名沿用 relative 兼容既有接口） */
 	relative: string;
+	/** 提交时间（毫秒时间戳） */
+	timestamp?: number;
+}
+
+function formatCommitTimestamp(ms: number): string {
+	const d = new Date(ms);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export interface GitCommitFile {
@@ -397,13 +405,21 @@ export async function gitInfo(cwdValue: unknown, summaryOnly = false): Promise<G
 	let commits: GitCommit[] = [];
 	if (!summaryOnly) {
 		try {
-			const log = await runGit(root, ["log", "-10", "--pretty=%h%x1f%s%x1f%an%x1f%cr"]);
+			const log = await runGit(root, ["log", "-10", "--pretty=%h%x1f%s%x1f%an%x1f%ct"]);
 			commits = log
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => {
-					const [hash, subject, author, relative] = line.split("\x1f");
-					return { hash, subject: subject ?? "", author: author ?? "", relative: relative ?? "" };
+					const [hash, subject, author, epochRaw] = line.split("\x1f");
+					const seconds = Number(epochRaw);
+					const timestamp = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
+					return {
+						hash,
+						subject: subject ?? "",
+						author: author ?? "",
+						relative: timestamp !== undefined ? formatCommitTimestamp(timestamp) : "",
+						...(timestamp !== undefined ? { timestamp } : {}),
+					};
 				});
 		} catch {
 			// 空仓库没有提交
@@ -551,7 +567,7 @@ export async function gitCommitFiles(cwdValue: unknown, hashValue: unknown): Pro
 	const root = await resolveRepo(cwdValue);
 	const hash = assertCommitHash(hashValue);
 	const [title, nameStatusRaw, numstatRaw] = await Promise.all([
-		runGit(root, ["log", "-1", "--pretty=%h %s%n%an · %cr", hash]),
+		runGit(root, ["log", "-1", "--date=format-local:%Y-%m-%d %H:%M", "--pretty=%h %s%n%an · %cd", hash]),
 		runGit(root, ["show", "--diff-merges=first-parent", "-M", "--name-status", "-z", "--format=", hash]),
 		runGit(root, ["show", "--diff-merges=first-parent", "-M", "--numstat", "-z", "--format=", hash]),
 	]);
@@ -666,7 +682,7 @@ export async function gitFileContent(cwdValue: unknown, relPath: unknown, revVal
 export async function gitShow(cwdValue: unknown, hash: unknown): Promise<GitDiffResult & { title: string }> {
 	const root = await resolveRepo(cwdValue);
 	const validHash = assertCommitHash(hash);
-	const title = (await runGit(root, ["log", "-1", "--pretty=%h %s%n%an · %cr", validHash])).trim();
+	const title = (await runGit(root, ["log", "-1", "--date=format-local:%Y-%m-%d %H:%M", "--pretty=%h %s%n%an · %cd", validHash])).trim();
 	const [out, counts] = await Promise.all([
 		runGitPatch(root, ["show", "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", "--patch", validHash]),
 		fullDiffStats(root, ["show", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--format=", "--numstat", "-z", validHash]),

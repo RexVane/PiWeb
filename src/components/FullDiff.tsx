@@ -7,7 +7,7 @@
  * - 支持配对行词级高亮（word diff）、按块暂存/取消暂存勾选、长段折叠与 [ / ] 快速跳转；
  * - 窗口化虚拟列表，大文件仅高亮可视窗口行，保持流畅。
  */
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { DiffLine } from "@/components/DiffView";
 import { useI18n } from "@/i18n";
 import { extractDiffBlocks } from "@/lib/git-hunk";
@@ -120,7 +120,7 @@ function buildInlineRows(lines: DiffLine[], folded: boolean, unfolded: Set<numbe
 	return { rows, blocks };
 }
 
-function buildSplitModel(lines: DiffLine[], folded: boolean, unfolded: Set<number>): {
+function buildSplitModel(lines: DiffLine[], folded: boolean, unfolded: Set<number>, rowHeight = ROW_H): {
 	leftRows: Row[];
 	rightRows: Row[];
 	blocks: SplitBlock[];
@@ -144,8 +144,8 @@ function buildSplitModel(lines: DiffLine[], folded: boolean, unfolded: Set<numbe
 	let lastOld = 0;
 	let lastNew = 0;
 	const pushAnchor = () => {
-		const leftY = leftRows.length * ROW_H;
-		const rightY = rightRows.length * ROW_H;
+		const leftY = leftRows.length * rowHeight;
+		const rightY = rightRows.length * rowHeight;
 		const prev = anchors[anchors.length - 1];
 		if (!prev || prev.leftY !== leftY || prev.rightY !== rightY) {
 			anchors.push({ leftY, rightY });
@@ -348,6 +348,7 @@ export const FullDiff = memo(function FullDiff({
 	hunkAction,
 	handle,
 	initialChange,
+	scale = 1,
 }: {
 	lines: DiffLine[];
 	language?: string;
@@ -359,8 +360,22 @@ export const FullDiff = memo(function FullDiff({
 	handle?: Ref<FullDiffHandle>;
 	/** 首次渲染滚到第一处改动 */
 	initialChange?: boolean;
+	scale?: number;
 }) {
 	const { t } = useI18n();
+	const rowHeight = Math.max(10, Math.round(ROW_H * scale));
+	const diffStyle = useMemo(
+		() => scale !== 1
+			? ({
+				fontSize: Math.round(12 * scale * 100) / 100,
+				lineHeight: `${rowHeight}px`,
+				"--pw-fdiff-row-h": `${rowHeight}px`,
+				"--pw-fdiff-fold-font": `${Math.round(11 * scale * 100) / 100}px`,
+			} as CSSProperties)
+			: undefined,
+		[rowHeight, scale],
+	);
+	const prevRowHeightRef = useRef(rowHeight);
 	const [unfolded, setUnfolded] = useState<Set<number>>(() => new Set());
 	const inlineScrollRef = useRef<HTMLDivElement>(null);
 	const leftScrollRef = useRef<HTMLDivElement>(null);
@@ -394,8 +409,8 @@ export const FullDiff = memo(function FullDiff({
 		[layout, lines, folded, unfolded],
 	);
 	const splitModel = useMemo(
-		() => (layout === "split" ? buildSplitModel(lines, folded, unfolded) : null),
-		[layout, lines, folded, unfolded],
+		() => (layout === "split" ? buildSplitModel(lines, folded, unfolded, rowHeight) : null),
+		[layout, lines, folded, unfolded, rowHeight],
 	);
 	const widestInline = useMemo(() => (inlineModel ? widestRowText(inlineModel.rows) : ""), [inlineModel]);
 	const widestLeft = useMemo(() => (splitModel ? widestRowText(splitModel.leftRows) : ""), [splitModel]);
@@ -517,6 +532,34 @@ export const FullDiff = memo(function FullDiff({
 		setSplitVp({ leftTop: leftEl.scrollTop, rightTop: rightEl.scrollTop, width: vpWidth, height: vpHeight });
 	}, [claimSplitDriver, getBridgeSize, splitModel]);
 
+	useLayoutEffect(() => {
+		const prev = prevRowHeightRef.current;
+		if (prev === rowHeight) return;
+		prevRowHeightRef.current = rowHeight;
+		const ratio = rowHeight / prev;
+		if (layout === "inline") {
+			const el = inlineScrollRef.current;
+			if (!el) return;
+			if (el.scrollTop > 0) el.scrollTop = Math.round(el.scrollTop * ratio);
+			setInlineVp({ top: el.scrollTop, height: el.clientHeight });
+			return;
+		}
+		const leftEl = leftScrollRef.current;
+		const rightEl = rightScrollRef.current;
+		if (!leftEl || !rightEl) return;
+		const until = performance.now() + 180;
+		programmaticUntilRef.current = until;
+		if (leftEl.scrollTop > 0) leftEl.scrollTop = Math.round(leftEl.scrollTop * ratio);
+		if (rightEl.scrollTop > 0) rightEl.scrollTop = Math.round(rightEl.scrollTop * ratio);
+		lastTopRef.current = { left: leftEl.scrollTop, right: rightEl.scrollTop };
+		expectedEchoRef.current = {
+			left: { top: leftEl.scrollTop, until },
+			right: { top: rightEl.scrollTop, until },
+		};
+		const { width: vpWidth, height: vpHeight } = getBridgeSize();
+		setSplitVp({ leftTop: leftEl.scrollTop, rightTop: rightEl.scrollTop, width: vpWidth, height: vpHeight });
+	}, [getBridgeSize, layout, rowHeight]);
+
 	const scrollToBlock = useCallback(
 		(b: number) => {
 			if (layout === "inline" && inlineModel) {
@@ -524,7 +567,7 @@ export const FullDiff = memo(function FullDiff({
 				const rowIndex = inlineModel.blocks[b];
 				if (!el || rowIndex === undefined) return;
 				setCurrent(b);
-				scrollSmoothly(el, Math.max(0, rowIndex * ROW_H - el.clientHeight / 3));
+				scrollSmoothly(el, Math.max(0, rowIndex * rowHeight - el.clientHeight / 3));
 				return;
 			}
 			if (layout === "split" && splitModel) {
@@ -538,13 +581,13 @@ export const FullDiff = memo(function FullDiff({
 				activeDriverRef.current = null;
 				expectedEchoRef.current.left = null;
 				expectedEchoRef.current.right = null;
-				const leftTarget = Math.max(0, blk.leftStartRow * ROW_H - anchorY);
-				const rightTarget = Math.max(0, blk.rightStartRow * ROW_H - anchorY);
+				const leftTarget = Math.max(0, blk.leftStartRow * rowHeight - anchorY);
+				const rightTarget = Math.max(0, blk.rightStartRow * rowHeight - anchorY);
 				scrollSmoothly(leftEl, leftTarget);
 				scrollSmoothly(rightEl, rightTarget);
 			}
 		},
-		[getBridgeSize, layout, inlineModel, splitModel],
+		[getBridgeSize, layout, inlineModel, rowHeight, splitModel],
 	);
 
 	useImperativeHandle(handle, () => ({
@@ -563,7 +606,7 @@ export const FullDiff = memo(function FullDiff({
 		if (layout === "inline" && inlineModel) {
 			const el = inlineScrollRef.current;
 			if (!el) return;
-			el.scrollTop = Math.max(0, inlineModel.blocks[0] * ROW_H - el.clientHeight / 3);
+			el.scrollTop = Math.max(0, inlineModel.blocks[0] * rowHeight - el.clientHeight / 3);
 			setCurrent(0);
 			return;
 		}
@@ -574,8 +617,8 @@ export const FullDiff = memo(function FullDiff({
 			if (!leftEl || !rightEl || !blk) return;
 			const { width: vpWidth, height: vpHeight } = getBridgeSize();
 			const anchorY = Math.round(vpHeight / 3);
-			const lt = Math.max(0, blk.leftStartRow * ROW_H - anchorY);
-			const rt = Math.max(0, blk.rightStartRow * ROW_H - anchorY);
+			const lt = Math.max(0, blk.leftStartRow * rowHeight - anchorY);
+			const rt = Math.max(0, blk.rightStartRow * rowHeight - anchorY);
 			const until = performance.now() + 180;
 			programmaticUntilRef.current = until;
 			activeDriverRef.current = null;
@@ -613,13 +656,13 @@ export const FullDiff = memo(function FullDiff({
 				blockByStartRow.set(blocks[b], { index: b, anchor: extracted[b] });
 			}
 		}
-		const start = Math.max(0, Math.floor(inlineVp.top / ROW_H) - OVERSCAN);
-		const end = Math.min(rows.length, Math.ceil((inlineVp.top + inlineVp.height) / ROW_H) + OVERSCAN);
+		const start = Math.max(0, Math.floor(inlineVp.top / rowHeight) - OVERSCAN);
+		const end = Math.min(rows.length, Math.ceil((inlineVp.top + inlineVp.height) / rowHeight) + OVERSCAN);
 
 		return (
-			<div className="pw-fdiff relative min-h-0 flex-1" data-layout="inline">
+			<div className="pw-fdiff relative min-h-0 flex-1" data-layout="inline" style={diffStyle}>
 				<div ref={inlineScrollRef} className="pw-fdiff-scroll h-full overflow-auto">
-					<div style={{ height: rows.length * ROW_H, position: "relative", minWidth: "100%", width: "max-content" }}>
+					<div style={{ height: rows.length * rowHeight, position: "relative", minWidth: "100%", width: "max-content" }}>
 						{widestInline && (
 							<div className="pw-sdiff-sizer" aria-hidden>
 								<span className="pw-fdiff-gutter" style={{ width: `${width * 2 + 3}ch` }} />
@@ -629,7 +672,7 @@ export const FullDiff = memo(function FullDiff({
 						)}
 						{rows.slice(start, end).map((row, i) => {
 							const rowIndex = start + i;
-							const top = rowIndex * ROW_H;
+							const top = rowIndex * rowHeight;
 							if (row.kind === "fold") {
 								return (
 									<button
@@ -697,18 +740,18 @@ export const FullDiff = memo(function FullDiff({
 
 	// 并排（Split）双栏模式
 	const { leftRows, rightRows, blocks } = splitModel!;
-	const leftStart = Math.max(0, Math.floor(splitVp.leftTop / ROW_H) - OVERSCAN);
-	const leftEnd = Math.min(leftRows.length, Math.ceil((splitVp.leftTop + splitVp.height) / ROW_H) + OVERSCAN);
-	const rightStart = Math.max(0, Math.floor(splitVp.rightTop / ROW_H) - OVERSCAN);
-	const rightEnd = Math.min(rightRows.length, Math.ceil((splitVp.rightTop + splitVp.height) / ROW_H) + OVERSCAN);
+	const leftStart = Math.max(0, Math.floor(splitVp.leftTop / rowHeight) - OVERSCAN);
+	const leftEnd = Math.min(leftRows.length, Math.ceil((splitVp.leftTop + splitVp.height) / rowHeight) + OVERSCAN);
+	const rightStart = Math.max(0, Math.floor(splitVp.rightTop / rowHeight) - OVERSCAN);
+	const rightEnd = Math.min(rightRows.length, Math.ceil((splitVp.rightTop + splitVp.height) / rowHeight) + OVERSCAN);
 
 	const blockEnds = (b: SplitBlock) => {
-		const rawL = b.leftStartRow * ROW_H - splitVp.leftTop;
-		const rawR = b.rightStartRow * ROW_H - splitVp.rightTop;
+		const rawL = b.leftStartRow * rowHeight - splitVp.leftTop;
+		const rawR = b.rightStartRow * rowHeight - splitVp.rightTop;
 		const yL1 = b.anchor.delCount === 0 && b.leftStartRow > 0 ? rawL - 1 : rawL;
-		const yL2 = b.anchor.delCount === 0 ? yL1 + 2 : b.leftEndRow * ROW_H - splitVp.leftTop;
+		const yL2 = b.anchor.delCount === 0 ? yL1 + 2 : b.leftEndRow * rowHeight - splitVp.leftTop;
 		const yR1 = b.anchor.addCount === 0 && b.rightStartRow > 0 ? rawR - 1 : rawR;
-		const yR2 = b.anchor.addCount === 0 ? yR1 + 2 : b.rightEndRow * ROW_H - splitVp.rightTop;
+		const yR2 = b.anchor.addCount === 0 ? yR1 + 2 : b.rightEndRow * rowHeight - splitVp.rightTop;
 		return { yL1, yL2, yR1, yR2 };
 	};
 	const fmt = (n: number) => Number(n.toFixed(2));
@@ -720,7 +763,7 @@ export const FullDiff = memo(function FullDiff({
 	});
 
 	return (
-		<div className="pw-fdiff pw-sdiff relative flex min-h-0 flex-1 flex-col" data-layout="split" data-testid="split-diff">
+		<div className="pw-fdiff pw-sdiff relative flex min-h-0 flex-1 flex-col" data-layout="split" data-testid="split-diff" style={diffStyle}>
 			{(leftLabel || rightLabel) && (
 				<div className="pw-sdiff-head hairline-b">
 					<div className="pw-sdiff-head-side">{leftLabel}</div>
@@ -739,7 +782,7 @@ export const FullDiff = memo(function FullDiff({
 					onKeyDown={() => claimSplitDriver("left")}
 					onScroll={() => handleSplitScroll("left")}
 				>
-					<div style={{ height: leftRows.length * ROW_H, position: "relative", minWidth: "100%", width: "max-content" }}>
+					<div style={{ height: leftRows.length * rowHeight, position: "relative", minWidth: "100%", width: "max-content" }}>
 						{widestLeft && (
 							<div className="pw-sdiff-sizer" aria-hidden>
 								<span className="pw-fdiff-sign pw-sdiff-sign"> </span>
@@ -748,7 +791,7 @@ export const FullDiff = memo(function FullDiff({
 							</div>
 						)}
 						{leftRows.slice(leftStart, leftEnd).map((row, i) => {
-							const top = (leftStart + i) * ROW_H;
+							const top = (leftStart + i) * rowHeight;
 							if (row.kind === "fold") {
 								return (
 									<button
@@ -841,7 +884,7 @@ export const FullDiff = memo(function FullDiff({
 					onKeyDown={() => claimSplitDriver("right")}
 					onScroll={() => handleSplitScroll("right")}
 				>
-					<div style={{ height: rightRows.length * ROW_H, position: "relative", minWidth: "100%", width: "max-content" }}>
+					<div style={{ height: rightRows.length * rowHeight, position: "relative", minWidth: "100%", width: "max-content" }}>
 						{widestRight && (
 							<div className="pw-sdiff-sizer" aria-hidden>
 								<span className="pw-sdiff-num pw-sdiff-num-right" style={{ width: `${width + 2}ch` }} />
@@ -850,7 +893,7 @@ export const FullDiff = memo(function FullDiff({
 							</div>
 						)}
 						{rightRows.slice(rightStart, rightEnd).map((row, i) => {
-							const top = (rightStart + i) * ROW_H;
+							const top = (rightStart + i) * rowHeight;
 							if (row.kind === "fold") {
 								return (
 									<button

@@ -40,6 +40,13 @@ describe("引用 chip 的显示", () => {
 		expect(chips.querySelector('[title="src/lib/index.ts"]')).toBeTruthy();
 	});
 
+	it("本机选择的绝对路径文件夹仅显示文件夹名，完整路径保留在悬停提示中", () => {
+		renderInput({ references: ["/Users/kaijimima/Downloads/LInux期末大作业/"] });
+		const chips = screen.getByTestId("composer-references");
+		expect(chips.querySelector("[title]")?.getAttribute("title")).toBe("/Users/kaijimima/Downloads/LInux期末大作业");
+		expect(chips.querySelector("[title] span.truncate")?.textContent).toBe("LInux期末大作业");
+	});
+
 	it("超过 4 个先折叠：前 4 个 + 「展开 N」，点开显示全部并能收起", () => {
 		const many = Array.from({ length: 7 }, (_, i) => `src/lib/file-${i}.ts`);
 		renderInput({ references: many });

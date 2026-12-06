@@ -522,24 +522,6 @@ function ContextInspectorModalInner({
 			? t.contextHealthWarn
 			: t.contextHealthGood;
 
-	const sparkline = useMemo(() => {
-		const pts = treemapModel.trend.points;
-		if (pts.length < 2) return null;
-		const values = pts.map((p) => p.tokens);
-		const minVal = Math.min(...values) * 0.85;
-		const maxVal = Math.max(...values);
-		const span = Math.max(1, maxVal - minVal);
-		const coords = pts.map((pt, idx) => {
-			const x = (idx / (pts.length - 1)) * 100;
-			const y = 24 - ((pt.tokens - minVal) / span) * 20;
-			return { x, y };
-		});
-		const linePoints = coords.map((c) => `${c.x.toFixed(2)},${c.y.toFixed(2)}`).join(" ");
-		const areaPoints = `0,28 ${linePoints} 100,28`;
-		const last = coords[coords.length - 1];
-		return { linePoints, areaPoints, last };
-	}, [treemapModel.trend.points]);
-
 	const focusAttr = hoverFocus
 		? hoverFocus.kind === "tile"
 			? "tile"
@@ -1158,30 +1140,6 @@ function ContextInspectorModalInner({
 											</button>
 										)}
 									</div>
-
-									{/* Session Trend Sparkline */}
-									{sparkline && (
-										<div className="pw-ctx-sparkline">
-											<span className="flex-none text-[11px]" style={{ color: "var(--dsw-label-tertiary)" }}>
-												{t.contextSessionTrend}
-											</span>
-											<svg viewBox="0 0 100 28" preserveAspectRatio="none" className="h-7 min-w-0 flex-1 overflow-visible" aria-hidden>
-												<polygon points={sparkline.areaPoints} fill="color-mix(in srgb, var(--pw-k-chat) 14%, transparent)" />
-												<polyline
-													points={sparkline.linePoints}
-													fill="none"
-													stroke="var(--pw-k-chat)"
-													strokeWidth="1.5"
-													strokeLinejoin="round"
-													vectorEffect="non-scaling-stroke"
-												/>
-												<circle cx={sparkline.last.x} cy={sparkline.last.y} r="2.2" fill="var(--dsw-bg-base)" stroke="var(--pw-k-chat)" strokeWidth="1.5" />
-											</svg>
-											<span className="flex-none font-mono text-[11px]" style={{ color: "var(--dsw-label-tertiary)" }}>
-												{t.contextSessionTurns.replace("{n}", String(treemapModel.trend.turns))} · {t.contextSessionRequests.replace("{n}", String(treemapModel.trend.requests))}
-											</span>
-										</div>
-									)}
 								</div>
 							)}
 						</div>

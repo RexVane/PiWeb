@@ -1083,6 +1083,7 @@ export function usePiWeb() {
 
 	// 模型目录
 	const modelRequestRef = useRef(0);
+	const modelsEtagRef = useRef<{ key: string; etag: string } | null>(null);
 	const pendingModelRequest = useRef<{
 		key: string;
 		controller: AbortController;
@@ -1114,10 +1115,20 @@ export function usePiWeb() {
 		const request = ++modelRequestRef.current;
 		const promise = (async () => {
 			try {
-				const r = await fetch(`/api/models${currentId ? `?session=${encodeURIComponent(currentId)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}` : cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`, { signal: controller.signal });
+				const cachedEtag = modelsEtagRef.current?.key === key ? modelsEtagRef.current.etag : undefined;
+				const r = await fetch(
+					`/api/models${currentId ? `?session=${encodeURIComponent(currentId)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}` : cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+					{ signal: controller.signal, ...(cachedEtag ? { headers: { "If-None-Match": cachedEtag } } : {}) },
+				);
+				if (r.status === 304) {
+					if (controller.signal.aborted || activeSessionRef.current !== currentId || request !== modelRequestRef.current) return { success: false, error: "模型目录已重新刷新，请使用当前列表。" };
+					return { success: true };
+				}
 				const j = await r.json();
 				if (controller.signal.aborted || activeSessionRef.current !== currentId || request !== modelRequestRef.current) return { success: false, error: "模型目录已重新刷新，请使用当前列表。" };
 				if (!r.ok || !j.success) throw new Error(j.error || `Model catalog request failed (${r.status})`);
+				const etag = r.headers?.get?.("etag");
+				modelsEtagRef.current = etag ? { key, etag } : null;
 				setModels({ providers: j.data.providers, models: j.data.models });
 				return { success: true };
 			} catch (error) {
@@ -1134,6 +1145,7 @@ export function usePiWeb() {
 	}, [currentId, resolveModelCwd]);
 	useEffect(() => {
 		setModels(null);
+		modelsEtagRef.current = null;
 		void refreshModels({ reusePending: true });
 		return () => {
 			modelRequestRef.current += 1;

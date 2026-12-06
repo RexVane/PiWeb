@@ -85,7 +85,10 @@ describe("ChatWindow process phases UI", () => {
 
 		const { container } = render(<ChatWindow messages={messages} tools={{}} isStreaming />);
 
-		// Active thinking row renders in-situ with clickable expansion and live copy
+		// Active thinking row renders in-situ with outline brain SVG icon, clickable expansion and live copy
+		const thinkStep = container.querySelector('.pw-step[data-kind="think"][data-tone="live"]');
+		expect(thinkStep?.querySelectorAll(".pw-icon svg path").length).toBeGreaterThanOrEqual(3);
+		expect(thinkStep?.querySelector(".pw-icon svg circle")).toBeNull();
 		const thinkBtn = screen.getByRole("button", { name: /正在思考下一步/ });
 		expect(container.querySelector(".pw-tail")?.textContent).toContain("15721");
 		fireEvent.click(thinkBtn);

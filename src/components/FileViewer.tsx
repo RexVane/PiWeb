@@ -8,7 +8,8 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  * 文件页签：面包屑 + 模式（变更 / 内容 / 渲染）+ 折叠未改动 + 上一处 / 下一处 + 引用 / 编辑器打开。
  * 「变更」= 整文件行内 diff（FullDiff）；「内容」= 所选步的全文（被删文件显示删除前）；「渲染」= Markdown。
  */
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { safeLocalStorage } from "@/lib/browser-storage";
 import { MarkdownBlock } from "@/components/MarkdownBlock";
 import { MarkdownActionsProvider } from "@/components/chat/markdown-actions";
 import { diffStats, parseUnifiedDiff, type DiffLine } from "@/components/DiffView";
@@ -124,8 +125,28 @@ interface Loaded {
 	matches?: string[];
 }
 
+const VIEWER_ZOOM_STORAGE_KEY = "piweb:viewer-zoom";
+const VIEWER_ZOOM_MIN = 0.5;
+const VIEWER_ZOOM_MAX = 3;
+const VIEWER_ZOOM_STEP = 0.1;
+
+function clampViewerZoom(value: number): number {
+	return Math.min(VIEWER_ZOOM_MAX, Math.max(VIEWER_ZOOM_MIN, Math.round(value * 10) / 10));
+}
+
+function readStoredViewerZoom(): number {
+	try {
+		const raw = safeLocalStorage.getItem(VIEWER_ZOOM_STORAGE_KEY);
+		if (!raw) return 1;
+		const parsed = Number(raw);
+		return Number.isFinite(parsed) ? clampViewerZoom(parsed) : 1;
+	} catch {
+		return 1;
+	}
+}
+
 /** 代码全文：行号栏 + 高亮正文 */
-const CodeBlock = memo(function CodeBlock({ content, name }: { content: string; name: string }) {
+const CodeBlock = memo(function CodeBlock({ content, name, scale = 1 }: { content: string; name: string; scale?: number }) {
 	const html = useMemo(() => highlightCode(content, languageForPath(name)), [content, name]);
 	const { gutterWidth, lineNumbers } = useMemo(() => {
 		const lines = content.split("\n").length;
@@ -134,8 +155,10 @@ const CodeBlock = memo(function CodeBlock({ content, name }: { content: string; 
 			lineNumbers: Array.from({ length: lines }, (_, i) => i + 1).join("\n"),
 		};
 	}, [content]);
+	const fontSize = Math.round(12 * scale * 100) / 100;
+	const lineHeight = `${Math.round(20 * scale)}px`;
 	return (
-		<div className="flex min-h-0 flex-1 overflow-auto" style={{ fontFamily: "var(--font-mono)", fontSize: 12, lineHeight: "20px" }}>
+		<div className="flex min-h-0 flex-1 overflow-auto" data-testid="viewer-code" style={{ fontFamily: "var(--font-mono)", fontSize, lineHeight }}>
 			<pre aria-hidden className="flex-none select-none py-2 pl-3 pr-2 text-right" style={{ width: gutterWidth, minWidth: gutterWidth, color: "var(--dsw-label-caption)", margin: 0, position: "sticky", left: 0, background: "var(--dsw-glass-modal)" }}>
 				{lineNumbers}
 			</pre>
@@ -298,6 +321,7 @@ export function FileViewer({
 	const { t } = useI18n();
 	const [refreshKey, setRefreshKey] = useState(0);
 	const [fullscreen, setFullscreen] = useState(false);
+	const [zoom, setZoom] = useState<number>(() => readStoredViewerZoom());
 	const [mode, setMode] = useState<Mode>("diff");
 	const [diffLayout, setDiffLayout] = useState<DiffLayout>("split");
 	const [modeTouched, setModeTouched] = useState(false);
@@ -330,8 +354,35 @@ export function FileViewer({
 	const [copyStatus, setCopyStatus] = useState<{ key: string | null; ok: boolean } | null>(null);
 	const [dirPage, setDirPage] = useState<(DirPage & { key: string; error?: string }) | null>(null);
 	const diffRef = useRef<FullDiffHandle>(null);
+	const maskRef = useRef<HTMLDivElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
+	const wheelDeltaRef = useRef(0);
+	const wheelTimerRef = useRef<number | null>(null);
 	useDialog({ open: state.open, onClose, ref: rootRef });
+
+	useEffect(() => {
+		try {
+			if (zoom === 1) safeLocalStorage.removeItem(VIEWER_ZOOM_STORAGE_KEY);
+			else safeLocalStorage.setItem(VIEWER_ZOOM_STORAGE_KEY, String(zoom));
+		} catch {
+			/* ignore storage quota/access errors */
+		}
+	}, [zoom]);
+
+	const zoomIn = useCallback(() => setZoom((z) => clampViewerZoom(z + VIEWER_ZOOM_STEP)), []);
+	const zoomOut = useCallback(() => setZoom((z) => clampViewerZoom(z - VIEWER_ZOOM_STEP)), []);
+	const zoomReset = useCallback(() => setZoom(1), []);
+	const isViewerTopDialog = useCallback(() => {
+		const root = rootRef.current;
+		if (!root) return false;
+		const currentId = Number((root.dataset.dialogRoot ?? "").replace("dialog-", "")) || 0;
+		for (const el of document.querySelectorAll<HTMLElement>("[data-dialog-root]")) {
+			if (el === root || root.contains(el)) continue;
+			const otherId = Number((el.dataset.dialogRoot ?? "").replace("dialog-", "")) || 0;
+			if (otherId > currentId) return false;
+		}
+		return true;
+	}, []);
 
 	const activeTab = state.tabs.find((tab) => tab.path === state.active) ?? null;
 	const change = useMemo(() => (activeTab ? growth.changes.find((c) => c.path === activeTab.path) ?? null : null), [activeTab, growth.changes]);
@@ -623,25 +674,47 @@ export function FileViewer({
 		};
 	}, [state.open, activeTab, contentKey, cwd, mode, range, change, growth.rounds, growth.selected, refreshKey, t.viewerLoadFailed, openQuickSearch, resolveTabTo]);
 
-	// 键盘：Esc 关（先关快速打开）、Ctrl/⌘+W 关页签、Ctrl/⌘+P 快速打开、[ ] 上一处下一处
+	// 键盘：Esc 关（先关快速打开）、Ctrl/⌘+W 关页签、Ctrl/⌘+P 快速打开、Ctrl/⌘+=/−/0 缩放、[ ] 上一处下一处
 	useEffect(() => {
 		if (!state.open) return;
 		const h = (e: KeyboardEvent) => {
 			if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-			const target = e.target as HTMLElement | null;
-			if (target && !rootRef.current?.contains(target)) return;
+			const target = (e.target === document ? document.activeElement : e.target) as HTMLElement | null;
+			const insideViewer = Boolean(target && rootRef.current?.contains(target));
+			const topFallback = (!target || target === document.body || target === document.documentElement) && isViewerTopDialog();
+			if (!insideViewer && !topFallback) return;
 			const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-			const mod = e.ctrlKey || e.metaKey;
-			if (mod && e.key.toLowerCase() === "w") {
-				e.preventDefault();
-				if (state.active) onCloseTab(state.active);
-				else onClose();
-				return;
-			}
-			if (mod && e.key.toLowerCase() === "p") {
-				e.preventDefault();
-				openQuickSearch();
-				return;
+			const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+			if (mod) {
+				if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
+					e.preventDefault();
+					e.stopPropagation();
+					zoomIn();
+					return;
+				}
+				if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") {
+					e.preventDefault();
+					e.stopPropagation();
+					zoomOut();
+					return;
+				}
+				if ((!e.shiftKey && (e.key === "0" || e.code === "Digit0")) || e.code === "Numpad0") {
+					e.preventDefault();
+					e.stopPropagation();
+					zoomReset();
+					return;
+				}
+				if (e.key.toLowerCase() === "w") {
+					e.preventDefault();
+					if (state.active) onCloseTab(state.active);
+					else onClose();
+					return;
+				}
+				if (e.key.toLowerCase() === "p") {
+					e.preventDefault();
+					openQuickSearch();
+					return;
+				}
 			}
 			if (!typing && !mod && mode === "diff") {
 				if (e.key === "]") diffRef.current?.nextChange();
@@ -650,7 +723,42 @@ export function FileViewer({
 		};
 		document.addEventListener("keydown", h);
 		return () => document.removeEventListener("keydown", h);
-	}, [state.open, state.active, mode, onClose, onCloseTab, openQuickSearch]);
+	}, [state.open, state.active, mode, isViewerTopDialog, onClose, onCloseTab, openQuickSearch, zoomIn, zoomOut, zoomReset]);
+
+	// 拦截查看器内的 Ctrl/⌘+滚轮 或触控板双指捏合缩放，避免触发整个浏览器缩放
+	useEffect(() => {
+		const mask = maskRef.current;
+		if (!state.open || !mask) return;
+		const onWheel = (e: WheelEvent) => {
+			if ((!e.ctrlKey && !e.metaKey) || !isViewerTopDialog()) return;
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.deltaY === 0) return;
+			if ((wheelDeltaRef.current > 0 && e.deltaY < 0) || (wheelDeltaRef.current < 0 && e.deltaY > 0)) {
+				wheelDeltaRef.current = 0;
+			}
+			wheelDeltaRef.current += e.deltaY;
+			if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current);
+			wheelTimerRef.current = window.setTimeout(() => {
+				wheelDeltaRef.current = 0;
+			}, 220);
+			if (Math.abs(wheelDeltaRef.current) >= 35) {
+				const dir = wheelDeltaRef.current;
+				wheelDeltaRef.current = 0;
+				if (dir < 0) zoomIn();
+				else zoomOut();
+			}
+		};
+		mask.addEventListener("wheel", onWheel, { passive: false });
+		return () => {
+			mask.removeEventListener("wheel", onWheel);
+			if (wheelTimerRef.current !== null) {
+				window.clearTimeout(wheelTimerRef.current);
+				wheelTimerRef.current = null;
+			}
+			wheelDeltaRef.current = 0;
+		};
+	}, [state.open, isViewerTopDialog, zoomIn, zoomOut]);
 
 	useEffect(() => {
 		if (!state.open) {
@@ -820,8 +928,9 @@ export function FileViewer({
 		nochange: t.viewerNoChanges, metadata: t.viewerMetadataChanged,
 	}[currentLoaded.notice];
 
+	const zoomPercent = Math.round(zoom * 100);
 	return (
-		<div className="pw-viewer-mask modal-mask fixed inset-0 z-[105] flex items-center justify-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+		<div ref={maskRef} className="pw-viewer-mask modal-mask fixed inset-0 z-[105] flex items-center justify-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
 			<div
 				ref={rootRef}
 				className="pw-viewer glass-modal flex flex-col overflow-hidden outline-none"
@@ -867,6 +976,43 @@ export function FileViewer({
 						<IconPlusOutline16 size={13} />
 					</button>
 					<div className="flex-1" />
+					<div className="pw-viewer-zoom" role="group" aria-label={t.viewerZoomReset}>
+						<button
+							type="button"
+							onClick={zoomOut}
+							disabled={zoom <= VIEWER_ZOOM_MIN}
+							aria-label={t.viewerZoomOut}
+							title={`${t.viewerZoomOut} (Ctrl/⌘+-)`}
+							data-testid="viewer-zoom-out"
+						>
+							−
+						</button>
+						<span className="pw-viewer-zoom-value" data-testid="viewer-zoom-value">
+							{`${zoomPercent}%`}
+						</span>
+						<button
+							type="button"
+							onClick={zoomIn}
+							disabled={zoom >= VIEWER_ZOOM_MAX}
+							aria-label={t.viewerZoomIn}
+							title={`${t.viewerZoomIn} (Ctrl/⌘+=)`}
+							data-testid="viewer-zoom-in"
+						>
+							+
+						</button>
+						<span className="pw-viewer-zoom-sep" aria-hidden />
+						<button
+							type="button"
+							className="pw-viewer-zoom-reset"
+							onClick={zoomReset}
+							disabled={zoom === 1}
+							aria-label={t.viewerZoomReset}
+							title={`${t.viewerZoomReset} (Ctrl/⌘+0)`}
+							data-testid="viewer-zoom-reset"
+						>
+							{t.viewerZoomResetShort}
+						</button>
+					</div>
 					<button type="button" className="icon-btn" style={{ width: 26, height: 26 }} title={fullscreen ? t.viewerExitFullscreen : t.viewerFullscreen} onClick={() => setFullscreen((f) => !f)} data-testid="viewer-fullscreen">
 						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
 							{fullscreen ? (
@@ -1013,7 +1159,7 @@ export function FileViewer({
 						{currentLoaded?.encodingUnsupported && <div role="status" className="pw-viewer-notice" data-kind="warn">{t.viewerEncodingUnsupported}</div>}
 						{isDir ? (
 							<div className="min-h-0 flex-1 overflow-auto" data-testid="viewer-dir">
-								<div className="px-3 py-2" style={{ fontSize: 11.5, color: page?.error ? "var(--dsw-danger)" : "var(--dsw-label-caption)" }}>
+								<div className="px-3 py-2" style={{ fontSize: Math.round(11.5 * zoom * 100) / 100, color: page?.error ? "var(--dsw-danger)" : "var(--dsw-label-caption)" }}>
 									{!page ? t.panelLoading : page.error ? page.error : t.viewerDirHint.replace("{n}", String(page.entries.length))}
 								</div>
 								{page?.entries.map((entry) => (
@@ -1025,10 +1171,10 @@ export function FileViewer({
 											? onOpen(`${dirPath!.replace(/\/+$/, "")}/${entry.name}`, { kind: "dir", lazy: true })
 											: onOpen(`${dirPath!.replace(/\/+$/, "")}/${entry.name}`, { lazy: true }))}
 									>
-										<img className="pw-tree-icon" src={entry.kind === "dir" ? "/file-icons/folder.svg" : fileIconSrc(entry.name)} alt="" />
-										<span className="min-w-0 flex-1 truncate" style={{ fontSize: 12.5, fontFamily: entry.kind === "dir" ? "inherit" : "var(--font-mono)" }}>{entry.name}</span>
+										<img className="pw-tree-icon" style={zoom !== 1 ? { width: Math.round(16 * zoom), height: Math.round(16 * zoom) } : undefined} src={entry.kind === "dir" ? "/file-icons/folder.svg" : fileIconSrc(entry.name)} alt="" />
+										<span className="min-w-0 flex-1 truncate" style={{ fontSize: Math.round(12.5 * zoom * 100) / 100, fontFamily: entry.kind === "dir" ? "inherit" : "var(--font-mono)" }}>{entry.name}</span>
 										{entry.kind === "file" && entry.size !== undefined && (
-											<span style={{ fontSize: 11, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>{fmtBytes(entry.size)}</span>
+											<span style={{ fontSize: Math.round(11 * zoom * 100) / 100, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>{fmtBytes(entry.size)}</span>
 										)}
 									</button>
 								))}
@@ -1072,15 +1218,23 @@ export function FileViewer({
 								hunkAction={hunkAction}
 								handle={diffRef}
 								initialChange
+								scale={zoom}
 							/>
 						) : mode === "render" && currentLoaded.content !== null && markdownActions ? (
-							<div className="min-h-0 flex-1 overflow-auto px-6 py-4" style={{ fontSize: 14 }}>
+							<div
+								className="min-h-0 flex-1 overflow-auto px-6 py-4"
+								data-testid="viewer-markdown"
+								style={{
+									"--piweb-chat-font-size": `calc(var(--dsh-content-font-size) * ${zoom})`,
+									"--pw-viewer-md-code-size": `${Math.round(13 * zoom * 100) / 100}px`,
+								} as CSSProperties}
+							>
 								<MarkdownActionsProvider value={markdownActions}>
 									<MarkdownBlock text={currentLoaded.content} />
 								</MarkdownActionsProvider>
 							</div>
 						) : currentLoaded.content !== null ? (
-							<CodeBlock content={currentLoaded.content} name={activeTab.path} />
+							<CodeBlock content={currentLoaded.content} name={activeTab.path} scale={zoom} />
 						) : null}
 					</>
 				) : (
@@ -1113,6 +1267,7 @@ export function FileViewer({
 							revealPath={reveal?.path ?? null}
 							revealKey={reveal?.key}
 							emptyText={t.viewerEmpty}
+							scale={zoom}
 						/>
 					</>
 				)}

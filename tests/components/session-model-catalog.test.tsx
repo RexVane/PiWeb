@@ -151,3 +151,32 @@ it("passes workspace cwd immediately when opening a new pending session or switc
 	expect(new URL(switchReq.url, "http://localhost").searchParams.get("cwd")).toBe("/workspace-existing");
 	await act(async () => switchReq.resolve(response(catalog("ws-existing"))));
 });
+
+it("sends If-None-Match on same-session refreshes and preserves catalog identity on 304", async () => {
+	const requests: Array<{ url: string; ifNoneMatch: string | null }> = [];
+	let calls = 0;
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = String(input);
+		if (url.startsWith("/api/models")) {
+			calls += 1;
+			const headers = new Headers(init?.headers);
+			requests.push({ url, ifNoneMatch: headers.get("if-none-match") });
+			if (calls === 1) {
+				return new Response(JSON.stringify({ success: true, data: catalog("cached-v1") }), {
+					status: 200,
+					headers: { "Content-Type": "application/json", ETag: '"etag-v1"', "Cache-Control": "no-store" },
+				});
+			}
+			return new Response(null, { status: 304, headers: { ETag: '"etag-v1"', "Cache-Control": "no-store" } });
+		}
+		return response(url.startsWith("/api/sessions") ? { sessions: [], running: {}, workspaceRegistry: { workspaces: [], removedWorkspaces: [], aliases: {}, archivedSessions: [] } } : {});
+	}));
+	const hook = renderHook(() => usePiWeb());
+	await waitFor(() => expect(hook.result.current.models?.models[0].provider).toBe("cached-v1"));
+	const firstModelsRef = hook.result.current.models;
+	let refreshed!: { success: boolean; error?: string };
+	await act(async () => { refreshed = await hook.result.current.refreshModels(); });
+	expect(refreshed).toEqual({ success: true });
+	expect(requests[1]?.ifNoneMatch).toBe('"etag-v1"');
+	expect(hook.result.current.models).toBe(firstModelsRef);
+});

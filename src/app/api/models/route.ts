@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import { peekSessionModelRuntime } from "@/lib/agent-manager";
@@ -78,10 +79,25 @@ export async function GET(req: Request) {
 		// 设置页编辑内置 provider 时据此把「覆盖已有模型」写进 modelOverrides，而不是 models[]
 		const catalogModelIds = customProviders ? await builtinCatalogModelIds(customProviders.content, data.models) : undefined;
 		// 由 Next 的 HTTP 层统一压缩；预压缩 Response 的 Content-Encoding 会被新版适配器移除。
-		return json(
-			{ success: true, data: { providers, models, customProviders, ...(custom ? { capabilityResolutionAvailable: true } : {}), ...(catalogModelIds ? { catalogModelIds } : {}) } },
-			{ headers: { "Cache-Control": "no-store" } },
-		);
+		// 保持 Cache-Control: no-store 避免磁盘缓存凭证态，同时通过弱协商 ETag 让客户端重连 / 资源刷新零字节跳过 330KB+ 重解析。
+		const body = JSON.stringify({
+			success: true,
+			data: {
+				providers,
+				models,
+				customProviders,
+				...(custom ? { capabilityResolutionAvailable: true } : {}),
+				...(catalogModelIds ? { catalogModelIds } : {}),
+			},
+		});
+		const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
+		if (req.headers.get("if-none-match") === etag) {
+			return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
+		}
+		return new Response(body, {
+			status: 200,
+			headers: { "Content-Type": "application/json; charset=utf-8", ETag: etag, "Cache-Control": "no-store" },
+		});
 	} catch (err: any) {
 		return json({ success: false, ...apiError(err, "模型目录暂时无法读取，请检查配置后重试。") }, { status: err instanceof BoundaryError ? 400 : 500 });
 	}

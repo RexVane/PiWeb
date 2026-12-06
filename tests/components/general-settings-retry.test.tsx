@@ -77,22 +77,25 @@ describe("retry count draft commits", () => {
 	});
 });
 
-describe("theme dropdown & compaction parameters", () => {
-	it("renders appearance theme selector as a compact dropdown with color dots and switches themes", async () => {
+describe("theme mode & compaction parameters", () => {
+	it("retains only Nord & Paper and Dusk & Mist appearances and switches themes & modes", async () => {
 		setup();
 		await waitFor(() => expect(reserveInput().value).toBe("16384"));
-		// 仅渲染一个下拉按钮，不平铺多个主题大卡片
-		expect(screen.queryByRole("button", { name: /石灰与煤炭/ })).toBeNull();
-		const trigger = screen.getByRole("button", { name: "外观" });
+		const appearance = screen.getByRole("group", { name: "外观" });
+		const trigger = within(appearance).getByRole("button", { name: "外观" });
 		expect(trigger.textContent).toContain("北欧纸墨");
-		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
 		fireEvent.click(trigger);
-		const listbox = await screen.findByRole("listbox");
-		expect(within(listbox).queryByRole("option", { name: "银钢" })).toBeNull();
-		const option = within(listbox).getByRole("option", { name: "天青" });
-		fireEvent.click(option);
-		await waitFor(() => expect(screen.getByRole("button", { name: "外观" }).textContent).toContain("天青"));
-		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("ripple");
+		const options = screen.getAllByRole("option");
+		expect(options.map((el) => el.textContent?.trim())).toEqual(["北欧纸墨", "暮色微光"]);
+		fireEvent.click(options[1]!);
+		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
+		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
+
+		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "浅色" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true"));
+		expect(localStorage.getItem("piweb.theme")).toBe("light");
+		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
 	});
 
 	it("shows reserveTokens and keepRecentTokens under 自动压缩 only when enabled and persists edits", async () => {

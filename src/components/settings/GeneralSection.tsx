@@ -105,7 +105,7 @@ export function GeneralSection({
 		applyPebrelTheme(p, themeMode);
 	};
 
-	/** dsh 亮暗三选一（light / dark / system），与配色主题独立 */
+	/** 亮暗三选一（light / dark / system），与配色主题独立 */
 	const pickThemeMode = (m: ThemeMode) => {
 		setThemeMode(m);
 		applyPebrelTheme(theme, m);
@@ -192,11 +192,9 @@ export function GeneralSection({
 		if (!(await patchPiSettings({ [section]: { [field]: value } }))) setDraft(rollback);
 	};
 
-	const themes: { id: PebrelTheme; label: string; light: string; dark: string; accent: string }[] = [
-		{ id: "dsh", label: t.themeDsh, light: "#FFFFFF", dark: "#040405", accent: "#02DEFC" },
-		{ id: "nord-paper", label: t.themeNordPaper, light: "#FCFBF9", dark: "#2E3440", accent: "#88C0D0" },
-		{ id: "ripple", label: t.themeRipple, light: "#EBF4F4", dark: "#0A1919", accent: "#2CC5C5" },
-		{ id: "dawn", label: t.themeDawn, light: "#FCF7F8", dark: "#251D1E", accent: "#A93755" },
+	const themes: { id: PebrelTheme; label: string; accent: string }[] = [
+		{ id: "nord-paper", label: t.themeNordPaper, accent: "#88C0D0" },
+		{ id: "dusk-mist", label: t.themeDuskMist, accent: "#8090B8" },
 	];
 
 	return (

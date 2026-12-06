@@ -1,26 +1,16 @@
 /**
- * 外观 = 海与墨（dsh）+ 北欧纸墨（https://github.com/Kuddev/pebrel）
- *      + Bloom 天青 / 粉霞（https://github.com/webkubor/dsh-bloom-theme）
+ * 外观 = 北欧纸墨（Nord & Paper）+ 暮色微光（Dusk & Mist）
  *      + 亮暗模式三选一（light / dark / system，见 dsh ui-theme 的 theme-settings.ts）。
  * 两者独立持久化：配色 piweb.pebrelTheme，亮暗 piweb.theme。
- * 未保存时默认北欧纸墨深色；已保存的配色和亮暗不变。
+ * 未保存或已下线的历史配色自动回落为北欧纸墨。
  */
 
-export type PebrelTheme =
-	| 'nord-paper'
-	| 'ripple'
-	| 'dawn'
-	| 'dsh';
+export type PebrelTheme = 'nord-paper' | 'dusk-mist';
 
 /** dsh 的 THEME_PREFERENCES：浅色/深色/跟随系统 */
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export const PEBREL_THEME_IDS: PebrelTheme[] = [
-	'dsh',
-	'nord-paper',
-	'ripple',
-	'dawn',
-];
+export const PEBREL_THEME_IDS: PebrelTheme[] = ['nord-paper', 'dusk-mist'];
 
 export const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
 
@@ -124,13 +114,14 @@ export function clearRetiredFontPreferences(): void {
 	}
 }
 
-function syncThemeColorMeta(isDark: boolean): void {
+function syncThemeColorMeta(theme: PebrelTheme, isDark: boolean): void {
 	if (typeof document === 'undefined' || !document.head) return;
 	const computedBg =
 		typeof getComputedStyle === 'function'
 			? getComputedStyle(document.documentElement).getPropertyValue('--dsw-bg-base').trim()
 			: '';
-	const color = computedBg || (isDark ? '#09090c' : '#ffffff');
+	const fallbackDark = theme === 'dusk-mist' ? '#141a2e' : '#2e3440';
+	const color = computedBg || (isDark ? fallbackDark : '#fcfbf9');
 	const metas = document.head.querySelectorAll('meta[name="theme-color"]');
 	if (metas.length > 0) {
 		metas.forEach((meta) => {
@@ -144,23 +135,18 @@ function syncThemeColorMeta(isDark: boolean): void {
 	document.head.appendChild(meta);
 }
 
-export function applyPebrelTheme(theme: PebrelTheme, mode?: ThemeMode): void {
+export function applyPebrelTheme(theme: PebrelTheme = DEFAULT_PEBREL_THEME, mode?: ThemeMode): void {
 	if (typeof window === 'undefined') return;
+	const resolved: PebrelTheme = isPebrelTheme(theme) ? theme : DEFAULT_PEBREL_THEME;
 	const effectiveMode = mode ?? loadThemeMode();
-	if (theme === 'dsh') {
-		// dsh 经典配色 = 项目基础变量，移除 pebrel 覆盖
-		document.documentElement.removeAttribute('data-pebrel-theme');
-		document.body?.removeAttribute('data-pebrel-theme');
-	} else {
-		document.documentElement.setAttribute('data-pebrel-theme', theme);
-		document.body?.setAttribute('data-pebrel-theme', theme);
-	}
+	document.documentElement.setAttribute('data-pebrel-theme', resolved);
+	document.body?.setAttribute('data-pebrel-theme', resolved);
 	applyLightDark(effectiveMode);
-	syncThemeColorMeta(getEffectiveMode(effectiveMode) === 'dark');
+	syncThemeColorMeta(resolved, getEffectiveMode(effectiveMode) === 'dark');
 	applyFontSize();
 	clearRetiredFontPreferences();
 	try {
-		localStorage.setItem(THEME_KEY, theme);
+		localStorage.setItem(THEME_KEY, resolved);
 		localStorage.setItem(MODE_KEY, effectiveMode);
 	} catch {
 		/* ignore */

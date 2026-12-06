@@ -69,7 +69,7 @@ import type { NewSessionDefaults } from "@/lib/model-defaults";
 import { readRememberedHeroModel, writeRememberedHeroModel } from "@/lib/hero-model-memory";
 import { newSessionThinkingLevel } from "@/lib/thinking-level";
 import { promptTitleText } from "@/lib/chat/skill-expansion";
-import type { ImageAttachment, QueueEditRequest, TrajEntry, WebSnapshot } from "@/lib/types";
+import type { ContextResource, ImageAttachment, QueueEditRequest, TrajEntry, WebSnapshot } from "@/lib/types";
 
 function WorkspaceViewLoading() {
 	const { t } = useI18n();
@@ -91,6 +91,7 @@ const RIGHT_MAX = 760;
 const RIGHT_DEFAULT = 360;
 /** 稳定的空队列 / 思考档位兜底：流式期间不能每帧给输入区换新数组 */
 const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
+const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 
@@ -1335,7 +1336,7 @@ export function AppShell() {
 									key={currentId ?? "none"}
 									messages={state.messages}
 									tools={state.tools}
-									contextFiles={snapshot?.contextResources ?? snapshot?.contextFiles ?? []}
+									contextFiles={snapshot?.contextResources ?? snapshot?.contextFiles ?? EMPTY_CONTEXT_FILES}
 									isStreaming={isStreaming}
 									error={state.error}
 									connected={state.connected}
@@ -1357,7 +1358,7 @@ export function AppShell() {
 									loadingEarlier={loadingEarlier}
 									onLoadEarlier={loadEarlierMessages}
 								/>
-								<div className="px-4 pb-3 pt-2">
+								<div className="px-4 pb-3 pt-1">
 									<div className="mx-auto w-full" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
 										{/* 运行状态指示由 ChatWindow 内的 WorkingIndicator 承担（含工具/输出 token 信息） */}
 										<ExtensionWidgets widgets={state.extensionWidgets} placement="aboveEditor" className="mb-2" />

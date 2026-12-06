@@ -1,15 +1,18 @@
 .shell {
 	/* The first HTML paint already has the right columns, before matchMedia runs. */
 	grid-template-columns: var(--pw-sidebar-width) minmax(0, 1fr) var(--pw-right-width);
-	background: var(--dsw-bg-base);
+	background: var(--pw-page-bg, var(--dsw-bg-base));
 }
 
 .sidebar {
 	background: var(--dsw-sidebar-fill);
+	border-right: 0.5px solid var(--dsw-border-l1);
 }
 
 .rightColumn {
-	background: var(--dsw-sidebar-fill);
+	background: var(--dsw-drawer-fill, var(--dsw-sidebar-fill));
+	backdrop-filter: blur(18px);
+	-webkit-backdrop-filter: blur(18px);
 	border-left: 0.5px solid var(--dsw-border-l2);
 }
 
@@ -28,6 +31,9 @@
 		inset: 0 auto 0 0;
 		width: min(86vw, 340px);
 		z-index: 90;
+		background: var(--dsw-glass-modal);
+		backdrop-filter: blur(20px);
+		-webkit-backdrop-filter: blur(20px);
 		visibility: hidden;
 		pointer-events: none;
 		transform: translateX(-105%);
@@ -47,6 +53,7 @@
 		inset: 0 0 0 auto;
 		width: min(92vw, 640px);
 		z-index: 90;
+		background: var(--dsw-glass-modal);
 		border-left: 0;
 		box-shadow: var(--dsw-elevation-prominent);
 	}

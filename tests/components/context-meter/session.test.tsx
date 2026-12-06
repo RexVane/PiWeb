@@ -67,6 +67,7 @@ it.each(["message", "delta"])("shows the context ring on the first %s event with
 	const ring = await screen.findByRole("button", { name: "上下文用量未知" });
 	fireEvent.click(ring);
 	const modal = await screen.findByTestId("context-inspector-modal");
+	expect(modal.querySelector(".pw-ctx-sparkline")).toBeNull();
 	const turnRow = await waitFor(() => {
 		const el = modal.querySelector("button.pw-ctx-row");
 		if (!el) throw new Error("missing turn row");

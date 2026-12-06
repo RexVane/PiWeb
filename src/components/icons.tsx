@@ -525,11 +525,14 @@ export const IconSparkOutline14 = ({ size = 14, ...rest }: P) => (
 	</svg>
 );
 
-/** 极简等线宽同心圆（流式思考状态用，1.25px 线宽与开发工具图标统一） */
-export const IconThinkRing14 = ({ size = 14, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
-		<circle cx="8" cy="8" r="5" stroke="currentColor" strokeWidth="1.25" />
-		<circle cx="8" cy="8" r="1.45" fill="currentColor" />
+/** 极简线框大脑（流式思考步骤左侧图标） */
+export const IconThinkBrain14 = ({ size = 14, ...rest }: P) => (
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<path d="M12 5.5C11.3 3.4 7.2 3.2 6.1 5.6A3.1 3.1 0 0 0 4.2 10.6A3.3 3.3 0 0 0 5.2 16.6C5.5 19.6 10.2 20.4 12 18.5" />
+		<path d="M12 5.5C12.7 3.4 16.8 3.2 17.9 5.6A3.1 3.1 0 0 1 19.8 10.6A3.3 3.3 0 0 1 18.8 16.6C18.5 19.6 13.8 20.4 12 18.5" />
+		<path d="M12 5.5v13" />
+		<path d="M6.8 10.5c1.2 0 2.2.7 2.7 1.7" />
+		<path d="M17.2 10.5c-1.2 0-2.2.7-2.7 1.7" />
 	</svg>
 );
 

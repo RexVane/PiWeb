@@ -9,6 +9,8 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  * 排队中的消息列在输入卡上方，行内 ✓/× 确认/取消；空输入框 ↑ 编辑最后一条待发消息。Enter 发送 / Shift+Enter 换行。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import {
 	IconEditOutline16,
 	IconFileOutline16,
@@ -26,6 +28,7 @@ import { ErrorToast } from "@/components/ErrorToast";
 import { COLLAPSE_AT, ComposerImages } from "@/components/composer/ComposerImages";
 import { ComposerFiles } from "@/components/composer/ComposerFiles";
 import { ModelSelector, type ModelChoice } from "@/components/ModelSelector";
+const DirectoryPicker = dynamic(() => import("@/components/DirectoryPicker").then((m) => m.DirectoryPicker), { ssr: false });
 import { useI18n } from "@/i18n";
 import { useWorkspaceFiles } from "@/hooks/useWorkspaceFiles";
 import { fmtBytes } from "@/lib/format";
@@ -212,7 +215,14 @@ export function ChatInput({
 	const [refsExpanded, setRefsExpanded] = useState(false);
 	const dragDepth = useRef(0);
 	const [modelOpen, setModelOpen] = useState(false);
+	const [plusOpen, setPlusOpen] = useState(false);
+	const [folderPickerOpen, setFolderPickerOpen] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+	const plusWrapRef = useRef<HTMLDivElement>(null);
+	const plusBtnRef = useRef<HTMLButtonElement>(null);
+	const plusMenuRef = useRef<HTMLDivElement>(null);
+	const folderPickBusyRef = useRef(false);
+	const showPlusMenu = plusOpen && !disabled;
 	const [cmdIdx, setCmdIdx] = useState(0);
 	const [cmdDismissed, setCmdDismissed] = useState(false);
 	const [commandCaret, setCommandCaret] = useState<number | null>(currentDraft.text.length);
@@ -263,6 +273,25 @@ export function ChatInput({
 		const timer = setTimeout(clearAttachmentError, 6000);
 		return () => clearTimeout(timer);
 	}, [attachmentError, clearAttachmentError]);
+	useEffect(() => {
+		if (!showPlusMenu) return;
+		const onMouseDown = (event: MouseEvent) => {
+			if (!plusWrapRef.current?.contains(event.target as Node)) setPlusOpen(false);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setPlusOpen(false);
+			plusBtnRef.current?.focus();
+		};
+		document.addEventListener("mousedown", onMouseDown);
+		document.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("mousedown", onMouseDown);
+			document.removeEventListener("keydown", onKeyDown, true);
+		};
+	}, [showPlusMenu]);
 	// 输入框长高必须和文本同一次绘制完成；放到 useEffect 会先画旧高度、再跳一帧。
 	useComposerLayoutEffect(() => {
 		autoSize();
@@ -327,14 +356,10 @@ export function ChatInput({
 		// 目录存成 `src/lib/`：chip 靠尾斜杠判断文件夹（去重会把尾斜杠归一化掉）
 		const path = candidate.dir ? `${candidate.path}/` : candidate.path;
 		changeDraft((previous) => {
-			const refs = previous.references ?? [];
-			// 目录带尾斜杠、文件不带：去重按去掉尾斜杠比较，
-			// 否则「文件面板引用的 src/lib」与「@ 选的 src/lib/」会变成两个 chip
-			const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "");
 			return {
 				...previous,
 				text: previous.text.slice(0, start) + previous.text.slice(tokenEnd),
-				references: refs.some((existing) => samePath(existing, path)) ? refs : [...refs, path],
+				references: appendReference(previous.references, path),
 			};
 		});
 		setMention(null);
@@ -665,6 +690,49 @@ export function ChatInput({
 		}
 	};
 
+	const addFolderReference = (rawPath: string) => {
+		const normalized = normalizeFolderReference(rawPath);
+		if (!normalized) return;
+		changeDraft((previous) => ({
+			...previous,
+			references: appendReference(previous.references, normalized),
+		}));
+		clearAttachmentError();
+		requestAnimationFrame(() => taRef.current?.focus());
+	};
+
+	const pickFolder = async () => {
+		setPlusOpen(false);
+		if (disabled || isBlocked || sendingRef.current || pendingSend) {
+			setAttachmentError(t.attachmentBusy);
+			return;
+		}
+		if (folderPickBusyRef.current) return;
+		folderPickBusyRef.current = true;
+		clearAttachmentError();
+		try {
+			const response = await fetch("/api/workspaces", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "pickDirectory" }),
+			});
+			const json = await response.json();
+			if (!response.ok || !json.success) throw new Error(json.error || `request failed (${response.status})`);
+			if (json.data?.remote || json.data?.browse) {
+				if (mountedRef.current) setFolderPickerOpen(true);
+				return;
+			}
+			if (typeof json.data?.path === "string" && json.data.path.trim()) {
+				addFolderReference(json.data.path);
+			}
+		} catch (error) {
+			const message = error instanceof Error && error.message ? `${t.folderPickFailed}：${error.message}` : t.folderPickFailed;
+			if (mountedRef.current) setAttachmentError(message);
+		} finally {
+			folderPickBusyRef.current = false;
+		}
+	};
+
 	const pickFilesRef = useRef(pickFiles);
 	pickFilesRef.current = pickFiles;
 	// 全窗口拖放（照 dsh ComposerAttachments）：拖文件悬停时整窗高亮，任意位置松开即接收
@@ -836,11 +904,12 @@ export function ChatInput({
 				<div className="pointer-events-none flex flex-wrap gap-1 px-1" data-testid="composer-references">
 					{(refsExpanded ? references : references.slice(0, COLLAPSE_AT)).map((path, i) => {
 						const chip = referenceChipOf(path);
+						const tooltip = referenceTitleOf(path);
 						return (
 							<span
 								key={path}
 								className="pw-ref-chip group/ref pointer-events-auto"
-								title={path}
+								title={tooltip}
 								/* 与图片卡组同一套时序：从左往右错开浮上来，收起反向；不旋转（带文字转着读着累） */
 								style={{ animationDelay: `${Math.min(i * 14, 140)}ms` }}
 							>
@@ -855,7 +924,7 @@ export function ChatInput({
 									className="pw-ref-close"
 									disabled={sendBusy}
 									onClick={() => changeDraft((previous) => ({ ...previous, references: (previous.references ?? []).filter((p) => p !== path) }))}
-									aria-label={`${t.delete} ${path}`}
+									aria-label={`${t.delete} ${tooltip}`}
 								>
 									✕
 								</button>
@@ -960,6 +1029,7 @@ export function ChatInput({
 						style={{ fontSize: "var(--piweb-chat-font-size, var(--dsh-content-font-size))", lineHeight: 1.55 }}
 						onChange={(e) => {
 							const value = e.target.value;
+							if (plusOpen) setPlusOpen(false);
 							setText(value);
 							setCommandCaret(e.target.selectionStart);
 							setCmdDismissed(false);
@@ -983,6 +1053,11 @@ export function ChatInput({
 							}
 						}}
 						onKeyDown={(e) => {
+							if (showPlusMenu && e.key === "Escape" && !e.nativeEvent.isComposing) {
+								e.preventDefault();
+								setPlusOpen(false);
+								return;
+							}
 							// 输入法组字时的按键归输入法（Esc 取消组字、↑↓ 选字、Enter 上屏），一律不当候选操作
 							if (mentionMode && !e.nativeEvent.isComposing) {
 								// 候选开着时优先于发送：Esc 关掉、↑↓ 选、Enter / Tab 采纳。
@@ -1080,7 +1155,20 @@ export function ChatInput({
 						containerType: "inline-size",
 					}}
 				>
-					<div className="relative flex items-center">
+					<div
+						ref={plusWrapRef}
+						className="relative flex items-center"
+						onKeyDown={(event) => {
+							if (!showPlusMenu || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+							const items = Array.from(plusMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+							if (!items.length) return;
+							event.preventDefault();
+							const current = items.indexOf(document.activeElement as HTMLButtonElement);
+							const step = event.key === "ArrowDown" ? 1 : -1;
+							const next = current === -1 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length;
+							items[next]?.focus();
+						}}
+					>
 						<input
 							ref={fileInputRef}
 							type="file"
@@ -1092,15 +1180,62 @@ export function ChatInput({
 							}}
 						/>
 						<button
+							ref={plusBtnRef}
 							type="button"
 							className="pw-composer-plus-btn"
 							disabled={disabled}
-							title={t.composerUploadFiles}
-							aria-label={t.composerUploadFiles}
-							onClick={() => fileInputRef.current?.click()}
+							data-open={showPlusMenu ? "true" : undefined}
+							aria-haspopup="menu"
+							aria-expanded={showPlusMenu}
+							title={t.composerAddContext}
+							aria-label={t.composerAddContext}
+							onClick={() => {
+								setPlusOpen((open) => {
+									const next = !open;
+									if (next) {
+										setMention(null);
+										setCmdDismissed(true);
+									}
+									return next;
+								});
+							}}
 						>
 							<IconPlusOutline16 size={16} />
 						</button>
+						{showPlusMenu && (
+							<div
+								ref={plusMenuRef}
+								role="menu"
+								data-testid="composer-plus-menu"
+								aria-label={t.composerAddContext}
+								className="popover absolute bottom-full left-0 z-50 mb-2 min-w-[168px]"
+								style={{ transformOrigin: "bottom left" }}
+							>
+								<button
+									type="button"
+									role="menuitem"
+									className="isx-menu-item flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left"
+									style={{ fontSize: "var(--dsh-ui-font-sm)" }}
+									onClick={() => {
+										setPlusOpen(false);
+										fileInputRef.current?.click();
+									}}
+								>
+									<IconFileOutline16 size={15} className="isx-menu-icon flex-none" style={{ color: "var(--dsw-label-secondary)" }} aria-hidden="true" />
+									<span className="isx-menu-shift truncate">{t.composerAddFiles}</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									className="isx-menu-item flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left"
+									style={{ fontSize: "var(--dsh-ui-font-sm)" }}
+									onClick={() => void pickFolder()}
+								>
+									<IconFolderClose16 size={15} className="isx-menu-icon flex-none" style={{ color: "var(--dsw-label-secondary)" }} aria-hidden="true" />
+									<span className="isx-menu-shift truncate">{t.composerAddFolder}</span>
+								</button>
+							</div>
+						)}
 					</div>
 					<div className="flex-1" />
 
@@ -1201,6 +1336,18 @@ export function ChatInput({
 					</div>
 				</div>
 			)}
+			{folderPickerOpen && typeof document !== "undefined" && createPortal(
+				<DirectoryPicker
+					open
+					title={t.pickReferenceFolderTitle}
+					onConfirm={(dirPath) => {
+						setFolderPickerOpen(false);
+						addFolderReference(dirPath);
+					}}
+					onCancel={() => setFolderPickerOpen(false)}
+				/>,
+				document.body,
+			)}
 		</div>
 	);
 }
@@ -1209,16 +1356,47 @@ function fmtUploadSize(bytes: number): string {
 	return fmtBytes(bytes).replace(/ /g, "");
 }
 
+function sameRefPath(a: string, b: string): boolean {
+	return a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "");
+}
+
+function appendReference(references: string[] | undefined, path: string): string[] {
+	const list = references ?? [];
+	return list.some((existing) => sameRefPath(existing, path)) ? list : [...list, path];
+}
+
+function normalizeFolderReference(rawPath: string): string {
+	const trimmed = rawPath.trim().replace(/^@+/, "");
+	if (!trimmed) return "";
+	if (/^[\\/]+$/.test(trimmed)) return "/";
+	const sep = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
+	if (/^[A-Za-z]:[\\/]*$/.test(trimmed)) return `${trimmed.slice(0, 2)}${sep}`;
+	return `${trimmed.replace(/[\\/]+$/, "")}${sep}`;
+}
+
+function isAbsoluteRefPath(path: string): boolean {
+	return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+}
+
 /**
  * 引用 chip 上显示的短标签。只取 basename 会分不清两件事：目录与同名文件
  * （`src/lib` 与 `src/lib.ts` 都显示 `lib`；`a/index.ts` 与 `b/index.ts` 都显示 `index.ts`）。
- * 规则：目录带尾斜杠（`lib/`，配文件夹图标）；其余最多保留**尾部两段**
- * （`src/lib/index.ts` → `…/lib/index.ts`）。完整路径仍在 title 里。
+ * 规则：工作区相对目录保留两段并带尾斜杠（`src/lib/`），本机绝对路径文件夹仅显示目录名（`LInux期末大作业`），
+ * 其余文件路径最多保留**尾部两段**（`src/lib/index.ts` → `…/lib/index.ts`）。完整路径仍在 title 里。
  */
 function referenceChipOf(path: string): { text: string; dir: boolean } {
 	const dir = /[\\/]$/.test(path);
 	const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
-	if (!parts.length) return { text: path, dir };
+	if (!parts.length || (parts.length === 1 && /^[A-Za-z]:$/.test(parts[0]))) return { text: path, dir };
+	if (dir && isAbsoluteRefPath(path)) return { text: parts[parts.length - 1], dir: true };
 	const tail = parts.slice(-2).join("/");
 	return { text: dir ? `${tail}/` : parts.length > 2 ? `…/${tail}` : tail, dir };
+}
+
+function referenceTitleOf(path: string): string {
+	if (!(/[\\/]$/.test(path) && isAbsoluteRefPath(path))) return path;
+	const trimmed = path.replace(/[\\/]+$/, "");
+	if (!trimmed) return "/";
+	if (/^[A-Za-z]:$/.test(trimmed)) return path;
+	return trimmed;
 }

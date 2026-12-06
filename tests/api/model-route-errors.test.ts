@@ -85,10 +85,18 @@ describe("model API error boundaries", () => {
 	it("rejects a null body as noncached validation instead of a 500", async () => {
 		expect(await safeFailure(await post(null), 400)).toMatchObject({ errorCode: "VALIDATION_ERROR" });
 	});
-	it("returns noncached successful catalogs and defaults", async () => {
-		for (const response of [await GET(new Request("http://localhost/api/models")), await defaultsGET(new Request("http://localhost/api/models/defaults?cwd=/workspace"))]) {
+	it("returns noncached successful catalogs and defaults, with ETag 304 revalidation for /api/models", async () => {
+		const firstModels = await GET(new Request("http://localhost/api/models"));
+		const defaultsResp = await defaultsGET(new Request("http://localhost/api/models/defaults?cwd=/workspace"));
+		for (const response of [firstModels, defaultsResp]) {
 			expect(response.status).toBe(200); expect(response.headers.get("cache-control")).toBe("no-store");
 		}
+		const etag = firstModels.headers.get("etag");
+		expect(etag).toBeTruthy();
+		const repeat = await GET(new Request("http://localhost/api/models", { headers: { "if-none-match": etag! } }));
+		expect(repeat.status).toBe(304);
+		expect(repeat.headers.get("etag")).toBe(etag);
+		expect(repeat.headers.get("cache-control")).toBe("no-store");
 	});
 	it("hides default lookup internals and preserves workspace validation status", async () => {
 		mocks.defaults.mockRejectedValueOnce(new Error(privateMessage));

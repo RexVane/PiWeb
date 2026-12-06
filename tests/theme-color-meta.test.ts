@@ -18,12 +18,17 @@ describe("themeColor meta sync & CSS token integrity", () => {
 			<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fcfbf9" />
 			<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#2e3440" />
 		`;
-		applyPebrelTheme("dsh", "dark");
+		applyPebrelTheme("nord-paper", "dark");
 		const metas = Array.from(document.head.querySelectorAll('meta[name="theme-color"]'));
-		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#09090c", "#09090c"]);
+		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#2e3440", "#2e3440"]);
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("nord-paper");
 
-		applyPebrelTheme("dsh", "light");
-		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#ffffff", "#ffffff"]);
+		applyPebrelTheme("dusk-mist", "dark");
+		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#141a2e", "#141a2e"]);
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("dusk-mist");
+
+		applyPebrelTheme("dusk-mist", "light");
+		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#fcfbf9", "#fcfbf9"]);
 	});
 
 	it("keeps CSS token definitions clean and free of undefined legacy tokens", () => {

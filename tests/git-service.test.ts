@@ -45,7 +45,8 @@ describe("recent commits", () => {
 			expect(commit.hash).toMatch(/^[0-9a-f]{7,}$/);
 			expect(commit.subject).toBe("改一下 | 带空格的标题");
 			expect(commit.author).toBe("测试 作者");
-			expect(commit.relative).not.toBe("");
+			expect(commit.relative).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+			expect(typeof commit.timestamp).toBe("number");
 		} finally {
 			await fs.rm(temporary, { recursive: true, force: true });
 		}

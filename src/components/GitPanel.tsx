@@ -29,6 +29,14 @@ interface GitCommit {
 	subject: string;
 	author: string;
 	relative: string;
+	timestamp?: number;
+}
+
+function formatCommitTime(timestamp?: number, fallback?: string): string {
+	if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return fallback ?? "";
+	const d = new Date(timestamp);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 interface GitCommitFile {
@@ -590,39 +598,43 @@ export function GitPanel({
 							</div>
 						)}
 
-						{/* 分支行 + 拉取 / 推送 */}
-						<div className="flex flex-col gap-1.5">
-							<div className="flex flex-wrap items-center gap-2" style={{ fontSize: 12.5 }}>
-								<span
-									className="flex items-center gap-1.5 rounded-full px-2.5 py-1"
-									style={{ background: "var(--dsw-accent-soft)", color: "var(--dsw-accent)", fontWeight: 600, border: "1px solid var(--dsw-border-l2)" }}
-								>
-									<IconGitOutline16 size={12} />
-									{info.detached ? t.gitDetached : info.branch ?? "—"}
-								</span>
-								{info.ahead > 0 && <span style={{ color: "var(--dsw-label-secondary)" }}>↑ {t.gitAhead.replace("{n}", String(info.ahead))}</span>}
-								{info.behind > 0 && <span style={{ color: "var(--dsw-label-secondary)" }}>↓ {t.gitBehind.replace("{n}", String(info.behind))}</span>}
-								<div className="flex-1" />
+						{/* 分支与拉取 / 上游与推送逐行对齐 */}
+						<div className="flex flex-col gap-1.5" data-testid="git-header-bar">
+							<div className="flex items-center justify-between gap-2" style={{ fontSize: 12.5 }} data-testid="git-branch-row">
+								<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+									<span
+										className="inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1"
+										style={{ background: "var(--dsw-accent-soft)", color: "var(--dsw-accent)", fontWeight: 600, border: "1px solid var(--dsw-border-l2)" }}
+										title={info.detached ? t.gitDetached : info.branch ?? undefined}
+									>
+										<IconGitOutline16 size={12} className="flex-none" />
+										<span className="truncate">{info.detached ? t.gitDetached : info.branch ?? "—"}</span>
+									</span>
+									{info.ahead > 0 && <span style={{ fontSize: 12, color: "var(--dsw-label-secondary)" }}>↑ {t.gitAhead.replace("{n}", String(info.ahead))}</span>}
+									{info.behind > 0 && <span style={{ fontSize: 12, color: "var(--dsw-label-secondary)" }}>↓ {t.gitBehind.replace("{n}", String(info.behind))}</span>}
+								</div>
 								<button
 									type="button"
-									className="pw-chip"
+									className="pw-chip flex-none"
 									disabled={busyAction !== null || info.detached}
 									onClick={() => void runMutation("pull", { action: "pull" }, () => setActionNotice(t.gitPullSuccess))}
 								>
 									{busyAction === "pull" ? "…" : t.gitPull}
 								</button>
+							</div>
+							<div className="flex items-center justify-between gap-2" data-testid="git-upstream-row">
+								<span className="min-w-0 flex-1 truncate" style={{ fontSize: 11.5, color: "var(--dsw-label-caption)" }} title={info.upstream ?? undefined}>
+									{info.upstream ? t.gitUpstream.replace("{name}", info.upstream) : info.detached ? "" : t.gitNoUpstream}
+								</span>
 								<button
 									type="button"
-									className="pw-chip"
+									className="pw-chip flex-none"
 									disabled={busyAction !== null || info.detached}
 									onClick={() => void runMutation("push", { action: "push" }, () => setActionNotice(t.gitPushSuccess))}
 								>
 									{busyAction === "push" ? "…" : t.gitPush}
 								</button>
 							</div>
-							<span className="truncate" style={{ fontSize: 11.5, color: "var(--dsw-label-caption)" }} title={info.upstream ?? undefined}>
-								{info.upstream ? t.gitUpstream.replace("{name}", info.upstream) : info.detached ? "" : t.gitNoUpstream}
-							</span>
 						</div>
 
 						{/* 紧凑 Commit 提交区 */}
@@ -743,7 +755,7 @@ export function GitPanel({
 														<span className="min-w-0 flex-1 truncate" style={{ fontSize: 12, color: "var(--dsw-label-secondary)" }} title={c.subject}>{c.subject}</span>
 													</span>
 													<span className="truncate" style={{ fontSize: 11, color: "var(--dsw-label-caption)", marginTop: 2 }}>
-														{c.author} · {c.relative}
+														{c.author} · {formatCommitTime(c.timestamp, c.relative)}
 													</span>
 												</button>
 												{onOpenDiff && isExpanded && (

@@ -35,8 +35,8 @@ import {
 	IconSearchOutline16,
 	IconSkillOutline16,
 	IconSparkOutline14,
+	IconThinkBrain14,
 	IconThinkBulb14,
-	IconThinkRing14,
 	IconWarningOutline16,
 } from "@/components/icons";
 import { DiffView, type DiffLine, parseUnifiedDiff } from "@/components/DiffView";
@@ -996,7 +996,7 @@ const ThinkStep = memo(function ThinkStep({ text, live, startedAt }: { text: str
 		const one = text.replace(/\s+/g, " ").trim();
 		const tail = one.length > 220 ? `…${one.slice(-220)}` : one;
 		return (
-			<Step kind="think" tone="live" icon={<IconThinkRing14 size={13} style={{ flex: "none" }} />} live>
+			<Step kind="think" tone="live" icon={<IconThinkBrain14 size={13} style={{ flex: "none" }} />} live>
 				<button type="button" className="pw-line pw-clickable" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={t.thinkLabel}>
 					<span className="pw-shimmer">{t.thinkingStepLive}…</span>
 					{startedAt && elapsed >= 3000 ? <span className="pw-meta">{fmtSpan(elapsed)}</span> : null}
@@ -2205,13 +2205,7 @@ type TurnBlockProps = Parameters<typeof TurnBlockView>[0];
 function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolean {
 	if (
 		prev.cwd !== next.cwd ||
-		prev.isStreaming !== next.isStreaming ||
 		prev.isLast !== next.isLast ||
-		prev.lastAssistantIndex !== next.lastAssistantIndex ||
-		prev.retryNotice !== next.retryNotice ||
-		prev.streamStartedAt !== next.streamStartedAt ||
-		prev.outputTokens !== next.outputTokens ||
-		prev.workingMessage !== next.workingMessage ||
 		prev.contextFiles !== next.contextFiles ||
 		prev.onFork !== next.onFork ||
 		prev.onEditMessage !== next.onEditMessage ||
@@ -2223,6 +2217,16 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
 		prev.onInspectTool !== next.onInspectTool ||
 		prev.onOpenFile !== next.onOpenFile
 	) return false;
+	// 流式状态与计数仅对最后一个回合生效；历史回合（!isLast）无需随 isStreaming 切换、
+	// outputTokens 增长或新助手步骤整批重绘。
+	if (next.isLast && (
+		prev.isStreaming !== next.isStreaming ||
+		prev.lastAssistantIndex !== next.lastAssistantIndex ||
+		prev.retryNotice !== next.retryNotice ||
+		prev.streamStartedAt !== next.streamStartedAt ||
+		prev.outputTokens !== next.outputTokens ||
+		prev.workingMessage !== next.workingMessage
+	)) return false;
 	// buildTurns 每次重建回合对象：比较内容而不是引用
 	if (prev.turn.key !== next.turn.key || prev.turn.userIndex !== next.turn.userIndex) return false;
 	if (prev.turn.assistantIndexes.length !== next.turn.assistantIndexes.length) return false;
@@ -2386,8 +2390,37 @@ export function ChatWindow({
 		return -1;
 	}, [messages]);
 	const turns = useMemo(() => buildTurns(messages), [messages]);
-	const imageTools = useMemo(() => imageToolsFromMessages(messages), [messages]);
-	const displayTools = useMemo(() => ({ ...imageTools, ...tools }), [imageTools, tools]);
+	const imageToolsCacheRef = useRef<{ messages: WebMessage[]; value: Record<string, ToolCardState>; empty: boolean } | null>(null);
+	const imageTools = useMemo(() => {
+		const cached = imageToolsCacheRef.current;
+		if (
+			cached &&
+			cached.messages.length === messages.length &&
+			messages.length > 0 &&
+			messages[messages.length - 1].role === "assistant" &&
+			cached.messages[cached.messages.length - 1]?.role === "assistant"
+		) {
+			let prefixUnchanged = true;
+			for (let i = 0; i < messages.length - 1; i += 1) {
+				if (cached.messages[i] !== messages[i]) {
+					prefixUnchanged = false;
+					break;
+				}
+			}
+			if (prefixUnchanged) {
+				cached.messages = messages;
+				return cached.value;
+			}
+		}
+		const computed = imageToolsFromMessages(messages);
+		const empty = Object.keys(computed).length === 0;
+		imageToolsCacheRef.current = { messages, value: computed, empty };
+		return computed;
+	}, [messages]);
+	const displayTools = useMemo(
+		() => (imageToolsCacheRef.current?.empty ? tools : { ...imageTools, ...tools }),
+		[imageTools, tools],
+	);
 	const lastContentTurn = useMemo(() => turns.findLastIndex((turn) => turn.noticeIndex === undefined), [turns]);
 	const compactingNow = compaction?.phase === "start";
 	const firstUser = useMemo(() => messages.findIndex((m) => m.role === "user"), [messages]);
@@ -2631,7 +2664,7 @@ export function ChatWindow({
 						scheduleUpgradeCheck();
 					}}
 				>
-					<div className="mx-auto flex w-full flex-col px-4 py-6" style={{ maxWidth: "var(--dsh-chat-content-width)" }}>
+					<div className="mx-auto flex w-full flex-col px-4 pt-6 pb-1.5" style={{ maxWidth: "var(--dsh-chat-content-width)" }}>
 						{loadingEarlier && (
 							<div className="mx-auto mb-2 flex items-center gap-2" role="status">
 								<span
@@ -2718,8 +2751,16 @@ export function ChatWindow({
 				</div>
 				</MarkdownActionsProvider>
 			</ChatScrollContext.Provider>
-			{/* 右侧大纲导航：从助手回答的标题和用户消息生成，随滚动高亮，悬停展开 */}
-			<OutlineRail scrollRef={scrollRef} revision={`${messages.length}:${nearTurns.size}:${isStreaming ? 1 : 0}`} />
+			{/* 右侧按天时间线导航：一天一条胶囊/圆点，悬停展开该天的对话清单，点击平滑跳转 */}
+			<OutlineRail
+				scrollRef={scrollRef}
+				revision={`${messages.length}:${nearTurns.size}:${isStreaming ? 1 : 0}`}
+				messages={messages}
+				turns={turns}
+				hasEarlier={hasEarlier}
+				loadingEarlier={loadingEarlier}
+				onLoadEarlier={onLoadEarlier}
+			/>
 			{/* 脱离底部时的“回到底部”浮钮（Bencho Slingshot 弹性光座 + 粒子微动效）：与输入框卡片同轴，挂在右上角顶部 */}
 			{(unseen > 0 || awayFromBottom) && (
 				<div
