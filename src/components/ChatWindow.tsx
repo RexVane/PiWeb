@@ -44,7 +44,7 @@ import { ErrorToast } from "@/components/ErrorToast";
 import { languageForPath } from "@/lib/highlight";
 import { parseExpandedSkill, promptTitleText } from "@/lib/chat/skill-expansion";
 import { isCancelledTool } from "@/lib/chat/cancellation";
-import { copyText } from "@/lib/clipboard";
+import { copyImage, copyText, type CopyableImage } from "@/lib/clipboard";
 import { OutlineRail } from "@/components/OutlineRail";
 import { PiMark } from "@/components/PiMark";
 import { PreviewImage } from "@/components/PreviewImage";
@@ -139,7 +139,7 @@ const useWindowLayoutEffect = typeof window === "undefined" ? useEffect : useLay
 
 type TurnUsage = TrajTokens & { cost?: { total?: number } };
 
-function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: number; usage?: TurnUsage; provider?: string; model?: string; t: Dict }) {
+function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs?: number; usage?: TurnUsage; provider?: string; model?: string; t: Dict }) {
 	const [open, setOpen] = useState(false);
 	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
@@ -211,6 +211,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 	const cacheReported = cacheRead > 0 || (usage?.cacheWrite ?? 0) > 0;
 	const modelLabel = provider && model ? (model.startsWith(`${provider}/`) ? model : `${provider}/${model}`) : model || provider || "";
 	const exactTokens = (n: number) => `${Math.round(n).toLocaleString("en-US")} tok`;
+	if (durationMs === undefined && !hasUsage && !modelLabel) return null;
+	const pillLabel = durationMs !== undefined
+		? t.turnRanFor.replace("{duration}", formatRunDuration(durationMs, t))
+		: hasUsage
+			? exactTokens(totalTokens)
+			: modelLabel;
 	return (
 		<div ref={ref} className="relative">
 			<button
@@ -223,8 +229,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 			>
-				<IconClockOutline16 size={13} style={{ flex: "none" }} />
-				<span style={{ whiteSpace: "nowrap" }}>{t.turnRanFor.replace("{duration}", formatRunDuration(durationMs, t))}</span>
+				{durationMs !== undefined ? (
+					<IconClockOutline16 size={13} style={{ flex: "none" }} />
+				) : (
+					<IconDatabaseOutline16 size={13} style={{ flex: "none" }} />
+				)}
+				<span style={{ whiteSpace: "nowrap" }}>{pillLabel}</span>
 			</button>
 			{open && typeof document !== "undefined" && createPortal(
 				<div
@@ -272,12 +282,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 										<span className="whitespace-nowrap">{exactTokens(outTokens)}</span>
 									</div>
 								</>
-							) : (
+							) : durationMs !== undefined ? (
 								<div className="flex items-center justify-between gap-4">
 									<span style={{ color: "var(--dsw-label-tertiary)" }}>{t.duration}</span>
 									<span className="whitespace-nowrap">{formatRunDuration(durationMs, t)}</span>
 								</div>
-							)}
+							) : null}
 						</div>
 					</div>
 				</div>,
@@ -289,6 +299,7 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 
 function MessageActions({
 	text,
+	image,
 	onFork,
 	onEdit,
 	durationMs,
@@ -299,6 +310,8 @@ function MessageActions({
 	clockStart = false,
 }: {
 	text: string;
+	/** 纯图片消息没有文字可复制时，点复制按钮改为把图片写入剪贴板 */
+	image?: CopyableImage;
 	onFork?: () => void | Promise<unknown>;
 	/** 用户消息：原地编辑后重新发送（模型从这条消息重新回答） */
 	onEdit?: () => void;
@@ -317,22 +330,25 @@ function MessageActions({
 	const [forking, setForking] = useState(false);
 	const { t } = useI18n();
 	const hasCopyText = text.trim().length > 0;
+	const canCopy = hasCopyText || Boolean(image);
+	const hasMeta = durationMs !== undefined || Boolean(usage) || Boolean(provider) || Boolean(model);
 	const clock = time === undefined ? null : (
 		<span className={`msg-clock ${clockStart ? "msg-clock-start" : ""}`} style={{ whiteSpace: "nowrap" }} suppressHydrationWarning>
 			{formatMessageClock(time, t)}
 		</span>
 	);
-	if (!hasCopyText && !onEdit && !onFork && durationMs === undefined && !clock) return null;
+	if (!canCopy && !onEdit && !onFork && !hasMeta && !clock) return null;
 	return (
 		<div className="msg-actions">
 			{clockStart && clock}
-			{hasCopyText && (
+			{canCopy && (
 				<button
 					className="icon-btn"
 					title={copyFailed ? t.copyFailed : t.copy}
 					aria-label={t.copy}
 					onClick={() => {
-						void copyText(text).then((ok) => {
+						const action = hasCopyText ? copyText(text) : copyImage(image!);
+						void action.then((ok) => {
 							setCopied(ok);
 							setCopyFailed(!ok);
 							setTimeout(() => { setCopied(false); setCopyFailed(false); }, 1200);
@@ -367,7 +383,7 @@ function MessageActions({
 					</span>
 				</button>
 			)}
-			{durationMs !== undefined && <TurnMetaPill durationMs={durationMs} usage={usage} provider={provider} model={model} t={t} />}
+			{hasMeta && <TurnMetaPill durationMs={durationMs} usage={usage} provider={provider} model={model} t={t} />}
 			{!clockStart && clock}
 		</div>
 	);
@@ -1452,6 +1468,7 @@ const FinalAnswer = memo(function FinalAnswer({
 	onFork,
 	showActions,
 	turnStartMs,
+	turnDurationMs,
 	turnUsage,
 	turnProvider,
 	turnModel,
@@ -1463,6 +1480,7 @@ const FinalAnswer = memo(function FinalAnswer({
 	onFork?: (entryId: string) => void;
 	showActions: boolean;
 	turnStartMs?: number;
+	turnDurationMs?: number;
 	turnUsage?: TurnUsage;
 	turnProvider?: string;
 	turnModel?: string;
@@ -1476,7 +1494,11 @@ const FinalAnswer = memo(function FinalAnswer({
 		.filter((c): c is { type: "text"; text: string } => c.type === "text")
 		.map((c) => c.text)
 		.join("");
+	const trimmedText = textAll.trim();
 	const images = message.content.filter((c) => c.type === "image");
+	const durationMs = (message.endedAt ?? message.timestamp) != null && turnStartMs != null
+		? Math.max(0, (message.endedAt ?? message.timestamp)! - turnStartMs)
+		: (turnDurationMs ?? message.durationMs);
 	return (
 		<div className="group w-full" style={{ marginTop: hasProcessAbove ? 12 : 14 }} data-role="assistant">
 			{message.content.map((c, i) => {
@@ -1487,9 +1509,10 @@ const FinalAnswer = memo(function FinalAnswer({
 			{showActions && (
 				<div>
 					<MessageActions
-						text={textAll.trim()}
+						text={trimmedText}
+						image={!trimmedText ? images[0] : undefined}
 						onFork={message.id && onFork ? () => onFork(message.id!) : undefined}
-						durationMs={(message.endedAt ?? message.timestamp) != null && turnStartMs != null ? Math.max(0, (message.endedAt ?? message.timestamp)! - turnStartMs) : undefined}
+						durationMs={durationMs}
 						usage={turnUsage ?? message.usage}
 						provider={turnProvider ?? message.provider}
 						model={turnModel ?? message.model}
@@ -1661,10 +1684,11 @@ const UserMessage = memo(function UserMessage({
 			{/* 用户消息也走 Markdown：贴进来的代码块/列表不再是一坨纯文本。
 			    技能展开的消息不会在这里出文字气泡（在回合层被识别成技能步骤，见 TurnBlockView）。 */}
 			{hasVisibleText && <div className="msg-user-bubble"><Markdown text={text} /></div>}
-			{/* 用户消息：复制（有文字时）+ 原地编辑重发（编辑后模型从这条消息重新回答）；单独发图同样支持编辑重发 */}
+			{/* 用户消息：时钟 + 复制（文字或纯图）+ 原地编辑重发（编辑后模型从这条消息重新回答） */}
 			{(hasVisibleText || hasImages) && (
 				<MessageActions
 					text={hasVisibleText ? text : ""}
+					image={!hasVisibleText ? images[0] : undefined}
 					clockStart={message.timestamp !== undefined}
 					time={message.timestamp}
 					onEdit={canEdit ? () => { setDraft(initialDraft); setEditing(true); } : undefined}
@@ -1718,12 +1742,12 @@ function buildTurns(messages: WebMessage[]): Turn[] {
 	return out;
 }
 
-/** 回合的最终回答：有正文、没有工具调用、且不是中途状态（toolUse / pending / error / aborted） */
+/** 回合的最终回答：有正文或图片输出、没有工具调用、且不是中途状态（toolUse / pending / error / aborted） */
 function isFinalAnswer(m: WebMessage): boolean {
-	const hasText = m.content.some((c) => c.type === "text" && c.text.trim());
+	const hasOutput = m.content.some((c) => (c.type === "text" && c.text.trim()) || c.type === "image");
 	const hasTool = m.content.some((c) => c.type === "toolCall");
 	const sr = m.stopReason ?? "stop";
-	return hasText && !hasTool && sr !== "toolUse" && sr !== "pending" && sr !== "error" && sr !== "aborted";
+	return hasOutput && !hasTool && sr !== "toolUse" && sr !== "pending" && sr !== "error" && sr !== "aborted";
 }
 
 function TurnBlockView({
@@ -1984,6 +2008,7 @@ function TurnBlockView({
 					onFork={onFork}
 					showActions={!isStreaming || !isLast}
 					turnStartMs={user?.timestamp}
+					turnDurationMs={turnDurationMs}
 					turnUsage={turnUsage}
 					turnProvider={messages[finalIdx]?.provider ?? lastModelMsg?.provider}
 					turnModel={messages[finalIdx]?.model ?? lastModelMsg?.model}
