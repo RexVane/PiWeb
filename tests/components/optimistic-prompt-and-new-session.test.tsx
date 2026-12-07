@@ -203,6 +203,61 @@ describe("usePiWeb single-RTT newSession and optimistic prompt", () => {
 		});
 	});
 
+	it("deduplicates an optimistic standalone-image prompt when a snapshot arrives with lazy image URLs", async () => {
+		const hook = renderHook(() => usePiWeb());
+		await act(async () => {
+			await hook.result.current.newSession("/work");
+		});
+		await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
+		const stream = EventSourceMock.instances[0];
+
+		// Seed an earlier message whose streamId-only anchor is absent from the reconnected snapshot.
+		await act(async () => {
+			stream.emit({
+				type: "snapshot",
+				snapshot: baseSnapshot({
+					messages: [{ role: "assistant", streamId: "ephemeral-anchor", content: [{ type: "text", text: "hi" }] }],
+				}),
+			});
+		});
+
+		const pending = deferred<Response>();
+		pendingCommandResponse = pending;
+		act(() => {
+			void hook.result.current.sendCommand({
+				cmd: "prompt",
+				text: "",
+				images: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+			});
+		});
+		expect(hook.result.current.state.messages).toHaveLength(2);
+
+		pending.resolve(okJson({ accepted: true }));
+		await act(async () => {
+			stream.emit({
+				type: "snapshot",
+				snapshot: baseSnapshot({
+					messages: [
+						{ role: "assistant", id: "entry-a0", content: [{ type: "text", text: "hi" }] },
+						{
+							role: "user",
+							id: "entry-img-1",
+							content: [
+								{ type: "text", text: "" },
+								{ type: "image", mimeType: "image/png", data: "", url: "/api/sessions/hero/images?entry=entry-img-1&part=1" },
+							],
+						},
+					],
+				}),
+			});
+		});
+
+		await waitFor(() => {
+			expect(hook.result.current.state.messages).toHaveLength(2);
+			expect(hook.result.current.state.messages[1].id).toBe("entry-img-1");
+		});
+	});
+
 	it("rolls back optimistic user messages on failed prompt or extension /command responses", async () => {
 		const hook = renderHook(() => usePiWeb());
 		await act(async () => {

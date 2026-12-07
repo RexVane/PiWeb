@@ -113,4 +113,79 @@ describe("user message edit affordance", () => {
 		expect(onEdit).toHaveBeenCalledTimes(1);
 		expect(onEdit).toHaveBeenCalledWith("entry-1", "hello world");
 	});
+
+	it("offers edit for standalone image messages without an empty bubble or copy button, and allows adding text or resending image-only", () => {
+		const onEdit = vi.fn();
+		const imageOnly = {
+			role: "user",
+			id: "entry-img-only",
+			content: [
+				{ type: "text", text: "" },
+				{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+			],
+			timestamp: 1,
+		} as unknown as WebMessage;
+		const { container } = render(<ChatWindow messages={[imageOnly]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+		expect(container.querySelector('[data-role="user"] .msg-user-bubble')).toBeNull();
+		expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+		const editButton = screen.getByRole("button", { name: "编辑这条消息" });
+		fireEvent.click(editButton);
+
+		const editor = screen.getByRole("textbox", { name: "编辑这条消息" }) as HTMLTextAreaElement;
+		expect(editor.value).toBe("");
+		expect(editor.placeholder).toBe("给 pi 发消息…");
+
+		// 不补文字也可直接重发（原地重跑该图片回合）
+		const resend = screen.getByRole("button", { name: "重新发送" }) as HTMLButtonElement;
+		expect(resend.disabled).toBe(false);
+		fireEvent.click(resend);
+		expect(onEdit).toHaveBeenCalledWith("entry-img-only", "");
+
+		// 再次编辑并补充说明文字
+		fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "编辑这条消息" }), { target: { value: "帮我看看这张图" } });
+		fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
+		expect(onEdit).toHaveBeenLastCalledWith("entry-img-only", "帮我看看这张图");
+	});
+
+	it("allows clearing text on a text-plus-image message to resend as image-only", () => {
+		const onEdit = vi.fn();
+		const withImage = {
+			...userMessage,
+			id: "entry-text-img",
+			content: [{ type: "text", text: "看图" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+		} as unknown as WebMessage;
+		render(<ChatWindow messages={[withImage]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+		fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "编辑这条消息" }), { target: { value: "   " } });
+		const resend = screen.getByRole("button", { name: "重新发送" }) as HTMLButtonElement;
+		expect(resend.disabled).toBe(false);
+		fireEvent.click(resend);
+		expect(onEdit).toHaveBeenCalledWith("entry-text-img", "");
+	});
+
+	it("offers edit on skill-plus-image turns using the restored /skill command instead of raw skill XML", () => {
+		const onEdit = vi.fn();
+		const skillWithImage = {
+			role: "user",
+			id: "entry-skill-img",
+			content: [
+				{ type: "text", text: '<skill name="vision-check" location="/tmp/vision-check/SKILL.md">\n# Vision Check\nFull skill body\n</skill>\n\n检查截图布局' },
+				{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+			],
+			timestamp: 1,
+		} as unknown as WebMessage;
+		const { container } = render(<ChatWindow messages={[skillWithImage]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+		// 不渲染展开后的 SKILL.md 用户文字气泡，但保留图片与编辑按钮
+		expect(container.querySelector('[data-role="user"] .msg-user-bubble')).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+		const editor = screen.getByRole("textbox", { name: "编辑这条消息" }) as HTMLTextAreaElement;
+		expect(editor.value).toBe("/skill:vision-check 检查截图布局");
+		fireEvent.change(editor, { target: { value: "/skill:vision-check 重点看右上角" } });
+		fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
+		expect(onEdit).toHaveBeenCalledWith("entry-skill-img", "/skill:vision-check 重点看右上角");
+	});
 });

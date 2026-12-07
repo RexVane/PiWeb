@@ -106,4 +106,13 @@ describe("ChatInput inline queue editing", () => {
 		fireEvent.click(screen.getByRole("button", { name: "立即发送" })); await waitFor(() => expect(failed.textarea.value).toBe("失败后要保留"));
 	});
 	it("does not render an empty queue", () => { renderQueued({ steering: [], followUp: [] }); expect(screen.queryByTestId("composer-queue")).toBeNull(); });
+	it("labels a queued standalone image row and still offers inline caption editing", async () => {
+		const view = renderQueued({ steering: [""], followUp: [] });
+		expect(screen.getByTestId("composer-queue").textContent).toContain("[图片]");
+		const editor = beginEdit(0);
+		expect(editor.value).toBe("");
+		fireEvent.change(editor, { target: { value: "补充图片说明" } });
+		fireEvent.click(screen.getByRole("button", { name: "确认修改" }));
+		await waitFor(() => expect(view.onEditQueue).toHaveBeenCalledWith({ kind: "steering", index: 0, revision: token(1), text: "补充图片说明" }));
+	});
 });

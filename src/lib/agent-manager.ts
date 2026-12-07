@@ -3116,8 +3116,13 @@ async function awaitGrowthPrepareBriefly(m: Managed): Promise<void> {
 type PromptImages = NonNullable<NonNullable<Parameters<AgentSession["prompt"]>[1]>["images"]>;
 
 /** 被编辑的那条用户消息里的图片：编辑只改文字，图片原样带进重发（编辑框里也照样显示它们） */
-function userMessageImages(session: AgentSession, entryId: string): PromptImages {
-	const entry = session.sessionManager?.getEntry?.(entryId) as { type?: string; message?: { role?: string; content?: unknown } } | undefined;
+function userMessageImages(
+	session: Pick<AgentSession, "sessionManager"> | null | undefined,
+	entryId: string,
+	fallbackSm?: Pick<SessionManager, "getEntry"> | null,
+): PromptImages {
+	const sm = session?.sessionManager ?? fallbackSm;
+	const entry = sm?.getEntry?.(entryId) as { type?: string; message?: { role?: string; content?: unknown } } | undefined;
 	if (entry?.type !== "message" || entry.message?.role !== "user" || !Array.isArray(entry.message.content)) return [];
 	return entry.message.content.filter(
 		(c): c is PromptImages[number] => c?.type === "image" && typeof c.data === "string" && typeof c.mimeType === "string",
@@ -3584,7 +3589,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				const entryId = cmd.entryId ?? "";
 				const text = (cmd.text ?? "").trim();
 				if (!entryId) return { ok: false, error: "missing entryId" };
-				if (!text) return { ok: false, error: "empty prompt" };
+				if (!text && userMessageImages(m.session, entryId, m.sm).length === 0) return { ok: false, error: "empty prompt" };
 				const busy = await claimSubmission(m);
 				if (busy) return { ok: false, error: busy };
 				try {
@@ -3592,10 +3597,12 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					const session = await ensureSession(m);
 					if (m.disposed) throw new Error("session is disposed");
 					if (m.submissionCancelled) return { ok: false, error: "已停止，消息未发送。" };
+					// 回到消息之前先取它带的图片：客户端只发改过的文字，不取的话重发出去图就没了；
+					// 原消息自带图片时也允许空文本重发（单独发图的原地重跑，或删掉附言只留图）。
+					const images = userMessageImages(session, entryId, m.sm);
+					if (!text && images.length === 0) return { ok: false, error: "empty prompt" };
 					await abortRunAndWaitIdle(m, session);
 					if (m.disposed) throw new Error("session is disposed");
-					// 回到消息之前先取它带的图片：客户端只发改过的文字，不取的话重发出去图就没了
-					const images = userMessageImages(session, entryId);
 					const moved = await session.navigateTree(entryId);
 					if (moved?.cancelled) return { ok: false, error: "edit cancelled" };
 					kickoffGrowthPrepare(m);

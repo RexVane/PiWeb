@@ -960,11 +960,11 @@ export function ChatInput({
 					<div className="pw-queue" role="status" aria-live={queueEditing ? "off" : "polite"} data-testid="composer-queue">
 						<div className="pw-queue-list">
 							{queuedRows.map((row) => (
-								<div key={row.key} className="pw-queue-row" title={row.text}>
+								<div key={row.key} className="pw-queue-row" title={row.text || t.outlineImagePrompt}>
 									{queueEditing?.key === row.key ? <QueueMessageEditor initialText={queueEditing.text}
 										stale={!queue.editTokens?.[queueEditing.kind].includes(queueEditing.revision)} onSave={saveQueueEdit} onCancel={closeQueueEdit} /> : <>
 										<span className={`pw-queue-tag ${row.kind === "steering" ? "pw-queue-tag-steer" : "pw-queue-tag-queue"}`}><span className="pw-queue-dot" />{row.kind === "steering" ? t.modeSteer : t.modeQueue}</span>
-										<span className="pw-queue-text">{row.text}</span>
+										<span className="pw-queue-text">{row.text || t.outlineImagePrompt}</span>
 										<button type="button" className="pw-queue-btn pw-queue-btn-pull" disabled={queueSending || !!queueEditing || !onEditQueue || !row.revision}
 											onClick={() => startQueueEdit(row)} title={row.revision ? t.queueEdit : t.apiErrorQueueEditUnsupported} aria-label={t.queueEdit}><IconEditOutline16 size={14} aria-hidden="true" /></button>
 									</>}

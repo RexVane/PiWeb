@@ -165,6 +165,9 @@ describe("prompt acceptance boundary", () => {
 		});
 		expect(await execute(m, { cmd: "editAndResend", entryId: "entry-img", text: "改过的看图" })).toEqual({ ok: true, data: { accepted: true } });
 		expect(session.prompt).toHaveBeenLastCalledWith("改过的看图", expect.objectContaining({ images: [image] }));
+		// 单独发图原地重发，或把图文消息的文字清空只留图重发：原消息有图时允许空文本
+		expect(await execute(m, { cmd: "editAndResend", entryId: "entry-img", text: "   " })).toEqual({ ok: true, data: { accepted: true } });
+		expect(session.prompt).toHaveBeenLastCalledWith("", expect.objectContaining({ images: [image] }));
 		expect(await execute(m, { cmd: "editAndResend", entryId: "entry-plain", text: "还是没图" })).toEqual({ ok: true, data: { accepted: true } });
 		expect(session.prompt.mock.calls.at(-1)?.[1]).not.toHaveProperty("images");
 	});
