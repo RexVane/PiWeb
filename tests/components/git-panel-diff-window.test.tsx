@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { DiffView } from "@/components/DiffView";
 import { GitPanel } from "@/components/GitPanel";
 
 const highlighting = vi.hoisted(() => ({ highlightLine: vi.fn((text: string) => text), languageForPath: () => "typescript" }));
@@ -23,4 +24,20 @@ it("windows the actual GitPanel large diff, highlights only visible rows and pre
 	await waitFor(() => expect(screen.getByText("added_500", { exact: false })).toBeTruthy()); expect(screen.queryByText("old line", { exact: false })).toBeNull(); expect(rows().length).toBeLessThan(80);
 	fireEvent.scroll(viewport, { target: { scrollTop: 10_000_000 } }); await waitFor(() => expect(screen.getByText("added_2000", { exact: false })).toBeTruthy()); expect(rows().length).toBeLessThan(80);
 	fireEvent.click(screen.getByRole("button", { name: "复制差异预览" })); await waitFor(() => expect(clipboard.copyText).toHaveBeenCalledWith(patch));
+});
+
+it("keeps immediate post-mount scroll position and resets scroll only when lines change", async () => {
+	const first = Array.from({ length: 600 }, (_, i) => ({ kind: "add" as const, new: i + 1, text: `line_${i}` }));
+	const next = Array.from({ length: 600 }, (_, i) => ({ kind: "add" as const, new: i + 1, text: `next_${i}` }));
+	const view = render(<DiffView lines={first} language="typescript" />);
+	const viewport = screen.getByTestId("diff-viewport");
+	// Scroll immediately after mount and flush effects to verify mount effect does not reset scrollTop to 0
+	fireEvent.scroll(viewport, { target: { scrollTop: 300 * 18 } });
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	expect(screen.getByText("line_300", { exact: false })).toBeTruthy();
+	expect(viewport.scrollTop).toBe(300 * 18);
+
+	view.rerender(<DiffView lines={next} language="typescript" />);
+	expect(screen.getByText("next_0", { exact: false })).toBeTruthy();
+	expect(viewport.scrollTop).toBe(0);
 });

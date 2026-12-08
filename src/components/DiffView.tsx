@@ -5,9 +5,11 @@
  * 解析 unified diff（含多文件 git diff / git show 输出），按行号渲染红绿；
  * 每行按文件语言做语法高亮（highlight.js），多文件 diff 跟着 +++ 头切换语言。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlightLine, languageForPath } from "@/lib/highlight";
 import { annotateHighlightedHtml, computeWordDiffLines } from "@/lib/word-diff";
+
+const useDiffLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export interface DiffLine {
 	kind: "add" | "del" | "ctx" | "hunk" | "file";
@@ -89,13 +91,23 @@ export function diffStats(lines: DiffLine[]): { add: number; del: number } {
 
 export function DiffView({ lines, language }: { lines: DiffLine[]; language?: string }) {
 	const viewport = useRef<HTMLPreElement>(null);
+	const [trackedLines, setTrackedLines] = useState(lines);
 	const [scrollTop, setScrollTop] = useState(0);
+	if (trackedLines !== lines) {
+		setTrackedLines(lines);
+		setScrollTop(0);
+	}
+	const mountedLinesRef = useRef(lines);
 	const rowHeight = 18;
 	const virtual = lines.length > 400;
 	const windowSize = Math.ceil(400 / rowHeight) + 40;
 	const from = virtual ? Math.min(Math.max(0, lines.length - windowSize), Math.max(0, Math.floor(scrollTop / rowHeight) - 20)) : 0;
 	const to = virtual ? Math.min(lines.length, from + windowSize) : lines.length;
-	useEffect(() => { setScrollTop(0); if (viewport.current) viewport.current.scrollTop = 0; }, [lines]);
+	useDiffLayoutEffect(() => {
+		if (mountedLinesRef.current === lines) return;
+		mountedLinesRef.current = lines;
+		if (viewport.current) viewport.current.scrollTop = 0;
+	}, [lines]);
 	const width = useMemo(() => {
 		let maximum = 1;
 		for (const line of lines) maximum = Math.max(maximum, line.new ?? line.old ?? 0);
