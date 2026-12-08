@@ -17,11 +17,11 @@ function deferred<T>() {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("PromptTemplatesSection", () => {
-	it("shows source, command arguments, disabled templates and search results", async () => {
+	it("shows source, disabled templates and /command search results", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => response({ templates: [review, packaged] })));
 		render(<PromptTemplatesSection cwd="/ws" />);
 		await screen.findByText("review");
-		expect(screen.getByText("/review [focus]")).toBeTruthy();
+		expect(screen.queryByText("/review [focus]")).toBeNull();
 		expect(screen.getByText("来源: check-package")).toBeTruthy();
 		expect(screen.getByRole("switch", { name: "lint" }).getAttribute("aria-checked")).toBe("false");
 		expect(screen.getAllByRole("button", { name: "删除" })).toHaveLength(1);
@@ -46,7 +46,7 @@ describe("PromptTemplatesSection", () => {
 		vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => init?.method === "POST" ? response({ content: "---\ndescription: Test\n---\nPrompt $1" }) : response({ templates: [review] })));
 		render(<PromptTemplatesSection cwd="/ws" onOpenFileContent={open} />);
 		fireEvent.click(await screen.findByRole("button", { name: "查看模板" }));
-		await waitFor(() => expect(open).toHaveBeenCalledWith(review.filePath, "---\ndescription: Test\n---\nPrompt $1", "/ws"));
+		await waitFor(() => expect(open).toHaveBeenCalledWith(review.filePath, "---\ndescription: Test\n---\nPrompt $1", "/ws", true));
 	});
 
 	it("previews removal, confirms the exact file, and does not remove its directory", async () => {
@@ -212,5 +212,95 @@ describe("PromptTemplatesSection", () => {
 		const before = fetchMock.mock.calls.length;
 		fireEvent.click(screen.getByRole("button", { name: "刷新" }));
 		await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+	});
+
+	it("creates a Markdown template and handles overwrite conflict", async () => {
+		const posts: Record<string, unknown>[] = [];
+		let templates: PromptTemplateView[] = [review];
+		vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => {
+			if (init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				if (body.action === "create" && body.overwrite === false) {
+					return new Response(JSON.stringify({ success: false, errorCode: "TEMPLATE_EXISTS", error: "exists", conflicts: [body.name] }), { status: 409 });
+				}
+				templates = [...templates, { ...review, name: String(body.name), filePath: `/agent/prompts/${String(body.name)}.md` }];
+				return response({ filePath: `/agent/prompts/${String(body.name)}.md`, name: body.name, scope: body.scope, overwritten: true });
+			}
+			return response({ templates, projectTrusted: true });
+		}));
+		render(<PromptTemplatesSection cwd="/ws" />);
+		await screen.findByText("review");
+		fireEvent.click(screen.getByRole("button", { name: "新建模板" }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.change(within(dialog).getByLabelText("命令名称"), { target: { value: "summary" } });
+		const source = "---\ndescription: Summarize diff\nargument-hint: \"[scope]\"\n---\nSummarize $1";
+		fireEvent.change(within(dialog).getByLabelText("完整 Markdown（含可选 YAML frontmatter）"), { target: { value: source } });
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+		expect((await within(dialog).findByRole("alert")).textContent).toContain("summary");
+		fireEvent.click(within(dialog).getByRole("button", { name: "覆盖保存" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts).toHaveLength(2);
+		expect(posts[1]).toMatchObject({ action: "create", name: "summary", scope: "user", content: source, overwrite: true });
+		expect(await screen.findByText("summary")).toBeTruthy();
+	});
+
+	it("marks package templates non-editable when opening and keeps card actions compact", async () => {
+		const open = vi.fn();
+		vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => init?.method === "POST" ? response({ content: "Package prompt" }) : response({ templates: [packaged], projectTrusted: true })));
+		render(<PromptTemplatesSection cwd="/ws" onOpenFileContent={open} />);
+		fireEvent.click(await screen.findByRole("button", { name: "查看模板" }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith(packaged.filePath, "Package prompt", "/ws", false));
+	});
+
+	it("copies and exports a template as .md, and imports pasted Markdown", async () => {
+		const writeText = vi.fn(async () => undefined);
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+		const createObjectURL = vi.fn(() => "blob:mock-template");
+		const revokeObjectURL = vi.fn();
+		vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+		const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+		const posts: Record<string, unknown>[] = [];
+		vi.stubGlobal("fetch", vi.fn(async (_url, init?: RequestInit) => {
+			if (init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				if (body.action === "read") return response({ content: "---\ndescription: Shared\n---\nHello $1\n" });
+				if (body.action === "import") return response({ imported: ["shared"], overwritten: [] });
+				return response({});
+			}
+			return response({ templates: [review], projectTrusted: true });
+		}));
+
+		render(<PromptTemplatesSection cwd="/ws" />);
+		await screen.findByText("review");
+
+		fireEvent.click(screen.getByRole("button", { name: "复制" }));
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("---\ndescription: Shared\n---\nHello $1\n"));
+		expect(screen.getByRole("button", { name: "已复制" })).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "导出 .md" }));
+		await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+		expect(anchorClick).toHaveBeenCalled();
+		expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-template");
+
+		fireEvent.click(screen.getByRole("button", { name: "导入" }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(within(dialog).getByRole("tab", { name: "粘贴 Markdown" }));
+		fireEvent.change(within(dialog).getByLabelText("命令名称"), { target: { value: "shared" } });
+		fireEvent.change(within(dialog).getByLabelText("完整 Markdown（含可选 YAML frontmatter）"), { target: { value: "Shared prompt $1" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "开始导入" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(posts.at(-1)).toEqual({
+			action: "import",
+			cwd: "/ws",
+			scope: "user",
+			items: [{ name: "shared", content: "Shared prompt $1" }],
+			overwrite: false,
+		});
+		expect((await screen.findByRole("status")).textContent).toContain("1");
+		anchorClick.mockRestore();
 	});
 });

@@ -36,6 +36,8 @@ export interface ViewerTab {
 	sourcePath?: string;
 	/** Resources can be opened from a workspace other than the current chat. */
 	sourceCwd?: string;
+	/** Prompt templates in user/project prompt dirs can be edited inline in FileViewer. */
+	editableTemplate?: boolean;
 	/** 来自 Git 面板实时工作区/暂存区/提交的差异视图 */
 	git?: ViewerGitSource;
 }
@@ -99,6 +101,7 @@ function restoreState(key: string | null, cwd?: string): ViewerState {
 				...(typeof item.sourcePath === "string" ? {
 					sourcePath: item.sourcePath, lazy: true,
 					...(typeof item.sourceCwd === "string" && item.sourceCwd.length <= 4096 ? { sourceCwd: item.sourceCwd } : {}),
+					...(item.editableTemplate === true ? { editableTemplate: true } : {}),
 				} : {}),
 				...(git ? { git } : {}),
 			});
@@ -180,10 +183,17 @@ export function useFileViewer(scope?: ViewerScope) {
 	}, [setState, cwd]);
 	const openTree = useCallback(() => setState((s) => ({ ...s, open: true, active: null })), [setState]);
 	/** 打开内容已就绪的文件（如技能文档）：无需 cwd / 磁盘读取 */
-	const openStatic = useCallback((path: string, content: string, sourcePath = path, sourceCwd?: string) => {
+	const openStatic = useCallback((path: string, content: string, sourcePath = path, sourceCwd?: string, opts?: { editableTemplate?: boolean }) => {
 		setState((s) => {
 			const exists = s.tabs.some((tab) => tab.path === path);
-			const documentTab = { path, staticContent: content, sourcePath, ...(sourceCwd ? { sourceCwd } : {}), lazy: true };
+			const documentTab: ViewerTab = {
+				path,
+				staticContent: content,
+				sourcePath,
+				...(sourceCwd ? { sourceCwd } : {}),
+				...(opts?.editableTemplate ? { editableTemplate: true } : {}),
+				lazy: true,
+			};
 			const tabs = exists ? s.tabs.map((tab) => (tab.path === path ? documentTab : tab)) : [...s.tabs, documentTab];
 			return { open: true, tabs, active: path };
 		});

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { isSafeOrigin } from "@/lib/auth";
 import { BoundaryError } from "@/lib/path-security";
-import { gitDiff, gitInfo, gitShow } from "@/lib/git-service";
+import { gitBranches, gitDiff, gitInfo, gitShow } from "@/lib/git-service";
 
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
@@ -62,6 +62,9 @@ export async function GET(req: Request) {
 		if (show !== null) {
 			return NextResponse.json({ success: true, data: await gitShow(cwd, show) }, { headers });
 		}
+		if (url.searchParams.get("branches") === "1") {
+			return NextResponse.json({ success: true, data: await gitBranches(cwd) }, { headers });
+		}
 		if (url.searchParams.get("summary") === "1") {
 			const { getGrowthInitConsent, isHomeWorkspace } = await import("@/lib/workspace-store");
 			if (cwd && await isHomeWorkspace(cwd) && !await getGrowthInitConsent(cwd)) {
@@ -101,8 +104,10 @@ export async function POST(req: Request) {
 			anchor?: unknown;
 			message?: unknown;
 			push?: unknown;
+			branch?: unknown;
+			kind?: unknown;
 		};
-		const { gitCommit, gitHunkAction, gitPull, gitPush, gitStage, gitUnstage } = await import("@/lib/git-service");
+		const { gitCommit, gitHunkAction, gitPull, gitPush, gitStage, gitSwitchBranch, gitUnstage } = await import("@/lib/git-service");
 		if (body.action === "stage" || body.action === "unstage") {
 			const target: "all" | string[] = body.all === true
 				? "all"
@@ -138,6 +143,10 @@ export async function POST(req: Request) {
 		if (body.action === "pull") {
 			const res = await gitPull(body.cwd);
 			return NextResponse.json({ success: true, data: { ...res, info: await gitInfo(body.cwd) } }, { headers });
+		}
+		if (body.action === "switchBranch") {
+			const res = await gitSwitchBranch(body.cwd, body.branch, body.kind);
+			return NextResponse.json({ success: true, data: { ...res, branches: await gitBranches(body.cwd), info: await gitInfo(body.cwd) } }, { headers });
 		}
 		return NextResponse.json({ success: false, error: "unknown action" }, { status: 400, headers });
 	} catch (err: unknown) {

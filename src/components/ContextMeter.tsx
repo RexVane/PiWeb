@@ -3,7 +3,7 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
 
 
 /** 上下文用量圆环：点击直接打开 Magpie 风格上下文分布与检查器；模型窗口编辑内嵌于弹窗头部。 */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ContextInspectorModal } from "@/components/ContextInspectorModal";
 import { useI18n } from "@/i18n";
 import { inContextMessages, type ContextMessageLike } from "@/lib/effective-context";
@@ -30,7 +30,7 @@ type ContextSource = {
 
 const EMPTY_MESSAGES: ContextMessage[] = [];
 
-export function ContextMeter({ percent, tokens, contextWindow, model, source, label }: {
+export const ContextMeter = memo(function ContextMeter({ percent, tokens, contextWindow, model, source, label }: {
 	percent: number | null;
 	tokens: number | null;
 	contextWindow: number | null;
@@ -136,7 +136,7 @@ export function ContextMeter({ percent, tokens, contextWindow, model, source, la
 			/>
 		</div>
 	);
-}
+});
 
 async function postModels<T>(body: Record<string, unknown>): Promise<T> {
 	const response = await fetch("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

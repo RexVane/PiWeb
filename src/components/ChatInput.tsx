@@ -27,6 +27,7 @@ import { ContextMeter } from "@/components/ContextMeter";
 import { ErrorToast } from "@/components/ErrorToast";
 import { COLLAPSE_AT, ComposerImages } from "@/components/composer/ComposerImages";
 import { ComposerFiles } from "@/components/composer/ComposerFiles";
+import { BranchSelector } from "@/components/composer/BranchSelector";
 import { ModelSelector, type ModelChoice } from "@/components/ModelSelector";
 const DirectoryPicker = dynamic(() => import("@/components/DirectoryPicker").then((m) => m.DirectoryPicker), { ssr: false });
 import { useI18n } from "@/i18n";
@@ -120,6 +121,8 @@ export function ChatInput({
 	onSendPendingChange,
 	attachmentLayout = "overlay",
 	topSlot,
+	gitRefreshKey,
+	onBranchChanged,
 }: {
 	disabled?: boolean;
 	isStreaming: boolean;
@@ -180,17 +183,22 @@ export function ChatInput({
 	attachmentLayout?: "overlay" | "flow";
 	/** 问题卡等直接融进输入卡顶部的组件（与 .pw-queue 共用外框、描边与圆角） */
 	topSlot?: ReactNode;
+	/** Git 状态刷新版本号（用于同步聊天工具或侧栏面板触发的分支变化） */
+	gitRefreshKey?: number;
+	/** 切换或创建分支后通知外层刷新右侧 Git 面板 */
+	onBranchChanged?: () => void;
 }) {
 	const [localDraft, setLocalDraft] = useState<ChatDraft>(initialDraft ?? EMPTY_CHAT_DRAFT);
 	const currentDraft = draft ?? localDraft;
 	const draftRef = useRef(currentDraft);
 	draftRef.current = currentDraft;
-	const changeDraft = (update: ChatDraftUpdate) => {
+	const controlledDraft = draft !== undefined;
+	const changeDraft = useCallback((update: ChatDraftUpdate) => {
 		const next = typeof update === "function" ? update(draftRef.current) : update;
 		draftRef.current = next;
-		if (draft === undefined) setLocalDraft(next);
+		if (!controlledDraft) setLocalDraft(next);
 		onDraftChange?.(update);
-	};
+	}, [controlledDraft, onDraftChange]);
 	const { text, images, uploads } = currentDraft;
 	const references = currentDraft.references ?? [];
 	const adopted = currentDraft.adopted ?? null;
@@ -216,6 +224,7 @@ export function ChatInput({
 	const dragDepth = useRef(0);
 	const [modelOpen, setModelOpen] = useState(false);
 	const [plusOpen, setPlusOpen] = useState(false);
+	const [branchOpen, setBranchOpen] = useState(false);
 	const [folderPickerOpen, setFolderPickerOpen] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const plusWrapRef = useRef<HTMLDivElement>(null);
@@ -237,6 +246,26 @@ export function ChatInput({
 	const { t } = useI18n();
 	const isBlocked = !model?.id;
 	const enterBehavior = useEnterBehavior();
+	const handleRemoveImage = useCallback((index: number) => {
+		changeDraft((previous) => ({ ...previous, images: previous.images.filter((_, at) => at !== index) }));
+	}, [changeDraft]);
+	const handleClearImages = useCallback(() => {
+		changeDraft((previous) => ({ ...previous, images: [] }));
+	}, [changeDraft]);
+	const handleRemoveUpload = useCallback((index: number) => {
+		changeDraft((previous) => ({ ...previous, uploads: previous.uploads.filter((_, at) => at !== index) }));
+	}, [changeDraft]);
+	const handleClearUploads = useCallback(() => {
+		changeDraft((previous) => ({ ...previous, uploads: [] }));
+	}, [changeDraft]);
+	const handleBranchOpenChange = useCallback((next: boolean) => {
+		setBranchOpen(next);
+		if (next) {
+			setPlusOpen(false);
+			setMention(null);
+			setCmdDismissed(true);
+		}
+	}, []);
 	const queuedCount = queue.steering.length + queue.followUp.length;
 	const queuedRows = (["steering", "followUp"] as const).flatMap((kind) => queue[kind].map((text, index) => {
 		const revision = queue.editTokens?.[kind][index] ?? "";
@@ -894,8 +923,8 @@ export function ChatInput({
 				<ComposerImages
 					images={images}
 					disabled={sendBusy}
-					onRemove={(index) => changeDraft((previous) => ({ ...previous, images: previous.images.filter((_, at) => at !== index) }))}
-					onClear={() => changeDraft((previous) => ({ ...previous, images: [] }))}
+					onRemove={handleRemoveImage}
+					onClear={handleClearImages}
 				/>
 			)}
 
@@ -944,8 +973,8 @@ export function ChatInput({
 				<ComposerFiles
 					files={uploads}
 					disabled={sendBusy}
-					onRemove={(index) => changeDraft((previous) => ({ ...previous, uploads: previous.uploads.filter((_, at) => at !== index) }))}
-					onClear={() => changeDraft((previous) => ({ ...previous, uploads: [] }))}
+					onRemove={handleRemoveUpload}
+					onClear={handleClearUploads}
 					onOpen={onPreviewFile ? (file) => onPreviewFile(file.path) : undefined}
 				/>
 			)}
@@ -960,11 +989,11 @@ export function ChatInput({
 					<div className="pw-queue" role="status" aria-live={queueEditing ? "off" : "polite"} data-testid="composer-queue">
 						<div className="pw-queue-list">
 							{queuedRows.map((row) => (
-								<div key={row.key} className="pw-queue-row" title={row.text}>
+								<div key={row.key} className="pw-queue-row" title={row.text || t.outlineImagePrompt}>
 									{queueEditing?.key === row.key ? <QueueMessageEditor initialText={queueEditing.text}
 										stale={!queue.editTokens?.[queueEditing.kind].includes(queueEditing.revision)} onSave={saveQueueEdit} onCancel={closeQueueEdit} /> : <>
 										<span className={`pw-queue-tag ${row.kind === "steering" ? "pw-queue-tag-steer" : "pw-queue-tag-queue"}`}><span className="pw-queue-dot" />{row.kind === "steering" ? t.modeSteer : t.modeQueue}</span>
-										<span className="pw-queue-text">{row.text}</span>
+										<span className="pw-queue-text">{row.text || t.outlineImagePrompt}</span>
 										<button type="button" className="pw-queue-btn pw-queue-btn-pull" disabled={queueSending || !!queueEditing || !onEditQueue || !row.revision}
 											onClick={() => startQueueEdit(row)} title={row.revision ? t.queueEdit : t.apiErrorQueueEditUnsupported} aria-label={t.queueEdit}><IconEditOutline16 size={14} aria-hidden="true" /></button>
 									</>}
@@ -1030,6 +1059,7 @@ export function ChatInput({
 						onChange={(e) => {
 							const value = e.target.value;
 							if (plusOpen) setPlusOpen(false);
+							if (branchOpen) setBranchOpen(false);
 							setText(value);
 							setCommandCaret(e.target.selectionStart);
 							setCmdDismissed(false);
@@ -1193,6 +1223,7 @@ export function ChatInput({
 								setPlusOpen((open) => {
 									const next = !open;
 									if (next) {
+										setBranchOpen(false);
 										setMention(null);
 										setCmdDismissed(true);
 									}
@@ -1237,6 +1268,14 @@ export function ChatInput({
 							</div>
 						)}
 					</div>
+					<BranchSelector
+						cwd={cwd}
+						disabled={disabled}
+						refreshKey={gitRefreshKey}
+						open={branchOpen}
+						onOpenChange={handleBranchOpenChange}
+						onBranchChanged={onBranchChanged}
+					/>
 					<div className="flex-1" />
 
 					{/* 模型芯片（右组，dsh 分组菜单；/model 命令可受控打开） */}

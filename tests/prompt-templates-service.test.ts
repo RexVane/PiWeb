@@ -24,7 +24,24 @@ vi.mock("@/lib/pi", () => ({
 vi.mock("@/lib/agent-manager", () => ({ reloadSessionsForCwd: state.reloadSessions }));
 vi.mock("@/lib/recycle-bin", () => ({ moveToTrash: state.remove }));
 
-import { deletePromptTemplate, listPromptTemplates, MAX_PROMPT_TEMPLATE_BYTES, previewDeletePromptTemplate, readPromptTemplate, setPromptTemplateDisabled } from "@/lib/prompt-templates-service";
+import {
+	createPromptTemplate,
+	deletePromptTemplate,
+	importPromptTemplates,
+	listPromptTemplates,
+	MAX_PROMPT_TEMPLATE_BYTES,
+	previewDeletePromptTemplate,
+	PromptTemplateConflictError,
+	readPromptTemplate,
+	setPromptTemplateDisabled,
+	updatePromptTemplate,
+} from "@/lib/prompt-templates-service";
+import {
+	composePromptTemplateMarkdown,
+	derivePromptTemplateNameFromFilename,
+	parsePromptTemplateMarkdown,
+	validatePromptTemplateName,
+} from "@/lib/prompt-template-markdown";
 
 let group: string;
 let directory: string;
@@ -298,5 +315,144 @@ describe("template reads and system Trash deletion", () => {
 		await fs.writeFile(projectSettings, JSON.stringify({ prompts: ["prompts-alias"] }));
 		await expect(previewDeletePromptTemplate(template, cwd)).rejects.toThrow();
 		expect(state.remove).not.toHaveBeenCalled();
+	});
+});
+
+describe("prompt template markdown helper", () => {
+	it("round-trips form fields, quotes bracket argument hints, and preserves custom frontmatter keys", () => {
+		const created = composePromptTemplateMarkdown({
+			description: "Review staged diff",
+			argumentHint: "[focus]",
+			body: "Review ${1:-correctness}.\n",
+		});
+		const parsed = parsePromptTemplateMarkdown(created);
+		expect(parsed).toMatchObject({ description: "Review staged diff", argumentHint: "[focus]", body: "Review ${1:-correctness}.\n", frontmatterError: false });
+
+		const custom = "---\n# keep comment\nauthor: team\ndescription: Old\n---\nOld body\n";
+		const updated = composePromptTemplateMarkdown({
+			description: "New",
+			argumentHint: "<path>",
+			body: "New body\n",
+			baseSource: custom,
+		});
+		expect(updated).toContain("author: team");
+		expect(parsePromptTemplateMarkdown(updated)).toMatchObject({ description: "New", argumentHint: "<path>", body: "New body\n" });
+
+		const stripped = composePromptTemplateMarkdown({ description: "", argumentHint: "", body: "Plain prompt\n", baseSource: created });
+		expect(stripped).toBe("Plain prompt\n");
+	});
+
+	it("flags malformed frontmatter and validates / derives safe command names", () => {
+		expect(parsePromptTemplateMarkdown("---\ndescription: [broken\n---\nBody").frontmatterError).toBe(true);
+		expect(validatePromptTemplateName("review-v2")).toEqual({ ok: true, name: "review-v2" });
+		expect(validatePromptTemplateName("../escape")).toEqual({ ok: false, reason: "invalid" });
+		expect(validatePromptTemplateName("bad name")).toEqual({ ok: false, reason: "invalid" });
+		expect(validatePromptTemplateName("CON")).toEqual({ ok: false, reason: "reserved" });
+		expect(derivePromptTemplateNameFromFilename("Code Review (1).md")).toBe("Code-Review-(1)");
+	});
+});
+
+describe("template creation, editing, and import", () => {
+	it("creates personal and trusted project templates discoverable by the official loader and prevents silent overwrites", async () => {
+		const created = await createPromptTemplate({
+			name: "summarize",
+			scope: "user",
+			content: "---\ndescription: Summarize changes\nargument-hint: \"[scope]\"\n---\nSummarize ${1:-all}.\n",
+			cwd,
+		});
+		expect(created.filePath).toBe(path.join(state.agentDir, "prompts", "summarize.md"));
+		expect(created.overwritten).toBe(false);
+		expect(state.reloadLoaders).toHaveBeenCalled();
+		expect(state.reloadSessions).toHaveBeenLastCalledWith(undefined);
+
+		const loader = new DefaultResourceLoader({ cwd, agentDir: state.agentDir, settingsManager: state.manager });
+		try {
+			await loader.reload();
+			expect(loader.getPrompts().prompts.find((item) => item.name === "summarize")).toMatchObject({
+				description: "Summarize changes",
+				argumentHint: "[scope]",
+			});
+		} finally { loader.getExtensions().runtime.invalidate(); }
+
+		await expect(createPromptTemplate({ name: "summarize", scope: "user", content: "Updated", cwd })).rejects.toMatchObject({ code: "TEMPLATE_EXISTS", conflicts: ["summarize"] });
+		const replaced = await createPromptTemplate({ name: "summarize", scope: "user", content: "Updated body\n", cwd, overwrite: true });
+		expect(replaced.overwritten).toBe(true);
+		expect(await fs.readFile(created.filePath, "utf8")).toBe("Updated body\n");
+
+		const proj = await createPromptTemplate({ name: "release", scope: "project", content: "Release checklist\n", cwd });
+		expect(proj.filePath).toBe(path.join(cwd, ".pi", "prompts", "release.md"));
+		expect(state.reloadSessions).toHaveBeenLastCalledWith(cwd);
+	});
+
+	it("blocks creating or importing project templates in an untrusted workspace", async () => {
+		state.trusted = false;
+		await expect(createPromptTemplate({ name: "release", scope: "project", content: "Release\n", cwd })).rejects.toMatchObject({ code: "PROJECT_UNTRUSTED" });
+		await expect(importPromptTemplates({ scope: "project", cwd, items: [{ name: "a", content: "A\n" }] })).rejects.toMatchObject({ code: "PROJECT_UNTRUSTED" });
+	});
+
+	it("updates managed templates atomically, guards against concurrent edits, and rejects package or linked templates", async () => {
+		const updated = await updatePromptTemplate({
+			filePath: userTemplate,
+			content: "---\ndescription: Updated review\n---\nCheck tests.\n",
+			cwd,
+			expectedOriginal: markdown,
+		});
+		expect(updated.changed).toBe(true);
+		expect(await fs.readFile(userTemplate, "utf8")).toContain("Updated review");
+
+		await expect(updatePromptTemplate({
+			filePath: userTemplate,
+			content: "Stale write\n",
+			cwd,
+			expectedOriginal: markdown,
+		})).rejects.toBeInstanceOf(PromptTemplateConflictError);
+
+		const { first } = await localPackage();
+		await expect(updatePromptTemplate({ filePath: first, content: "Hacked\n", cwd })).rejects.toThrow();
+
+		const external = path.join(directory, "external-edit.md");
+		const alias = path.join(path.dirname(userTemplate), "edit-alias.md");
+		await fs.writeFile(external, "original external");
+		if (await link(external, alias)) {
+			expect((await listPromptTemplates(cwd)).find((item) => item.filePath === alias)).toMatchObject({ canDelete: true, canEdit: false });
+			await expect(updatePromptTemplate({ filePath: alias, content: "tampered", cwd })).rejects.toThrow("Linked");
+			expect(await fs.readFile(external, "utf8")).toBe("original external");
+		}
+	});
+
+	it("imports batches atomically with conflict detection and explicit overwrite", async () => {
+		await expect(importPromptTemplates({
+			scope: "user",
+			cwd,
+			items: [
+				{ name: "fresh-one", content: "Fresh template\n" },
+				{ name: "review", content: "Conflicting review\n" },
+			],
+		})).rejects.toMatchObject({ code: "TEMPLATE_EXISTS", conflicts: ["review"] });
+		// Atomic preflight: non-conflicting sibling must not have been written before confirmation.
+		await expect(fs.stat(path.join(state.agentDir, "prompts", "fresh-one.md"))).rejects.toMatchObject({ code: "ENOENT" });
+
+		const result = await importPromptTemplates({
+			scope: "user",
+			cwd,
+			overwrite: true,
+			items: [
+				{ name: "fresh-one", content: "Fresh template\n" },
+				{ name: "review", content: "Overwritten review\n" },
+			],
+		});
+		expect(result.imported).toEqual(["fresh-one", "review"]);
+		expect(result.overwritten).toEqual(["review"]);
+		expect(await fs.readFile(path.join(state.agentDir, "prompts", "fresh-one.md"), "utf8")).toBe("Fresh template\n");
+		expect(await fs.readFile(userTemplate, "utf8")).toBe("Overwritten review\n");
+
+		await expect(importPromptTemplates({
+			scope: "user",
+			cwd,
+			items: [
+				{ name: "Dup", content: "One\n" },
+				{ name: "dup", content: "Two\n" },
+			],
+		})).rejects.toThrow("Duplicate");
 	});
 });

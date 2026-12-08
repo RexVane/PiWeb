@@ -1,7 +1,7 @@
 "use client";
 
 /** Searchable provider groups; thinking levels remain on their own page. */
-import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { IconCheckOutline14, IconChevronDown14, IconChevronLeft14, IconChevronRight14, IconSearchOutline16 } from "@/components/icons";
 import { ProviderBrand } from "@/components/ProviderBrand";
 import { useI18n } from "@/i18n";
@@ -21,7 +21,7 @@ type Candidate = { key: string; model: ModelChoice | null; selected: boolean };
 const DEFAULT_KEY = "default";
 const modelKey = (model: { provider: string; id: string }) => JSON.stringify([model.provider, model.id]);
 
-export function ModelSelector({
+export const ModelSelector = memo(function ModelSelector({
 	model, thinkingLevel, thinkingLevels, models, providerNames, authByProvider,
 	onSelectModel, onSelectLevel, open: openProp, onOpenChange,
 	modelOnly = false, disabled = false, defaultOption, routedModel,
@@ -355,4 +355,4 @@ export function ModelSelector({
 			)}
 		</div>
 	);
-}
+});

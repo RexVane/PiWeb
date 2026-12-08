@@ -36,31 +36,35 @@
 
 ## 特色功能
 
-- **对话与上下文** — 流式显示 Markdown、思考过程和工具调用。支持通过输入框 **`+`** 按钮、拖拽或粘贴上传文件或图片，通过对话大纲跳转，运行时可补充指示或排队发送消息，也能在上下文用量指示中查看 token 用量。
-- **工作区与会话** — 按项目文件夹组织会话。支持重命名、分支、归档、恢复草稿，以及导出为 JSONL 或 HTML。
-- **会话导入** — 搜索并导入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本机历史。PiWeb 就地读取原始文件。
-- **文件与改动** — 在项目生长树中按轮查看改动，包括 `SKILL.md` 读取步骤和 codemode 内的调用。支持源码、Markdown 预览、统一或并排 Diff，以及在对话中引用选中的行。
-- **模型、技能与扩展** — 配置模型提供方，使用 Pi 的 MCP 工具并管理 Pi 包。[通过 Pi 安装扩展](docs/resources.md)，使用内置交互界面与 JSON UI。
-- **上下文检查器** — 支持交互式矩形树图（**图模式**）与 400 格华夫格（**列表模式**），按五大语义分组（`系统提示词`、`工具`、`文件`、`工具结果`、`会话内容`）查看上下文分布、提示词缓存命中率、剩余请求估算与本会话趋势，点击下钻查看条目详情，并可在标题栏内联修改模型**上下文窗口**上限（支持 `200K`/`1M`）。
-- **手机访问与语言** — 在「设置 → 远程连接」扫码连接，并在通用设置中自定义外观（主题配色与浅色/深色/跟随系统）与字体（界面字体和对话字体）。界面支持英语、简体中文、繁体中文、日语和俄语。
+- **对话、Markdown 与图片** — 流式显示思考过程、工具调用、Markdown正文、离线 **KaTeX** 数学公式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`、```` ```math ````）与按需安全 **Mermaid** 图表（支持「图表 / 源码」切换与放大镜缩放）。通过输入框 **`+`** 菜单、拖拽或粘贴上传文件与图片，或通过原生/内置目录选择器附带**文件夹引用**；在内嵌 **Git 分支选择器**直接切换本地分支或拉取追踪远端分支；支持单独发图、复制图片与带图/技能消息原地编辑重发；通过**按日分组时间轴大纲**跳转，运行时支持插话、排队与行内修改队列，并可在回合胶囊与上下文圆环查看耗时与 token 明细。
+- **工作区与会话** — 按项目文件夹组织会话。支持新建、重命名、分支、置顶、归档、恢复草稿，以及导出为默认脱敏的 JSONL 或 HTML。
+- **会话导入** — 搜索并导入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本机历史。PiWeb 就地只读读取原始文件。
+- **文件、Diff 与生长树** — 在项目生长树中按轮查看改动，包括 `SKILL.md` 读取步骤和 codemode 内的调用。支持源码高亮、Markdown 渲染（自动解析对话中的裸文件名跳转）、**文件查看器独立缩放**（`− / 100% / +`）、统一或并排 Diff（支持按块暂存）、对话引用选中行，以及 Git 抽屉的拉取/推送/提交面板。
+- **模型、技能、扩展与提示词模板** — 配置内置或自定义模型提供方（支持端点能力识别与后台思考档位探测），使用 Pi 的 MCP 工具并按**全局 / 项目**作用域管理 Pi 包、技能与**提示词模板**（支持页面内新建 `.md`、多文件拖拽或粘贴 Markdown 批量导入、一键复制/导出 `.md`、在**文件查看器中就地编辑源码保存**、启停开关以及系统回收站删除）。[通过 Pi 安装扩展包](docs/resources.md)，原生交互与 JSON UI 使用内置网页界面。
+- **上下文检查器** — 支持交互式矩形树图（**图模式**）与 400 格华夫格（**列表模式**），按五大语义分组（`系统提示词`、`工具`、`文件`、`工具结果`、`会话内容`）查看上下文分布、提示词缓存命中率与剩余请求估算，点击下钻查看条目详情，并可在标题栏内联修改模型**上下文窗口**上限（支持 `200K`/`1M`）。
+- **手机访问、主题与多语言** — 在「设置 → 远程连接」扫码配对连接，并在通用设置中自定义外观（**北欧纸墨**与**暮色微光**皮肤 + 浅色/深色/跟随系统）与字号（界面与对话字体）。界面支持简体中文、繁體中文、English、日本語和 Русский。
 
 <details>
 <summary>更多截图（桌面端与手机端）</summary>
 
-以下截图使用旧版英文界面和示例数据。
+以下截图展示简体中文界面与示例工作区数据。
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端项目文件" /><br /><strong>项目文件</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端并排 Diff" /><br /><strong>并排 Diff</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端项目文件与生长树" /><br /><strong>项目文件与生长树</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端并排 Diff 与文件查看器缩放" /><br /><strong>并排 Diff 与缩放</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="桌面端会话导入" /><br /><strong>会话导入</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="桌面端模型提供方选择" /><br /><strong>模型提供方</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文用量明细" /><br /><strong>上下文用量</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文检查器" /><br /><strong>上下文检查器</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="桌面端技能工作区" /><br /><strong>技能</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="桌面端提示词模板工作区" /><br /><strong>提示词模板</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光皮肤与文件查看器" /><br /><strong>暮色微光皮肤</strong></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><img src="assets/readme-mobile.jpg" width="50%" alt="手机端对话" /><br /><strong>手机端对话</strong></td>
@@ -74,8 +78,8 @@
     <td width="50%"><img src="assets/readme-mobile-models.jpg" alt="手机端模型提供方选择" /><br /><strong>模型提供方</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="手机端上下文用量明细" /><br /><strong>上下文用量</strong></td>
-    <td></td>
+    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="手机端上下文检查器" /><br /><strong>手机端上下文检查器</strong></td>
+    <td width="50%"><img src="assets/readme-mobile-prompts.jpg" alt="手机端提示词模板" /><br /><strong>手机端提示词模板</strong></td>
   </tr>
 </table>
 
@@ -236,7 +240,7 @@ piweb -H 0.0.0.0         # 同时把主服务绑到局域网（认证仍然开�
 
 #### 测试、CI 与内部变量
 
-不要在部署中使用这些变量。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL` 和 `PIWEB_LINT_SKIP_INSTALL` 仅用于测试和 CI。
+不要在部署中使用这些变量。`CI`、`VITEST`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL`、`PIWEB_TEST_TUNNEL_DIR`、`PIWEB_LARGE_WORKSPACE_TESTS` 和 `PIWEB_LINT_SKIP_INSTALL` 仅用于测试和 CI。
 
 启动器、锁和测试还会注入：`PI_WEB_LAUNCH_TOKEN`（一次性本机登录令牌，每次启动重新生成）、`PI_WEB_LISTEN_HOST`（写入子进程的实际绑定主机名）、`PIWEB_PORT`（写入子进程的实际端口）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上打开本机浏览器时的临时地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 属于进程或 Next.js 约定（构建脚本会关闭 Next 遥测）。
 
@@ -256,7 +260,7 @@ PiWeb 不会取代单独安装的 `pi` CLI。两者**共用同一个 agent 目�
 - [环境变量参考](docs/operations/environment.md)
 - [数据、隐私与留存](docs/operations/data-and-privacy.md)
 - [发布、降级与回滚](docs/operations/release-and-rollback.md)
-- [最新发布说明（0.3.43）](docs/releases/0.3.43.md)
+- [最新发布说明（0.3.44）](docs/releases/0.3.44.md)
 - [扩展 Web UI](docs/extension-web-ui.md) 与[扩展示例](examples/piweb-extensions/README.md)
 - 文档导航：[docs/README.md](docs/README.md)
 
@@ -266,7 +270,7 @@ PiWeb 不会取代单独安装的 `pi` CLI。两者**共用同一个 agent 目�
 
 ## 致谢
 
-天青、粉霞配色感谢 [@webkubor](https://github.com/webkubor)。上游项目与参考来源见 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。依赖许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+上游项目、配色方案（含 [@webkubor](https://github.com/webkubor) 提供的历史天青、粉霞配色）与参考来源见 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。依赖许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 开源协议
 

@@ -166,11 +166,14 @@ export async function listSkills(cwd?: string): Promise<SkillEntry[]> {
 		const loader = getResourceLoader(dir);
 		const { skills } = loader.getSkills();
 		const context = await scopeContext(dir);
-		for (const s of skills) {
-			if (seen.has(s.filePath)) continue;
+		const uniqueSkills = skills.filter((s) => {
+			if (seen.has(s.filePath)) return false;
 			seen.add(s.filePath);
+			return true;
+		});
+		const resolved = await Promise.all(uniqueSkills.map(async (s) => {
 			const placement = await resolvePlacement(s.filePath, context, s.sourceInfo);
-			out.push({
+			return {
 				name: s.name,
 				description: s.description,
 				filePath: s.filePath,
@@ -180,8 +183,9 @@ export async function listSkills(cwd?: string): Promise<SkillEntry[]> {
 				sourceLabel: sourceLabelOf(s, dir),
 				baseDir: s.baseDir,
 				...(s.sourceInfo ? { sourceInfo: s.sourceInfo } : {}),
-			});
-		}
+			};
+		}));
+		out.push(...resolved);
 	}
 	out.sort((a, b) => a.name.localeCompare(b.name));
 	return out;

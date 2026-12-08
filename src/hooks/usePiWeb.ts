@@ -140,8 +140,12 @@ function isOptimisticUserMessage(message: WebMessage | undefined): boolean {
 function userMessageSignature(message: WebMessage): string {
 	const parts: string[] = [];
 	for (const part of message.content ?? []) {
-		if (part.type === "text") parts.push(`t:${part.text.trim()}`);
-		else if (part.type === "image") parts.push(`i:${part.mimeType}:${part.data.length}:${part.data.slice(0, 24)}`);
+		if (part.type === "text") {
+			const trimmed = part.text.trim();
+			if (trimmed) parts.push(`t:${trimmed}`);
+		} else if (part.type === "image") {
+			parts.push(`i:${part.mimeType}`);
+		}
 	}
 	return parts.join("|");
 }

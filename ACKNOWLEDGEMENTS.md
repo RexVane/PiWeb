@@ -15,6 +15,8 @@ These are direct runtime or framework foundations declared in `package.json` (or
 | [React](https://github.com/react/react) and React DOM | https://github.com/react/react | MIT (`react@19.3.0` / `react-dom@19.3.0` package.json; repository field `https://github.com/react/react.git`) | UI components under `src/components/` and `src/hooks/` |
 | [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | https://github.com/tailwindlabs/tailwindcss | MIT | Styling (`src/app/globals.css`, PostCSS config) |
 | [highlight.js](https://github.com/highlightjs/highlight.js) | https://github.com/highlightjs/highlight.js | BSD-3-Clause | Syntax highlighting in the file viewer / Markdown rendering |
+| [KaTeX](https://katex.org/) | https://github.com/KaTeX/KaTeX | MIT (`package-lock.json`, `katex@0.19.1`) | Offline math formula rendering in Markdown (`src/components/MarkdownBlock.tsx`) |
+| [Mermaid](https://mermaid.js.org/) | https://github.com/mermaid-js/mermaid | MIT (`package-lock.json`, `mermaid@12.4.1`) | Lazy strict diagram rendering (`src/lib/mermaid.ts`, `src/components/MermaidDiagram.tsx`) |
 | [qrcode](https://www.npmjs.com/package/qrcode) | https://www.npmjs.com/package/qrcode | MIT (`package-lock.json`, `qrcode@1.5.4`) | Connection QR codes for remote access |
 | cloudflared | Invoked as an optional executable (`PIWEB_CLOUDFLARED`, `<agent dir>/web-bin/cloudflared`, or `PATH`) | Not recorded in this repository | Production quick tunnel used by `src/lib/remote/` |
 
@@ -33,9 +35,9 @@ The following items are identified in source comments or docs as the basis for a
 
 | Project or work | Link (as recorded here) | License in this repo | PiWeb files and what the comments say |
 | --- | --- | --- | --- |
-| dsh-bloom-theme palettes “ripple” (天青) and “dawn” (粉霞), by [@webkubor](https://github.com/webkubor) | https://github.com/webkubor/dsh-bloom-theme | Not recorded | `src/app/globals.css`, `src/lib/theme.ts`; also thanked in the READMEs |
+| dsh-bloom-theme palettes “ripple” (天青) and “dawn” (粉霞, historical; retired in 0.3.43), by [@webkubor](https://github.com/webkubor) | https://github.com/webkubor/dsh-bloom-theme | Not recorded | Historical palettes preserved in acknowledgement only (`0.3.43` streamlined themes to Nord & Paper and Dusk & Mist) |
 | pebrel “Paper / Nord” (北欧纸墨) | https://github.com/Kuddev/pebrel | Not recorded | `src/app/globals.css`, `src/lib/theme.ts` |
-| dsh “海与墨” appearance, and light / dark / system mode as in dsh `ui-theme` `theme-settings.ts` | No URL recorded | Not recorded | `src/lib/theme.ts`, `src/app/globals.css` (including `--dsh-*` tokens) |
+| dsh “海与墨” appearance (historical; retired in 0.3.43), and light / dark / system mode as in dsh `ui-theme` `theme-settings.ts` | No URL recorded | Not recorded | `src/lib/theme.ts`, `src/app/globals.css` (including `--dsh-*` tokens) |
 | deepseek-harness launch token and browser-auth design | No URL recorded | Not recorded | `src/lib/web-launch-token.ts`, `src/lib/web-auth.ts` (and the shared cookie helpers in `scripts/web-auth-protocol.mjs`, `scripts/web-auth-constants.mjs`, `src/lib/web-auth-shared.ts`) — comments say the design is adapted from that project’s launch token and browser-auth |
 | dsh-remote mobile layout (same author, per comment) | No URL recorded | Not recorded | `src/lib/remote/assets.json` (injected CSS/JS used by `src/lib/remote/mobile-proxy.ts`) — comments say values and several layout rules follow dsh-remote’s mobile adaptation for DSH, then adjust for PiWeb |
 | Pi terminal `@` file completion (`@earendil-works/pi-tui` `CombinedAutocompleteProvider.getFuzzyFileSuggestions` and `extractAtPrefix`) | https://github.com/earendil-works/pi | MIT (bundled SDK) | `src/lib/workspace-index.ts`, with documented differences in `tests/mention-parity.test.ts` |
@@ -48,4 +50,4 @@ The official pi terminal is also cited in comments as the behavior to match for 
 
 ## Thanks
 
-Thanks to [@webkubor](https://github.com/webkubor) for the Ripple and Dawn palettes, and to the authors and contributors of the projects listed above.
+Thanks to [@webkubor](https://github.com/webkubor) for the historical Ripple and Dawn palettes, and to the authors and contributors of the projects listed above.

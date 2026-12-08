@@ -964,6 +964,8 @@ export function AppShell() {
 		[state.tools],
 	);
 	const [panelRefreshKey, setPanelRefreshKey] = useState(0);
+	const [promptsReloadSeq, setPromptsReloadSeq] = useState(0);
+	const bumpGitRefresh = useCallback(() => setPanelRefreshKey((k) => k + 1), []);
 	const prevMutatingRef = useRef(mutatingDone);
 	const prevStreamingRef = useRef(isStreaming);
 	useEffect(() => {
@@ -1013,6 +1015,7 @@ export function AppShell() {
 	// ---------- 项目生长 ----------
 	const viewerCwd = currentPath ? snapshot?.cwd || currentSession?.cwd || "" : panelCwd;
 	const viewer = useFileViewer({ sessionPath: currentPath, cwd: viewerCwd });
+	const { open: viewerOpen, openStatic: viewerOpenStatic } = viewer;
 	const growth = useGrowth({
 		cwd: panelCwd,
 		sessionPath: currentPath,
@@ -1022,11 +1025,33 @@ export function AppShell() {
 		watchRounds: Boolean(currentPath),
 		connected: state.connected,
 	});
-	const openFileNode = useCallback((node: TreeNode) => viewer.open(node.path, { from: node.from, lazy: node.lazy, kind: node.kind }), [viewer]);
+	const openFileNode = useCallback((node: TreeNode) => viewerOpen(node.path, { from: node.from, lazy: node.lazy, kind: node.kind }), [viewerOpen]);
 	// 正文行内代码里的路径走页内查看器；工具行上那个按钮仍然是本机编辑器（openInEditor）
-	const openPathInViewer = useCallback((filePath: string) => viewer.open(filePath), [viewer.open]);
+	const openPathInViewer = useCallback((filePath: string) => viewerOpen(filePath), [viewerOpen]);
 	/** 输入框里还没发出去的附件：不在工作区内，走 upload 预览分支 */
-	const previewUploadInViewer = useCallback((filePath: string) => viewer.open(filePath, { kind: "upload" }), [viewer.open]);
+	const previewUploadInViewer = useCallback((filePath: string) => viewerOpen(filePath, { kind: "upload" }), [viewerOpen]);
+	const openTemplateInViewer = useCallback(
+		(path: string, content: string, sourceCwd?: string, editable?: boolean) =>
+			viewerOpenStatic(path, content, path, sourceCwd, editable ? { editableTemplate: true } : undefined),
+		[viewerOpenStatic],
+	);
+	const openGitDiffInViewer = useCallback((target: { path: string; from?: string; mode: "worktree" | "staged" | "untracked" | "commit"; hash?: string; label?: string }) => {
+		viewerOpen(target.path, {
+			...(target.from ? { from: target.from } : {}),
+			git: {
+				mode: target.mode,
+				...(target.hash ? { hash: target.hash } : {}),
+				...(target.label ? { label: target.label } : {}),
+			},
+		});
+	}, [viewerOpen]);
+	const bumpPromptsReload = useCallback(() => setPromptsReloadSeq((k) => k + 1), []);
+	const closeSettings = useCallback(() => {
+		setSettingsOpen(false);
+		// 模型配置可能在设置里被改动（API key / OAuth / 自定义 provider）：
+		// 关闭时刷新全局模型目录，否则输入卡/新会话页的模型菜单停留在旧目录。
+		void refreshModels();
+	}, [refreshModels]);
 	// 打开面板时落在最新轮:useGrowth 活在 AppShell 里、不随抽屉卸载,state 不会自己回到最新,
 	// 所以每次进入项目入口(或换了工作区)都显式选一次最新轮，并重置目录展开。
 	// 新轮次出现时不再自动跳——用户打开面板后停在哪一轮就是哪一轮。
@@ -1140,15 +1165,8 @@ export function AppShell() {
 					onJumpToChat={jumpToChat}
 					onError={setError}
 					onOpenFile={openInEditor}
-					onOpenGitDiff={(target) => viewer.open(target.path, {
-						...(target.from ? { from: target.from } : {}),
-						git: {
-							mode: target.mode,
-							...(target.hash ? { hash: target.hash } : {}),
-							...(target.label ? { label: target.label } : {}),
-						},
-					})}
-					onGitMutated={() => setPanelRefreshKey((k) => k + 1)}
+					onOpenGitDiff={openGitDiffInViewer}
+					onGitMutated={bumpGitRefresh}
 				/>
 			)}
 		</div>
@@ -1239,7 +1257,8 @@ export function AppShell() {
 						knownCwds={knownCwds}
 						defaultCwd={panelCwd}
 						getWorkspaceName={getWorkspaceName}
-						onOpenFileContent={(path, content, sourceCwd) => viewer.openStatic(path, content, path, sourceCwd)}
+						externalReloadSeq={promptsReloadSeq}
+						onOpenFileContent={openTemplateInViewer}
 					/>
 				 ) : !currentId ? (
 					<div className="flex min-h-0 flex-1 flex-col">
@@ -1279,6 +1298,8 @@ export function AppShell() {
 							heroModelLevels={heroModelLevels}
 							heroEffectiveThinking={heroEffectiveThinking}
 							onSelectHeroThinking={setHeroThinking}
+							gitRefreshKey={panelRefreshKey}
+							onBranchChanged={bumpGitRefresh}
 						/>
 						{/* 草稿阶段的错误行内显示 */}
 						{state.error && (
@@ -1402,6 +1423,8 @@ export function AppShell() {
 											onClearQueue={clearQueuePrompt}
 											onEditQueue={editQueuePrompt}
 											onSendQueueNow={sendQueueNowPrompt}
+											gitRefreshKey={panelRefreshKey}
+											onBranchChanged={bumpGitRefresh}
 										/>
 										<SessionStatsBar stats={snapshot?.stats ?? null} />
 										<ExtensionWidgets widgets={state.extensionWidgets} placement="belowEditor" className="mt-1" />
@@ -1455,7 +1478,8 @@ export function AppShell() {
 					onOpenContent={viewer.openStatic}
 					onReference={insertIntoComposer}
 					onOpenEditor={openInEditor}
-					onGitMutated={() => setPanelRefreshKey((k) => k + 1)}
+					onGitMutated={bumpGitRefresh}
+					onTemplateSaved={bumpPromptsReload}
 				/>
 			)}
 
@@ -1470,12 +1494,7 @@ export function AppShell() {
 				<SettingsPanel
 					open={settingsOpen}
 					onModelsChanged={refreshModelConfiguration}
-					onClose={() => {
-						setSettingsOpen(false);
-						// 模型配置可能在设置里被改动（API key / OAuth / 自定义 provider）：
-						// 关闭时刷新全局模型目录，否则输入卡/新会话页的模型菜单停留在旧目录。
-						void refreshModels();
-					}}
+					onClose={closeSettings}
 				/>
 			)}
 			<button
@@ -1548,6 +1567,8 @@ function Hero({
 	heroModelLevels,
 	heroEffectiveThinking,
 	onSelectHeroThinking,
+	gitRefreshKey,
+	onBranchChanged,
 }: {
 	draftStore: DraftStore;
 	draftKey: string;
@@ -1577,6 +1598,8 @@ function Hero({
 	heroModelLevels: string[];
 	heroEffectiveThinking: string;
 	onSelectHeroThinking: (level: string) => void;
+	gitRefreshKey?: number;
+	onBranchChanged?: () => void;
 }) {
 	const { t } = useI18n();
 	const [wsMenu, setWsMenu] = useState(false);
@@ -1761,6 +1784,8 @@ function Hero({
 					onAbort={() => {}}
 					onSelectModel={onSelectHeroModel}
 					onSelectLevel={onSelectHeroThinking}
+					gitRefreshKey={gitRefreshKey}
+					onBranchChanged={onBranchChanged}
 				/>
 			</div>
 		</div>

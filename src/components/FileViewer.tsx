@@ -28,7 +28,7 @@ import { highlightCode, languageForPath } from "@/lib/highlight";
 import { markdownDocumentImageUrl, resolveMarkdownDocumentPath } from "@/lib/chat/file-path";
 import { useDialog } from "@/hooks/useDialog";
 import { copyText } from "@/lib/clipboard";
-import { IconCopyOutline16, IconDownloadOutline16 } from "@/components/icons";
+import { IconCopyOutline16, IconDownloadOutline16, IconEditOutline16 } from "@/components/icons";
 import type { FilePreview } from "@/lib/files-service";
 
 type Mode = "diff" | "content" | "render";
@@ -303,6 +303,7 @@ export function FileViewer({
 	onReference,
 	onOpenEditor,
 	onGitMutated,
+	onTemplateSaved,
 }: {
 	state: ViewerState;
 	growth: GrowthApi;
@@ -313,10 +314,11 @@ export function FileViewer({
 	onCloseTab: (path: string) => void;
 	onOpen: (path: string, opts?: ViewerOpenOptions) => void;
 	onReplaceTab?: (fromPath: string, toPath: string, opts?: ViewerOpenOptions) => void;
-	onOpenContent?: (path: string, content: string, sourcePath?: string, sourceCwd?: string) => void;
+	onOpenContent?: (path: string, content: string, sourcePath?: string, sourceCwd?: string, opts?: { editableTemplate?: boolean }) => void;
 	onReference?: (path: string) => void;
 	onOpenEditor?: (path: string) => void;
 	onGitMutated?: () => void;
+	onTemplateSaved?: () => void;
 }) {
 	const { t } = useI18n();
 	const [refreshKey, setRefreshKey] = useState(0);
@@ -328,6 +330,11 @@ export function FileViewer({
 	const [folded, setFolded] = useState(true);
 	const [busyHunk, setBusyHunk] = useState<number | null>(null);
 	const [busyFileAction, setBusyFileAction] = useState(false);
+	const [templateEditing, setTemplateEditing] = useState(false);
+	const [templateSource, setTemplateSource] = useState("");
+	const [templateOriginal, setTemplateOriginal] = useState("");
+	const [templateSaving, setTemplateSaving] = useState(false);
+	const [templateError, setTemplateError] = useState<string | null>(null);
 	const [quickOpen, setQuickOpen] = useState(false);
 	const [quickSearch, setQuickSearch] = useState<{ query: string; key: number; replacePath?: string }>({ query: "", key: 0 });
 	const openQuickSearch = useCallback((query = "", replacePath?: string) => {
@@ -396,6 +403,8 @@ export function FileViewer({
 		setModeTouched(false);
 		setDirFallback(null);
 		setLinkError(null);
+		setTemplateEditing(false);
+		setTemplateError(null);
 	}, [state.active, activeTab?.git?.mode, activeTab?.git?.hash, cwd]);
 	useEffect(() => {
 		if (modeTouched || !activeTab) return;
@@ -873,6 +882,68 @@ export function FileViewer({
 		}
 	}, [activeTab, busyFileAction, busyHunk, cwd, onGitMutated, onOpen, t.gitStagedDiff, t.gitUntracked, t.gitWorktreeDiff, t.viewerLoadFailed]);
 
+	const currentLoaded = loaded?.key === contentKey ? loaded : null;
+	const isEditableTemplate = Boolean(activeTab?.editableTemplate && currentLoaded?.content !== null && !currentLoaded?.error);
+
+	const beginTemplateEdit = useCallback(() => {
+		if (!activeTab?.editableTemplate || !currentLoaded || currentLoaded.content === null) return;
+		const content = currentLoaded.content;
+		setTemplateOriginal(content);
+		setTemplateSource(content);
+		setTemplateError(null);
+		setTemplateEditing(true);
+	}, [activeTab?.editableTemplate, currentLoaded]);
+
+	const saveTemplateEdit = useCallback(async () => {
+		if (!activeTab || templateSaving) return;
+		if (!templateSource.trim()) {
+			setTemplateError(t.promptTemplatesBodyRequired);
+			return;
+		}
+		setTemplateSaving(true);
+		setTemplateError(null);
+		try {
+			const response = await fetch("/api/prompt-templates", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "update",
+					cwd: activeTab.sourceCwd || cwd,
+					filePath: activeTab.path,
+					content: templateSource,
+					expectedOriginal: templateOriginal,
+				}),
+			});
+			const payload = await response.json();
+			if (!response.ok || !payload.success) {
+				setTemplateError(payload.errorCode === "TEMPLATE_CHANGED" ? t.promptTemplatesConflictChanged : payload.error || t.toastError);
+				return;
+			}
+			setLoaded((prev) => (prev && prev.key === contentKey ? { ...prev, content: templateSource } : prev));
+			if (onOpenContent) {
+				onOpenContent(activeTab.path, templateSource, activeTab.sourcePath ?? activeTab.path, activeTab.sourceCwd, { editableTemplate: true });
+			}
+			setTemplateEditing(false);
+			onTemplateSaved?.();
+		} catch (error) {
+			setTemplateError(error instanceof Error ? error.message : t.toastError);
+		} finally {
+			setTemplateSaving(false);
+		}
+	}, [
+		activeTab,
+		contentKey,
+		cwd,
+		onOpenContent,
+		onTemplateSaved,
+		t.promptTemplatesBodyRequired,
+		t.promptTemplatesConflictChanged,
+		t.toastError,
+		templateOriginal,
+		templateSaving,
+		templateSource,
+	]);
+
 	if (!state.open) return null;
 
 	const isUpload = activeTab?.kind === "upload";
@@ -885,7 +956,6 @@ export function FileViewer({
 		setReveal({ path: dir, key: Date.now() });
 		onSelectTab(null);
 	};
-	const currentLoaded = loaded?.key === contentKey ? loaded : null;
 	const roundName = growth.selected ? (growth.selected.n ? t.growthRoundLabel.replace("{n}", String(growth.selected.n)) : t.growthKindUser) : "";
 	const gitBadgeText = activeTab?.git
 		? (activeTab.git.label ?? (activeTab.git.mode === "staged" ? t.gitStagedDiff : activeTab.git.mode === "untracked" ? t.gitUntracked : activeTab.git.mode === "commit" ? (activeTab.git.hash ?? t.gitCommitMode) : t.gitWorktreeDiff))
@@ -1077,7 +1147,7 @@ export function FileViewer({
 									))}
 								</span>
 							)}
-							{!isDir && (activeTab.lazy || isUpload) && !activeTab.git && isMarkdown && (
+							{!isDir && (activeTab.lazy || isUpload) && !activeTab.git && isMarkdown && !templateEditing && (
 								<span className="pw-seg" role="radiogroup">
 									{(["content", "render"] as Mode[]).map((m) => (
 										<button key={m} type="button" role="radio" aria-checked={mode === m} data-active={mode === m} onClick={() => { setModeTouched(true); setMode(m); }}>
@@ -1085,6 +1155,37 @@ export function FileViewer({
 										</button>
 									))}
 								</span>
+							)}
+							{isEditableTemplate && !templateEditing && (
+								<button
+									type="button"
+									className="pw-chip inline-flex items-center gap-1"
+									onClick={beginTemplateEdit}
+								>
+									<IconEditOutline16 size={12} />
+									{t.promptTemplatesEdit}
+								</button>
+							)}
+							{templateEditing && (
+								<div className="flex items-center gap-1.5">
+									<button
+										type="button"
+										disabled={templateSaving}
+										onClick={() => { setTemplateEditing(false); setTemplateError(null); }}
+										className="pw-chip"
+									>
+										{t.cancel}
+									</button>
+									<button
+										type="button"
+										disabled={templateSaving}
+										onClick={() => void saveTemplateEdit()}
+										className="pw-chip"
+										data-active="true"
+									>
+										{templateSaving ? t.promptTemplatesSaving : t.promptTemplatesSave}
+									</button>
+								</div>
 							)}
 							{isDiffMode && !isDir && (
 								<>
@@ -1220,6 +1321,31 @@ export function FileViewer({
 								initialChange
 								scale={zoom}
 							/>
+						) : templateEditing ? (
+							<div
+								className="flex min-h-0 flex-1 flex-col"
+								onKeyDown={(event) => {
+									if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+										event.preventDefault();
+										void saveTemplateEdit();
+									}
+								}}
+							>
+								{templateError && (
+									<div role="alert" className="pw-viewer-notice" style={{ color: "var(--dsw-danger)" }}>
+										{templateError}
+									</div>
+								)}
+								<textarea
+									value={templateSource}
+									disabled={templateSaving}
+									onChange={(event) => setTemplateSource(event.target.value)}
+									aria-label={t.promptTemplatesSourceLabel}
+									autoFocus
+									className="min-h-0 w-full flex-1 resize-none bg-transparent px-6 py-4 leading-relaxed outline-none"
+									style={{ fontSize: "var(--dsh-ui-font-sm)", fontFamily: "var(--font-mono)", color: "var(--dsw-label-primary)" }}
+								/>
+							</div>
 						) : mode === "render" && currentLoaded.content !== null && markdownActions ? (
 							<div
 								className="min-h-0 flex-1 overflow-auto px-6 py-4"

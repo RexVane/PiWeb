@@ -36,31 +36,35 @@ It bundles the official `@earendil-works/pi-*` SDK and shares your existing pi s
 
 ## Features
 
-- **Chat and context** — Stream Markdown, reasoning, and tool calls. Upload files or images via the composer **`+`** button, drag-and-drop, or paste; jump through the conversation outline; steer or queue messages during a run; and inspect token usage in the context meter.
-- **Workspaces and sessions** — Organize sessions by project folder. Rename, branch, archive, restore drafts, and export sessions as JSONL or HTML.
+- **Chat, Markdown, and images** — Stream reasoning, tool calls, Markdown, offline **KaTeX** math (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`, ```` ```math ````), and lazy strict **Mermaid** diagrams (with Diagram/Source toggle and zoom lightbox). Use the composer **`+`** menu, drag-and-drop, or paste to upload files/images or attach **folder references** via the native/built-in directory picker; switch local or remote-tracking branches from the inline **Git branch selector**; send, copy, and inline-edit/resend standalone image or skill+image turns; navigate via the **day-grouped outline timeline**; steer or queue messages with inline queue editing; and inspect turn duration/tokens and context usage.
+- **Workspaces and sessions** — Organize sessions by project folder. Create, rename, branch/fork, pin, archive, restore drafts, and export sessions as JSONL or HTML (redacted by default).
 - **Session import** — Search and import local history from Claude Code, Codex, OpenCode, Grok, ZCode, dsh, Kimi Code, WorkBuddy, Antigravity, Antigravity CLI, Qwen Code, and Cursor. PiWeb reads the original files in place.
-- **Files and changes** — Inspect changes by round in the project growth tree, including `SKILL.md` reads and calls inside codemode. Open source, rendered Markdown, and unified or side-by-side diffs, and quote selected lines in chat.
-- **Models, skills, and extensions** — Configure providers, use Pi's MCP tools, and manage Pi packages. [Install packages through Pi](docs/resources.md); native interactions and JSON UI use the built-in web interface.
-- **Context inspector** — Explore context allocation in an interactive treemap (**Map view**) or 400-cell waffle grid (**List view**) across five semantic groups (`System prompt`, `Tools`, `Files`, `Tool results`, `Conversation`), inspect prompt cache hit rates, remaining-request estimates, and session trends, drill down into item details, and edit the model **Context window** capacity (`200K`/`1M`) inline.
-- **Mobile access and languages** — Scan the QR code in **Settings → Remote access**, and customize Appearance (theme palettes + Light/Dark/System) and Font size (UI and chat) in General settings. The UI is available in English, Simplified Chinese, Traditional Chinese, Japanese, and Russian.
+- **Files, diffs, and growth tree** — Inspect changes by round in the project growth tree, including `SKILL.md` reads and calls inside codemode. Open source with syntax highlighting, rendered Markdown (resolving bare filenames across the workspace index), **standalone zoom controls** (`- / 100% / +`), unified or side-by-side diffs with hunk staging, line citations into chat, and Git pull/push/commit actions.
+- **Models, skills, extensions, and prompt templates** — Configure built-in/custom providers (with endpoint capability discovery and thinking-level probing), use Pi's MCP tools, and manage **Global / Project** packages, skills, and **Prompt templates** (in-page `.md` creation, multi-file drag-and-drop or paste Markdown import, one-click copy and `.md` export, **inline Markdown editing inside the file viewer**, toggling, and Trash removal). [Install packages through Pi](docs/resources.md); native interactions and JSON UI use the built-in web interface.
+- **Context inspector** — Explore context allocation in an interactive treemap (**Map view**) or 400-cell waffle grid (**List view**) across five semantic groups (`System prompt`, `Tools`, `Files`, `Tool results`, `Conversation`), inspect prompt cache hit rates and remaining-request estimates, drill down into item details, and edit the model **Context window** capacity (`200K`/`1M`) inline.
+- **Mobile access, themes, and languages** — Scan the QR code in **Settings → Remote access**, and customize Appearance (**Nord & Paper** and **Dusk & Mist** palettes + Light/Dark/System) and Font size (UI and chat) in General settings. The UI is available in Simplified Chinese, Traditional Chinese, English, Japanese, and Russian.
 
 <details>
 <summary>More screenshots (desktop and mobile)</summary>
 
-The screenshots use the English interface and sample data from an earlier version.
+Screenshots show the Simplified Chinese interface with sample workspaces and data.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="Desktop project files" /><br /><strong>Project files</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="Desktop split diff" /><br /><strong>Side-by-side diff</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="Desktop project files and growth tree" /><br /><strong>Project files &amp; growth tree</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="Desktop split diff and FileViewer zoom" /><br /><strong>Side-by-side diff &amp; zoom</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="Desktop session import" /><br /><strong>Session import</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="Desktop model provider picker" /><br /><strong>Model providers</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="Desktop context usage breakdown" /><br /><strong>Context usage</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="Desktop context inspector treemap" /><br /><strong>Context inspector</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="Desktop skills workspace" /><br /><strong>Skills</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="Desktop prompt templates workspace" /><br /><strong>Prompt templates</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="Desktop Dusk &amp; Mist theme and inline Markdown viewer" /><br /><strong>Dusk &amp; Mist theme</strong></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><img src="assets/readme-mobile.jpg" width="50%" alt="Mobile conversation" /><br /><strong>Mobile chat</strong></td>
@@ -74,8 +78,8 @@ The screenshots use the English interface and sample data from an earlier versio
     <td width="50%"><img src="assets/readme-mobile-models.jpg" alt="Mobile model provider picker" /><br /><strong>Providers</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="Mobile context usage breakdown" /><br /><strong>Context usage</strong></td>
-    <td></td>
+    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="Mobile context inspector" /><br /><strong>Mobile context inspector</strong></td>
+    <td width="50%"><img src="assets/readme-mobile-prompts.jpg" alt="Mobile prompt templates" /><br /><strong>Mobile prompt templates</strong></td>
   </tr>
 </table>
 
@@ -236,7 +240,7 @@ These default to off or to a loose cap and do not change historical behavior unt
 
 #### Test, CI, and internal variables
 
-Do not use these in a deployment. `CI`, `PIWEB_COVERAGE`, `PIWEB_COVERAGE_REPORT_DIR`, `PIWEB_TEST_REPORT`, `PIWEB_TEST_TUNNEL`, and `PIWEB_LINT_SKIP_INSTALL` are for tests and CI only.
+Do not use these in a deployment. `CI`, `VITEST`, `PIWEB_COVERAGE`, `PIWEB_COVERAGE_REPORT_DIR`, `PIWEB_TEST_REPORT`, `PIWEB_TEST_TUNNEL`, `PIWEB_TEST_TUNNEL_DIR`, `PIWEB_LARGE_WORKSPACE_TESTS`, and `PIWEB_LINT_SKIP_INSTALL` are for tests and CI only.
 
 The launcher, locks, and tests also inject: `PI_WEB_LAUNCH_TOKEN` (one-time local login token, regenerated each start), `PI_WEB_LISTEN_HOST` (actual bound host mirrored into the child), `PIWEB_PORT` (actual port mirrored into the child), `PIWEB_HTTP_GUARD`, `PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`, `PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`, `PIWEB_PROCESS_LOCK_TRACKED`, `PIWEB_PROXY_SOURCE`, `PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`, `PIWEB_MANAGED_NODE_USE_ENV_PROXY`, `PIWEB_MANAGED_NO_PROXY`, `PIWEB_RESTART_SUPPORTED`, `PIWEB_DEFERRED_UPDATE_ERROR`, `PIWEB_DEV_ASSET_ID`, `PIWEB_DISABLE_GRACEFUL_SHUTDOWN`, `PIWEB_DEBUG_PROMPT`, and `PIWEB_BROWSER_URL` (temporary URL when opening the host browser on Windows). `PYTHONUTF8` / `PYTHONIOENCODING`, `NODE_OPTIONS`, `NEXT_PHASE`, `NEXT_RUNTIME`, and `NEXT_TELEMETRY_DISABLED` are process or Next.js conventions (build scripts disable Next telemetry).
 
@@ -256,7 +260,7 @@ PiWeb does not replace a separately installed `pi` CLI. They **share the same ag
 - [Environment reference](docs/operations/environment.md)
 - [Data, privacy and retention](docs/operations/data-and-privacy.md)
 - [Release, downgrade and rollback](docs/operations/release-and-rollback.md)
-- [Latest release notes (0.3.43)](docs/releases/0.3.43.md)
+- [Latest release notes (0.3.44)](docs/releases/0.3.44.md)
 - [Extension web UI](docs/extension-web-ui.md) and [extension examples](examples/piweb-extensions/README.md)
 - Documentation index: [docs/README.md](docs/README.md)
 
@@ -266,7 +270,7 @@ Issues and pull requests are welcome at [github.com/RexVane/PiWeb](https://githu
 
 ## Acknowledgements
 
-Thanks to [@webkubor](https://github.com/webkubor) for the Ripple and Dawn palettes. Credits for upstream projects and referenced work are in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md). Dependency licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Credits for upstream projects, themes (including [@webkubor](https://github.com/webkubor)'s historical Ripple and Dawn palettes), and referenced work are in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md). Dependency licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## License
 

@@ -32,6 +32,13 @@ function stubIndex(files: string[] = FILES, extra: { source?: "git" | "disk"; tr
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
+			if (url.startsWith("/api/git?") && url.includes("branches=1")) {
+				return {
+					ok: true,
+					status: 200,
+					json: async () => ({ success: true, data: { available: true, isRepo: false, root: null, current: null, detached: false, local: [], remote: [] } }),
+				};
+			}
 			calls.push(url);
 			return {
 				ok: true,

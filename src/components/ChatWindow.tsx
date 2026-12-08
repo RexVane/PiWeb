@@ -42,9 +42,9 @@ import {
 import { DiffView, type DiffLine, parseUnifiedDiff } from "@/components/DiffView";
 import { ErrorToast } from "@/components/ErrorToast";
 import { languageForPath } from "@/lib/highlight";
-import { parseExpandedSkill } from "@/lib/chat/skill-expansion";
+import { parseExpandedSkill, promptTitleText } from "@/lib/chat/skill-expansion";
 import { isCancelledTool } from "@/lib/chat/cancellation";
-import { copyText } from "@/lib/clipboard";
+import { copyImage, copyText, type CopyableImage } from "@/lib/clipboard";
 import { OutlineRail } from "@/components/OutlineRail";
 import { PiMark } from "@/components/PiMark";
 import { PreviewImage } from "@/components/PreviewImage";
@@ -139,7 +139,7 @@ const useWindowLayoutEffect = typeof window === "undefined" ? useEffect : useLay
 
 type TurnUsage = TrajTokens & { cost?: { total?: number } };
 
-function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: number; usage?: TurnUsage; provider?: string; model?: string; t: Dict }) {
+function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs?: number; usage?: TurnUsage; provider?: string; model?: string; t: Dict }) {
 	const [open, setOpen] = useState(false);
 	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
@@ -211,6 +211,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 	const cacheReported = cacheRead > 0 || (usage?.cacheWrite ?? 0) > 0;
 	const modelLabel = provider && model ? (model.startsWith(`${provider}/`) ? model : `${provider}/${model}`) : model || provider || "";
 	const exactTokens = (n: number) => `${Math.round(n).toLocaleString("en-US")} tok`;
+	if (durationMs === undefined && !hasUsage && !modelLabel) return null;
+	const pillLabel = durationMs !== undefined
+		? t.turnRanFor.replace("{duration}", formatRunDuration(durationMs, t))
+		: hasUsage
+			? exactTokens(totalTokens)
+			: modelLabel;
 	return (
 		<div ref={ref} className="relative">
 			<button
@@ -223,8 +229,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 			>
-				<IconClockOutline16 size={13} style={{ flex: "none" }} />
-				<span style={{ whiteSpace: "nowrap" }}>{t.turnRanFor.replace("{duration}", formatRunDuration(durationMs, t))}</span>
+				{durationMs !== undefined ? (
+					<IconClockOutline16 size={13} style={{ flex: "none" }} />
+				) : (
+					<IconDatabaseOutline16 size={13} style={{ flex: "none" }} />
+				)}
+				<span style={{ whiteSpace: "nowrap" }}>{pillLabel}</span>
 			</button>
 			{open && typeof document !== "undefined" && createPortal(
 				<div
@@ -272,12 +282,12 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 										<span className="whitespace-nowrap">{exactTokens(outTokens)}</span>
 									</div>
 								</>
-							) : (
+							) : durationMs !== undefined ? (
 								<div className="flex items-center justify-between gap-4">
 									<span style={{ color: "var(--dsw-label-tertiary)" }}>{t.duration}</span>
 									<span className="whitespace-nowrap">{formatRunDuration(durationMs, t)}</span>
 								</div>
-							)}
+							) : null}
 						</div>
 					</div>
 				</div>,
@@ -289,6 +299,7 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs: n
 
 function MessageActions({
 	text,
+	image,
 	onFork,
 	onEdit,
 	durationMs,
@@ -299,6 +310,8 @@ function MessageActions({
 	clockStart = false,
 }: {
 	text: string;
+	/** 纯图片消息没有文字可复制时，点复制按钮改为把图片写入剪贴板 */
+	image?: CopyableImage;
 	onFork?: () => void | Promise<unknown>;
 	/** 用户消息：原地编辑后重新发送（模型从这条消息重新回答） */
 	onEdit?: () => void;
@@ -316,28 +329,35 @@ function MessageActions({
 	const [copyFailed, setCopyFailed] = useState(false);
 	const [forking, setForking] = useState(false);
 	const { t } = useI18n();
+	const hasCopyText = text.trim().length > 0;
+	const canCopy = hasCopyText || Boolean(image);
+	const hasMeta = durationMs !== undefined || Boolean(usage) || Boolean(provider) || Boolean(model);
 	const clock = time === undefined ? null : (
 		<span className={`msg-clock ${clockStart ? "msg-clock-start" : ""}`} style={{ whiteSpace: "nowrap" }} suppressHydrationWarning>
 			{formatMessageClock(time, t)}
 		</span>
 	);
+	if (!canCopy && !onEdit && !onFork && !hasMeta && !clock) return null;
 	return (
 		<div className="msg-actions">
 			{clockStart && clock}
-			<button
-				className="icon-btn"
-				title={copyFailed ? t.copyFailed : t.copy}
-				aria-label={t.copy}
-				onClick={() => {
-					void copyText(text).then((ok) => {
-						setCopied(ok);
-						setCopyFailed(!ok);
-						setTimeout(() => { setCopied(false); setCopyFailed(false); }, 1200);
-					});
-				}}
-			>
-				{copied ? <IconCheckOutline14 size={14} /> : <IconCopyOutline16 size={14} />}
-			</button>
+			{canCopy && (
+				<button
+					className="icon-btn"
+					title={copyFailed ? t.copyFailed : t.copy}
+					aria-label={t.copy}
+					onClick={() => {
+						const action = hasCopyText ? copyText(text) : copyImage(image!);
+						void action.then((ok) => {
+							setCopied(ok);
+							setCopyFailed(!ok);
+							setTimeout(() => { setCopied(false); setCopyFailed(false); }, 1200);
+						});
+					}}
+				>
+					{copied ? <IconCheckOutline14 size={14} /> : <IconCopyOutline16 size={14} />}
+				</button>
+			)}
 			{copyFailed && <span role="alert" style={{ fontSize: 11, color: "var(--dsw-danger)" }}>{t.copyFailed}</span>}
 			{onEdit && (
 				<button className="icon-btn" title={t.editMessage} aria-label={t.editMessage} onClick={onEdit}>
@@ -363,7 +383,7 @@ function MessageActions({
 					</span>
 				</button>
 			)}
-			{durationMs !== undefined && <TurnMetaPill durationMs={durationMs} usage={usage} provider={provider} model={model} t={t} />}
+			{hasMeta && <TurnMetaPill durationMs={durationMs} usage={usage} provider={provider} model={model} t={t} />}
 			{!clockStart && clock}
 		</div>
 	);
@@ -1448,6 +1468,7 @@ const FinalAnswer = memo(function FinalAnswer({
 	onFork,
 	showActions,
 	turnStartMs,
+	turnDurationMs,
 	turnUsage,
 	turnProvider,
 	turnModel,
@@ -1459,6 +1480,7 @@ const FinalAnswer = memo(function FinalAnswer({
 	onFork?: (entryId: string) => void;
 	showActions: boolean;
 	turnStartMs?: number;
+	turnDurationMs?: number;
 	turnUsage?: TurnUsage;
 	turnProvider?: string;
 	turnModel?: string;
@@ -1472,7 +1494,11 @@ const FinalAnswer = memo(function FinalAnswer({
 		.filter((c): c is { type: "text"; text: string } => c.type === "text")
 		.map((c) => c.text)
 		.join("");
+	const trimmedText = textAll.trim();
 	const images = message.content.filter((c) => c.type === "image");
+	const durationMs = (message.endedAt ?? message.timestamp) != null && turnStartMs != null
+		? Math.max(0, (message.endedAt ?? message.timestamp)! - turnStartMs)
+		: (turnDurationMs ?? message.durationMs);
 	return (
 		<div className="group w-full" style={{ marginTop: hasProcessAbove ? 12 : 14 }} data-role="assistant">
 			{message.content.map((c, i) => {
@@ -1483,9 +1509,10 @@ const FinalAnswer = memo(function FinalAnswer({
 			{showActions && (
 				<div>
 					<MessageActions
-						text={textAll.trim()}
+						text={trimmedText}
+						image={!trimmedText ? images[0] : undefined}
 						onFork={message.id && onFork ? () => onFork(message.id!) : undefined}
-						durationMs={(message.endedAt ?? message.timestamp) != null && turnStartMs != null ? Math.max(0, (message.endedAt ?? message.timestamp)! - turnStartMs) : undefined}
+						durationMs={durationMs}
 						usage={turnUsage ?? message.usage}
 						provider={turnProvider ?? message.provider}
 						model={turnModel ?? message.model}
@@ -1534,10 +1561,10 @@ function userTextOf(message: WebMessage): string {
 }
 
 /** 用户附带的图片；正常消息与技能消息共用一套排版（靠右、圆角、细描边） */
-function UserImages({ images }: { images: Array<{ type: "image"; data: string; mimeType: string; url?: string }> }) {
+function UserImages({ images, hasBubbleBelow = true }: { images: Array<{ type: "image"; data: string; mimeType: string; url?: string }>; hasBubbleBelow?: boolean }) {
 	if (!images.length) return null;
 	return (
-		<div className="mb-2 flex max-w-[85%] flex-wrap justify-end gap-2 self-end">
+		<div className={`${hasBubbleBelow ? "mb-2 " : ""}flex max-w-[85%] flex-wrap justify-end gap-2 self-end`}>
 			{images.map((image, index) => (
 				<PreviewImage
 					key={index}
@@ -1553,15 +1580,34 @@ function UserImages({ images }: { images: Array<{ type: "image"; data: string; m
 }
 
 /** 行级 memo：流式期间只有最后一条消息变化，历史行全部跳过重渲染 */
-const UserMessage = memo(function UserMessage({ message, onEditMessage }: { message: WebMessage; onEditMessage?: (entryId: string, text: string) => void }) {
+const UserMessage = memo(function UserMessage({
+	message,
+	onEditMessage,
+	hideTextBubble = false,
+	editInitialText,
+}: {
+	message: WebMessage;
+	onEditMessage?: (entryId: string, text: string) => void;
+	/** 技能展开消息附带图片时，正文已在过程区渲染成 SkillStep，气泡不重复展示，仅保留图片与操作栏 */
+	hideTextBubble?: boolean;
+	/** 点开编辑框时的初始文本（例如把展开后的 <skill> 还原回 /skill:name 参数） */
+	editInitialText?: string;
+}) {
 	const { t } = useI18n();
 	const text = userTextOf(message);
+	const trimmedText = text.trim();
+	const hasVisibleText = !hideTextBubble && trimmedText.length > 0;
 	const images = message.content.filter((content) => content.type === "image");
+	const hasImages = images.length > 0;
+	const initialDraft = editInitialText ?? (hasVisibleText ? text : "");
 	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState(text);
+	const [draft, setDraft] = useState(initialDraft);
 	const editRef = useRef<HTMLTextAreaElement>(null);
 	const composingRef = useRef(false);
 	const sizedFor = useRef({ value: "", width: -1 });
+	useEffect(() => {
+		setEditing(false);
+	}, [message.id]);
 	const autoSize = useCallback(() => {
 		const ta = editRef.current;
 		if (!ta) return;
@@ -1578,18 +1624,19 @@ const UserMessage = memo(function UserMessage({ message, onEditMessage }: { mess
 		}
 		autoSize();
 	}, [editing, draft, autoSize]);
-	const canEdit = Boolean(onEditMessage && message.id && text);
+	const canEdit = Boolean(onEditMessage && message.id && (hasVisibleText || hasImages));
 	if (editing) {
 		return (
 			<div className="group mt-7 flex w-full flex-col items-end first:mt-0" data-role="user" data-message-id={message.id}>
 				{/* 编辑只改文字，图片由服务端从原消息里带进重发；照样显示，免得以为图被丢了 */}
-				<UserImages images={images} />
+				<UserImages images={images} hasBubbleBelow />
 				<div className="msg-user-bubble w-full">
 					<textarea
 						ref={editRef}
 						className="w-full resize-none bg-transparent outline-none"
 						style={{ minHeight: 68, maxHeight: 336, font: "inherit", color: "inherit" }}
 						value={draft}
+						placeholder={t.inputPlaceholder}
 						aria-label={t.editMessage}
 						autoFocus
 						onChange={(e) => {
@@ -1613,7 +1660,7 @@ const UserMessage = memo(function UserMessage({ message, onEditMessage }: { mess
 						type="button"
 						className="btn-primary-white"
 						style={{ height: 26, padding: "0 12px", fontSize: 12 }}
-						disabled={!draft.trim()}
+						disabled={!draft.trim() && !hasImages}
 						onClick={submit}
 					>
 						{t.sendEdit}
@@ -1625,25 +1672,26 @@ const UserMessage = memo(function UserMessage({ message, onEditMessage }: { mess
 	function submit() {
 		const next = draft.trim();
 		// 内容没改也允许重发：这个入口叫「取回编辑」，用户往往是想在同一位置重跑一遍，
-		// 「内容没变」不等于「意图没变」。空内容仍然拦住（发空消息没有意义）。
-		if (!next || !onEditMessage || !message.id) return;
+		// 「内容没变」不等于「意图没变」。无图时仍拦住空内容；带图消息允许补文字、删文字或原样重发图片。
+		if ((!next && !hasImages) || !onEditMessage || !message.id) return;
 		setEditing(false);
 		onEditMessage(message.id, next);
 	}
 	return (
 		// 回合边界：用户消息前留 28px（比回合内 8px 大得多），长对话里一眼找到“这一轮从哪开始”
 		<div className="group mt-7 flex w-full flex-col items-end first:mt-0" data-role="user" data-message-id={message.id}>
-			<UserImages images={images} />
+			<UserImages images={images} hasBubbleBelow={hasVisibleText} />
 			{/* 用户消息也走 Markdown：贴进来的代码块/列表不再是一坨纯文本。
-			    技能展开的消息不会走到这里（在回合层被识别成技能步骤，见 TurnBlockView）。 */}
-			{text && <div className="msg-user-bubble"><Markdown text={text} /></div>}
-			{/* 用户消息：复制 + 原地编辑重发（编辑后模型从这条消息重新回答）；时钟在图标左侧（dsh clock=start） */}
-			{text && (
+			    技能展开的消息不会在这里出文字气泡（在回合层被识别成技能步骤，见 TurnBlockView）。 */}
+			{hasVisibleText && <div className="msg-user-bubble"><Markdown text={text} /></div>}
+			{/* 用户消息：时钟 + 复制（文字或纯图）+ 原地编辑重发（编辑后模型从这条消息重新回答） */}
+			{(hasVisibleText || hasImages) && (
 				<MessageActions
-					text={text}
+					text={hasVisibleText ? text : ""}
+					image={!hasVisibleText ? images[0] : undefined}
 					clockStart={message.timestamp !== undefined}
 					time={message.timestamp}
-					onEdit={canEdit ? () => { setDraft(text); setEditing(true); } : undefined}
+					onEdit={canEdit ? () => { setDraft(initialDraft); setEditing(true); } : undefined}
 				/>
 			)}
 		</div>
@@ -1694,12 +1742,12 @@ function buildTurns(messages: WebMessage[]): Turn[] {
 	return out;
 }
 
-/** 回合的最终回答：有正文、没有工具调用、且不是中途状态（toolUse / pending / error / aborted） */
+/** 回合的最终回答：有正文或图片输出、没有工具调用、且不是中途状态（toolUse / pending / error / aborted） */
 function isFinalAnswer(m: WebMessage): boolean {
-	const hasText = m.content.some((c) => c.type === "text" && c.text.trim());
+	const hasOutput = m.content.some((c) => (c.type === "text" && c.text.trim()) || c.type === "image");
 	const hasTool = m.content.some((c) => c.type === "toolCall");
 	const sr = m.stopReason ?? "stop";
-	return hasText && !hasTool && sr !== "toolUse" && sr !== "pending" && sr !== "error" && sr !== "aborted";
+	return hasOutput && !hasTool && sr !== "toolUse" && sr !== "pending" && sr !== "error" && sr !== "aborted";
 }
 
 function TurnBlockView({
@@ -1843,11 +1891,19 @@ function TurnBlockView({
 
 	const turnUsage = sumTurnUsage(messages, assistants);
 	const lastModelMsg = [...assistants].reverse().map((k) => messages[k]).find((m) => m?.model || m?.provider);
+	const userHasImages = Boolean(user?.content.some((c) => c.type === "image"));
 
 	return (
 		<>
 			{user && !skill && <UserMessage message={user} onEditMessage={onEditMessage} />}
-			{skill && <UserImages images={user?.content.filter((c) => c.type === "image") ?? []} />}
+			{user && skill && userHasImages && (
+				<UserMessage
+					message={user}
+					onEditMessage={onEditMessage}
+					hideTextBubble
+					editInitialText={promptTitleText(userTextOf(user))}
+				/>
+			)}
 			{showProcess && (
 				<div className="pw-turn" data-collapsed={processCollapsed || undefined}>
 					{hasCollapsibleSteps && canCollapseProcess && (
@@ -1952,6 +2008,7 @@ function TurnBlockView({
 					onFork={onFork}
 					showActions={!isStreaming || !isLast}
 					turnStartMs={user?.timestamp}
+					turnDurationMs={turnDurationMs}
 					turnUsage={turnUsage}
 					turnProvider={messages[finalIdx]?.provider ?? lastModelMsg?.provider}
 					turnModel={messages[finalIdx]?.model ?? lastModelMsg?.model}
@@ -2008,13 +2065,16 @@ function TurnLite({ turn, messages }: { turn: Turn; messages: WebMessage[] }) {
 			.filter((c): c is { type: "text"; text: string } => c.type === "text" && typeof c.text === "string")
 			.map((c) => c.text)
 			.join("\n");
+	const userLiteText = user ? (promptTitleText(plain(user)).trim() || (user.content.some((c) => c.type === "image") ? t.outlineImagePrompt : "")) : "";
 	return (
 		<>
 			{user && (
 				<div className="group mt-7 flex w-full flex-col items-end first:mt-0" data-role="user" data-message-id={user.id}>
-					<div className="msg-user-bubble pw-turn-lite">
-						<div>{plain(user)}</div>
-					</div>
+					{userLiteText && (
+						<div className="msg-user-bubble pw-turn-lite">
+							<div>{userLiteText}</div>
+						</div>
+					)}
 				</div>
 			)}
 			{turn.assistantIndexes.map((k) => {

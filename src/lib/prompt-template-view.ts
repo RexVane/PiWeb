@@ -9,6 +9,7 @@ export interface PromptTemplateView {
 	sourceLabel: string;
 	disabled: boolean;
 	canToggle: boolean;
+	canEdit?: boolean;
 	canDelete: boolean;
 	readError?: boolean;
 }

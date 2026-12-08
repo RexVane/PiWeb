@@ -90,6 +90,26 @@ export interface GitInfo {
 	commits: GitCommit[];
 }
 
+export interface GitBranchItem {
+	name: string;
+	kind: "local" | "remote";
+	current: boolean;
+	upstream?: string;
+	remote?: string;
+	shortName?: string;
+}
+
+export interface GitBranchesResult {
+	available: boolean;
+	isRepo: boolean;
+	root: string | null;
+	current: string | null;
+	detached: boolean;
+	headCommit?: string;
+	local: GitBranchItem[];
+	remote: GitBranchItem[];
+}
+
 const EMPTY: GitInfo = {
 	available: true,
 	isRepo: false,
@@ -339,74 +359,76 @@ export async function gitInfo(cwdValue: unknown, summaryOnly = false): Promise<G
 		if (!summaryOnly) files.push(entry);
 	};
 
-	try {
-		// porcelain v2 是结构化输出，不依赖 "No branch" 这类措辞；-z 让含空格/非 ASCII 的路径也稳定
-		let rename: GitFileEntry | undefined;
-		const args = [...SAFE_GIT_ARGS, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"];
-		for await (const line of gitRecords(await resolveGitBin(), args, { cwd: root, env: gitEnvironment(root), command: "status" })) {
-			if (rename) {
-				add({ ...rename, from: line });
-				rename = undefined;
-				continue;
-			}
-			if (!line) continue;
-			if (line.startsWith("# branch.head ")) {
-				const head = line.slice("# branch.head ".length);
-				if (head === "(detached)") detached = true;
-				else branch = head;
-				continue;
-			}
-			if (line.startsWith("# branch.upstream ")) {
-				upstream = line.slice("# branch.upstream ".length);
-				continue;
-			}
-			if (line.startsWith("# branch.ab ")) {
-				const m = line.match(/\+(\d+) -(\d+)/);
-				if (m) {
-					ahead = Number(m[1]);
-					behind = Number(m[2]);
+	const loadStatus = async (): Promise<void> => {
+		try {
+			// porcelain v2 是结构化输出，不依赖 "No branch" 这类措辞；-z 让含空格/非 ASCII 的路径也稳定
+			let rename: GitFileEntry | undefined;
+			const args = [...SAFE_GIT_ARGS, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"];
+			for await (const line of gitRecords(await resolveGitBin(), args, { cwd: root, env: gitEnvironment(root), command: "status" })) {
+				if (rename) {
+					add({ ...rename, from: line });
+					rename = undefined;
+					continue;
 				}
-				continue;
+				if (!line) continue;
+				if (line.startsWith("# branch.head ")) {
+					const head = line.slice("# branch.head ".length);
+					if (head === "(detached)") detached = true;
+					else branch = head;
+					continue;
+				}
+				if (line.startsWith("# branch.upstream ")) {
+					upstream = line.slice("# branch.upstream ".length);
+					continue;
+				}
+				if (line.startsWith("# branch.ab ")) {
+					const m = line.match(/\+(\d+) -(\d+)/);
+					if (m) {
+						ahead = Number(m[1]);
+						behind = Number(m[2]);
+					}
+					continue;
+				}
+				if (line.startsWith("# ")) continue;
+				const type = line[0];
+				if (type === "?") {
+					add({ path: line.slice(2), indexStatus: " ", workStatus: "?", kind: "untracked" });
+					continue;
+				}
+				if (type === "!") continue;
+				if (type === "1" || type === "2" || type === "u") {
+					const parts = line.split(" ");
+					const xy = parts[1] ?? "..";
+					const x = xy[0] ?? ".";
+					const y = xy[1] ?? ".";
+					// 1: <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+					// 2: <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>  （NUL 后跟原路径，占下一条记录）
+					// u: <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+					const pathIndex = type === "1" ? 8 : type === "2" ? 9 : 10;
+					const filePath = parts.slice(pathIndex).join(" ");
+					if (!filePath) continue;
+					const entry: GitFileEntry = {
+						path: filePath,
+						indexStatus: x === "." ? " " : x,
+						workStatus: y === "." ? " " : y,
+						kind: kindOf(x, y),
+					};
+					if (type === "2") rename = entry;
+					else add(entry);
+				}
 			}
-			if (line.startsWith("# ")) continue;
-			const type = line[0];
-			if (type === "?") {
-				add({ path: line.slice(2), indexStatus: " ", workStatus: "?", kind: "untracked" });
-				continue;
-			}
-			if (type === "!") continue;
-			if (type === "1" || type === "2" || type === "u") {
-				const parts = line.split(" ");
-				const xy = parts[1] ?? "..";
-				const x = xy[0] ?? ".";
-				const y = xy[1] ?? ".";
-				// 1: <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-				// 2: <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>  （NUL 后跟原路径，占下一条记录）
-				// u: <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-				const pathIndex = type === "1" ? 8 : type === "2" ? 9 : 10;
-				const filePath = parts.slice(pathIndex).join(" ");
-				if (!filePath) continue;
-				const entry: GitFileEntry = {
-					path: filePath,
-					indexStatus: x === "." ? " " : x,
-					workStatus: y === "." ? " " : y,
-					kind: kindOf(x, y),
-				};
-				if (type === "2") rename = entry;
-				else add(entry);
-			}
+		} catch (error) {
+			// 分支与提交可继续展示，但文件状态未知，绝不能回退为「工作区干净」。
+			files.length = 0;
+			statusError = error instanceof Error ? error.message : String(error);
 		}
-	} catch (error) {
-		// 分支与提交可继续展示，但文件状态未知，绝不能回退为「工作区干净」。
-		files.length = 0;
-		statusError = error instanceof Error ? error.message : String(error);
-	}
+	};
 
-	let commits: GitCommit[] = [];
-	if (!summaryOnly) {
+	const loadCommits = async (): Promise<GitCommit[]> => {
+		if (summaryOnly) return [];
 		try {
 			const log = await runGit(root, ["log", "-10", "--pretty=%h%x1f%s%x1f%an%x1f%ct"]);
-			commits = log
+			return log
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => {
@@ -423,8 +445,11 @@ export async function gitInfo(cwdValue: unknown, summaryOnly = false): Promise<G
 				});
 		} catch {
 			// 空仓库没有提交
+			return [];
 		}
-	}
+	};
+
+	const [, commits] = await Promise.all([loadStatus(), loadCommits()]);
 
 	if (branch === null && !detached) {
 		try {
@@ -713,6 +738,10 @@ function mapGitWriteError(error: unknown, fallback: string): GitActionError {
 	if (error instanceof GitActionError || error instanceof BoundaryError) throw error;
 	const msg = error instanceof Error ? error.message : String(error);
 	if (/index\.lock/i.test(msg)) return new GitActionError("Git 索引被其他进程锁定，请稍后再试", 409);
+	if (/would be overwritten by (?:checkout|switch)|Please commit your changes or stash them|needs merge/i.test(msg)) {
+		return new GitActionError("当前工作区有未提交的改动与目标分支冲突，请先提交或暂存后再切换", 409);
+	}
+	if (/already exists/i.test(msg)) return new GitActionError("分支已存在", 409);
 	if (/Author identity unknown|Please tell me who you are/i.test(msg)) {
 		return new GitActionError("未配置 Git 用户身份（user.name / user.email），请先执行 git config 后重试", 400);
 	}
@@ -895,6 +924,142 @@ export async function gitPull(cwdValue: unknown): Promise<{ output: string }> {
 			return { output: (stdout || stderr).trim() };
 		} catch (err) {
 			throw mapGitWriteError(err, "拉取失败");
+		}
+	});
+}
+
+async function validateBranchName(root: string, value: unknown): Promise<string> {
+	if (typeof value !== "string") throw new GitActionError("分支名称不合法", 400);
+	const name = value.trim();
+	if (!name || name.length > 255 || name.startsWith("-") || /[\0\r\n]/.test(name)) {
+		throw new GitActionError("分支名称不合法", 400);
+	}
+	try {
+		await runGit(root, ["check-ref-format", "--branch", name]);
+	} catch {
+		throw new GitActionError("分支名称不合法", 400);
+	}
+	return name;
+}
+
+async function refExists(root: string, fullRef: string): Promise<boolean> {
+	try {
+		await runGit(root, ["show-ref", "--verify", "--quiet", fullRef]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 列出当前仓库的本地分支与远端分支（非 Git 目录返回 isRepo: false） */
+export async function gitBranches(cwdValue: unknown): Promise<GitBranchesResult> {
+	const cwd = await resolveWorkspacePath(cwdValue);
+	const { available, root } = await repoRoot(cwd);
+	if (!available) return { available: false, isRepo: false, root: null, current: null, detached: false, local: [], remote: [] };
+	if (!root) return { available: true, isRepo: false, root: null, current: null, detached: false, local: [], remote: [] };
+
+	const local: GitBranchItem[] = [];
+	const remote: GitBranchItem[] = [];
+	let current: string | null = null;
+
+	const raw = await runGit(root, [
+		"for-each-ref",
+		"--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(symref)",
+		"refs/heads",
+		"refs/remotes",
+	]);
+	for (const line of raw.split(/\r?\n/)) {
+		if (!line) continue;
+		const [refname = "", head = "", upstream = "", symref = ""] = line.split("\t");
+		if (symref) continue;
+		if (refname.startsWith("refs/heads/")) {
+			const name = refname.slice("refs/heads/".length);
+			const isCurrent = head.trim() === "*";
+			if (isCurrent) current = name;
+			local.push({
+				name,
+				kind: "local",
+				current: isCurrent,
+				...(upstream ? { upstream } : {}),
+			});
+		} else if (refname.startsWith("refs/remotes/")) {
+			const name = refname.slice("refs/remotes/".length);
+			if (name.endsWith("/HEAD")) continue;
+			const slash = name.indexOf("/");
+			const remoteName = slash > 0 ? name.slice(0, slash) : undefined;
+			const shortName = slash > 0 ? name.slice(slash + 1) : name;
+			remote.push({
+				name,
+				kind: "remote",
+				current: false,
+				...(remoteName ? { remote: remoteName } : {}),
+				shortName,
+			});
+		}
+	}
+
+	let detached = false;
+	let headCommit: string | undefined;
+	if (!current) {
+		const abbrev = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim(), () => "");
+		if (abbrev === "HEAD") {
+			detached = true;
+			headCommit = await runGit(root, ["rev-parse", "--short", "HEAD"]).then((s) => s.trim() || undefined, () => undefined);
+		} else if (abbrev) {
+			// 新初始化的空仓库（unborn branch）尚未有 commit，for-each-ref 不会列出，但 HEAD 指向初始分支名
+			current = abbrev;
+			local.push({ name: abbrev, kind: "local", current: true });
+		}
+	}
+
+	local.sort((a, b) => (a.current === b.current ? a.name.localeCompare(b.name) : a.current ? -1 : 1));
+	remote.sort((a, b) => a.name.localeCompare(b.name));
+
+	return {
+		available: true,
+		isRepo: true,
+		root,
+		current,
+		detached,
+		...(headCommit ? { headCommit } : {}),
+		local,
+		remote,
+	};
+}
+
+/** 切换到已有本地分支或远端分支（远端分支自动创建跟踪本地分支） */
+export async function gitSwitchBranch(
+	cwdValue: unknown,
+	branchValue: unknown,
+	kindValue: unknown = "local",
+): Promise<{ current: string }> {
+	const root = await resolveRepo(cwdValue);
+	const kind = kindValue === "remote" ? "remote" : "local";
+	const branch = await validateBranchName(root, branchValue);
+
+	return withRepoLock(root, async () => {
+		try {
+			if (kind === "remote") {
+				if (!(await refExists(root, `refs/remotes/${branch}`))) {
+					throw new GitActionError("远端分支不存在", 404);
+				}
+				const slash = branch.indexOf("/");
+				const shortName = slash > 0 ? branch.slice(slash + 1) : branch;
+				await validateBranchName(root, shortName);
+				if (await refExists(root, `refs/heads/${shortName}`)) {
+					await runGitCommand(root, ["switch", shortName], { allowHooks: true, timeoutMs: 30_000 });
+				} else {
+					await runGitCommand(root, ["switch", "-c", shortName, "--track", branch], { allowHooks: true, timeoutMs: 30_000 });
+				}
+				return { current: shortName };
+			}
+			if (!(await refExists(root, `refs/heads/${branch}`))) {
+				throw new GitActionError("本地分支不存在", 404);
+			}
+			await runGitCommand(root, ["switch", branch], { allowHooks: true, timeoutMs: 30_000 });
+			return { current: branch };
+		} catch (err) {
+			throw mapGitWriteError(err, "切换分支失败");
 		}
 	});
 }

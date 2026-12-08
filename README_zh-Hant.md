@@ -36,31 +36,35 @@
 
 ## 特色功能
 
-- **對話與上下文** — 流式顯示 Markdown、思考過程和工具呼叫。支援透過輸入框 **`+`** 按鈕、拖放或貼上上傳檔案或圖片，透過對話大綱跳轉，執行時可補充指示或排隊傳送訊息，也能在上下文用量指示中檢視 token 用量。
-- **工作區與會話** — 按專案資料夾組織會話。支援重新命名、分支、封存、恢復草稿，以及匯出為 JSONL 或 HTML。
-- **會話匯入** — 搜尋並匯入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本機歷史。PiWeb 就地讀取原始檔案。
-- **檔案與改動** — 在專案生長樹中按輪檢視改動，包括 `SKILL.md` 讀取步驟和 codemode 內的呼叫。支援原始碼、Markdown 預覽、統一或並排 Diff，以及在對話中引用選取的行。
-- **模型、技能與擴充功能** — 配置模型供應商，使用 Pi 的 MCP 工具並管理 Pi 套件。[透過 Pi 安裝擴充功能](docs/resources.md)，使用內建互動介面與 JSON UI。
-- **上下文檢查器** — 支援互動式矩形樹圖（**圖模式**）與 400 格華夫格（**清單模式**），按五大語意分組（`系統提示詞`、`工具`、`檔案`、`工具結果`、`對話內容`）檢視上下文分佈、提示詞快取命中率、剩餘請求估算與本工作階段趨勢，點擊下鑽檢視項目詳情，並可在標題列內嵌修改模型**上下文視窗**上限（支援 `200K`/`1M`）。
-- **手機訪問與語言** — 在「設定 → 遠端連線」掃碼連線，並在一般設定中自訂外觀（主題配色與淺色/深色/跟隨系統）與字體（介面字型和對話字型）。介面支援英語、簡體中文、繁體中文、日語和俄語。
+- **對話、Markdown 與圖片** — 串流顯示思考過程、工具呼叫、Markdown 正文、離線 **KaTeX** 數學公式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`、```` ```math ````）與按需安全 **Mermaid** 圖表（支援「圖表 / 原始碼」切換與放大檢視）。支援透過輸入框 **`+`** 選單、拖放或貼上上傳檔案與圖片，或透過原生/內建目錄選擇器附加**資料夾參照**；在內嵌 **Git 分支選擇器**直接切換本機分支或追蹤遠端分支；支援單獨傳圖、複製圖片及帶圖/技能訊息就地編輯重傳；透過**按日分組時間軸大綱**快速跳轉，執行時可補充指示或排隊並就地修改佇列，亦可在回合膠囊與上下文圓環檢視耗時與 token 用量。
+- **工作區與會話** — 按專案資料夾組織會話。支援新增、重新命名、分支、釘選、封存、恢復草稿，以及匯出為預設去識別化的 JSONL 或 HTML。
+- **會話匯入** — 搜尋並匯入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本機歷史。PiWeb 就地唯讀讀取原始檔案。
+- **檔案、Diff 與生長樹** — 在專案生長樹中按輪檢視改動，包括 `SKILL.md` 讀取步驟和 codemode 內的呼叫。支援原始碼高亮、Markdown 預覽（自動解析對話中的裸檔名跳轉）、**檔案檢視器獨立縮放**（`− / 100% / +`）、統一或並排 Diff（支援按區塊暫存）、對話引用選取行，以及 Git 抽屜的拉取/推送/提交操作。
+- **模型、技能、擴充功能與提示詞範本** — 配置內建或自訂模型供應商（支援端點能力偵測與後台思考檔位探測），使用 Pi 的 MCP 工具並按**全域 / 專案**作用域管理 Pi 套件、技能與**提示詞範本**（支援頁面內新建 `.md`、多檔拖放或貼上 Markdown 批次匯入、一鍵複製/匯出 `.md`、在**檔案檢視器中就地編輯原始碼儲存**、啟停開關以及系統資源回收筒刪除）。[透過 Pi 安裝擴充功能套件](docs/resources.md)，原生互動與 JSON UI 使用內建網頁介面。
+- **上下文檢查器** — 支援互動式矩形樹圖（**圖模式**）與 400 格華夫格（**清單模式**），按五大語意分組（`系統提示詞`、`工具`、`檔案`、`工具結果`、`對話內容`）檢視上下文分佈、提示詞快取命中率與剩餘請求估算，點擊下鑽檢視項目詳情，並可在標題列內嵌修改模型**上下文視窗**上限（支援 `200K`/`1M`）。
+- **手機訪問、外觀與語言** — 在「設定 → 遠端連線」掃碼配對連線，並在一般設定中自訂外觀（**北歐紙墨**與**暮色微光**配色 + 淺色/深色/跟隨系統）與字體（介面與對話字型大小）。介面支援簡體中文、繁體中文、English、日本語和 Русский。
 
 <details>
 <summary>更多截圖（桌面端與手機端）</summary>
 
-以下截圖使用舊版英文介面和範例資料。
+以下截圖展示簡體中文介面與範例工作區資料。
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端專案檔案" /><br /><strong>專案檔案</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端並排 Diff" /><br /><strong>並排 Diff</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端專案檔案與生長樹" /><br /><strong>專案檔案與生長樹</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端並排 Diff 與檔案檢視器縮放" /><br /><strong>並排 Diff 與縮放</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="桌面端會話匯入" /><br /><strong>會話匯入</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="桌面端模型供應商選擇" /><br /><strong>模型供應商</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文用量明細" /><br /><strong>上下文用量</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文檢查器" /><br /><strong>上下文檢查器</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="桌面端技能工作區" /><br /><strong>技能</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="桌面端提示詞範本工作區" /><br /><strong>提示詞範本</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光外觀與檔案檢視器" /><br /><strong>暮色微光外觀</strong></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><img src="assets/readme-mobile.jpg" width="50%" alt="手機端對話" /><br /><strong>手機端對話</strong></td>
@@ -74,8 +78,8 @@
     <td width="50%"><img src="assets/readme-mobile-models.jpg" alt="手機端模型供應商選擇" /><br /><strong>模型供應商</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="手機端上下文用量明細" /><br /><strong>上下文用量</strong></td>
-    <td></td>
+    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="手機端上下文檢查器" /><br /><strong>手機端上下文檢查器</strong></td>
+    <td width="50%"><img src="assets/readme-mobile-prompts.jpg" alt="手機端提示詞範本" /><br /><strong>手機端提示詞範本</strong></td>
   </tr>
 </table>
 
@@ -236,7 +240,7 @@ piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開�
 
 #### 測試、CI 與內部變數
 
-不要在部署中使用這些變數。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL` 和 `PIWEB_LINT_SKIP_INSTALL` 僅用於測試和 CI。
+不要在部署中使用這些變數。`CI`、`VITEST`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL`、`PIWEB_TEST_TUNNEL_DIR`、`PIWEB_LARGE_WORKSPACE_TESTS` 和 `PIWEB_LINT_SKIP_INSTALL` 僅用於測試和 CI。
 
 啟動器、鎖和測試還會注入：`PI_WEB_LAUNCH_TOKEN`（一次性本機登入令牌，每次啟動重新生成）、`PI_WEB_LISTEN_HOST`（寫入子行程的實際繫結主機名）、`PIWEB_PORT`（寫入子行程的實際連接埠）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`，以及 `PIWEB_BROWSER_URL`（在 Windows 上開啟本機瀏覽器時的臨時地址）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME` 和 `NEXT_TELEMETRY_DISABLED` 屬於程序或 Next.js 約定（建置腳本會關閉 Next 遙測）。
 
@@ -256,7 +260,7 @@ PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目�
 - [環境變數參考](docs/operations/environment.md)
 - [資料、隱私與留存](docs/operations/data-and-privacy.md)
 - [發布、降級與回滾](docs/operations/release-and-rollback.md)
-- [最新發布說明（0.3.43）](docs/releases/0.3.43.md)
+- [最新發布說明（0.3.44）](docs/releases/0.3.44.md)
 - [擴充功能 Web UI](docs/extension-web-ui.md) 與[擴充功能範例](examples/piweb-extensions/README.md)
 - 文件導覽：[docs/README.md](docs/README.md)
 
@@ -266,7 +270,7 @@ PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目�
 
 ## 致謝
 
-天青、粉霞配色感謝 [@webkubor](https://github.com/webkubor)。上游專案與參考來源見 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。依賴許可證見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+上游專案、配色方案（含 [@webkubor](https://github.com/webkubor) 提供的歷史天青、粉霞配色）與參考來源見 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。依賴許可證見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 授權條款
 

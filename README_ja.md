@@ -36,31 +36,35 @@
 
 ## 機能
 
-- **チャットとコンテキスト** — Markdown、思考過程、ツール呼び出しをストリーミング表示します。入力欄の **`+`** ボタン、ドラッグ＆ドロップ、貼り付けでファイルや画像をアップロードでき、会話のアウトラインから移動し、実行中に追加の指示を送ったりメッセージをキューに入れたりできます。コンテキスト使用量も確認できます。
-- **ワークスペースとセッション** — プロジェクトフォルダーごとに会話を整理します。名前変更、分岐、アーカイブ、下書きの復元、JSONL または HTML へのエクスポートが可能です。
+- **チャット・Markdown・画像** — 思考過程、ツール呼び出し、Markdown、オフライン対応の **KaTeX** 数式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`、```` ```math ````）、遅延・厳格モードの **Mermaid** 図表（図/ソース切替と拡大ズーム付き）をストリーミング表示します。入力欄の **`+`** メニュー、ドラッグ＆ドロップ、貼り付けでファイルや画像をアップロードしたり、OS／内蔵ピッカーから**フォルダー参照**を添付でき、入力欄の **Git ブランチ選択**でローカル／追跡リモートブランチを切り替えられます。画像単体やスキル＋画像メッセージの送信・コピー・インライン再編集、**日別タイムラインのアウトライン**、実行中の割り込み・キュー送信とインライン編集、所要時間・トークン詳細も確認できます。
+- **ワークスペースとセッション** — プロジェクトフォルダーごとに会話を整理します。作成、名前変更、分岐、ピン留め、アーカイブ、下書き復元、JSONL または HTML へのエクスポート（既定で秘匿化）に対応します。
 - **会話のインポート** — Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code、Cursor のローカル履歴を検索して取り込みます。元のファイルはその場所のまま読み取ります。
-- **ファイルと変更** — プロジェクトの変更履歴ツリーでターンごとの変更を確認し、`SKILL.md` の読み込みや codemode 内の呼び出しを追跡できます。ソース、Markdown プレビュー、統合または左右並列の差分を開き、選んだ行を会話に引用できます。
-- **モデル、スキル、拡張機能** — プロバイダー、Pi の MCP ツールとパッケージを管理します。[Pi で拡張機能をインストール](docs/resources.md)し、標準の対話 UI と JSON UI を利用できます。
-- **コンテキストインスペクター** — 対話型の矩形ツリーマップ（**マップ表示**）と 400 マスのワッフルグリッド（**リスト表示**）で 5 つの意味グループ（`システム指示`、`ツール`、`ファイル`、`ツール結果`、`会話内容`）のコンテキスト内訳、プロンプトキャッシュのヒット率、残りリクエスト数の目安、セッションの推移を確認し、項目の詳細へドリルダウンして、ヘッダーからモデルの**コンテキストウィンドウ**上限（`200K`/`1M`）をインライン編集できます。
-- **モバイルと表示言語** — 「設定 → リモート接続」の QR コードを読み取り、一般設定で外観（テーマ配色とライト／ダーク／システムに合わせる）とフォント（インターフェースと会話のフォントサイズ）を調整できます。英語、簡体字中国語、繁体字中国語、日本語、ロシア語に対応しています。
+- **ファイル・差分・変更履歴ツリー** — プロジェクトの変更履歴ツリーでターンごとの変更を確認し、`SKILL.md` の読み込みや codemode 内の呼び出しを追跡できます。シンタックスハイライト、Markdown プレビュー（ワークスペース索引からのファイル名自動解決に対応）、**ビューアーの独立ズーム**（`− / 100% / +`）、統合または左右並列の差分（ハンク単位のステージ操作）、選択行の引用、Git パネルでのプル・プッシュ・コミットを行えます。
+- **モデル・スキル・拡張機能・プロンプトテンプレート** — 組み込み／カスタムプロバイダー（機能自動補完や思考レベル探索を含む）と Pi の MCP ツールを設定し、**グローバル／プロジェクト**のスコープでパッケージ、スキル、**プロンプトテンプレート**（画面内での `.md` 新規作成、複数ファイルのドロップ／貼り付け一括インポート、ワンクリックコピー・`.md` エクスポート、**ファイルビューアー内での直接編集保存**、有効/無効切替、ゴミ箱削除）を管理できます。[Pi で拡張機能をインストール](docs/resources.md)し、標準の対話 UI と JSON UI を利用できます。
+- **コンテキストインスペクター** — 対話型の矩形ツリーマップ（**マップ表示**）と 400 マスのワッフルグリッド（**リスト表示**）で 5 つの意味グループ（`システム指示`、`ツール`、`ファイル`、`ツール結果`、`会話内容`）のコンテキスト内訳、プロンプトキャッシュのヒット率、残りリクエスト数の目安を確認し、項目の詳細へドリルダウンして、ヘッダーからモデルの**コンテキストウィンドウ**上限（`200K`/`1M`）をインライン編集できます。
+- **モバイル・外観・表示言語** — 「設定 → リモート接続」の QR コードを読み取り、一般設定で外観（**Nord & Paper** と **Dusk & Mist** テーマ＋ライト／ダーク／システム）とフォントサイズ（UI・会話）を調整できます。簡体字中国語、繁体字中国語、英語、日本語、ロシア語に対応しています。
 
 <details>
 <summary>スクリーンショットをさらに見る（デスクトップとモバイル）</summary>
 
-スクリーンショットは旧版の英語インターフェースとサンプルデータを使用しています。
+スクリーンショットは簡体字中国語 UI とサンプルデータを使用しています。
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="デスクトップのプロジェクトファイル" /><br /><strong>プロジェクトファイル</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="デスクトップの左右並列差分" /><br /><strong>左右並列の差分</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="デスクトップのプロジェクトファイルと変更履歴" /><br /><strong>プロジェクトファイルと変更履歴</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="デスクトップの左右並列差分とズーム" /><br /><strong>左右並列の差分・ズーム</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="デスクトップの会話インポート" /><br /><strong>会話のインポート</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="デスクトップのモデルプロバイダー選択" /><br /><strong>モデルプロバイダー</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="デスクトップのコンテキスト使用量" /><br /><strong>コンテキスト使用量</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="デスクトップのコンテキストインスペクター" /><br /><strong>コンテキストインスペクター</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="デスクトップのスキル" /><br /><strong>スキル</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="デスクトップのプロンプトテンプレート" /><br /><strong>プロンプトテンプレート</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="デスクトップの Dusk &amp; Mist テーマとプレビュー" /><br /><strong>Dusk &amp; Mist テーマ</strong></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><img src="assets/readme-mobile.jpg" width="50%" alt="モバイルの会話" /><br /><strong>モバイルのチャット</strong></td>
@@ -74,8 +78,8 @@
     <td width="50%"><img src="assets/readme-mobile-models.jpg" alt="モバイルのモデルプロバイダー選択" /><br /><strong>プロバイダー</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="モバイルのコンテキスト使用量" /><br /><strong>コンテキスト使用量</strong></td>
-    <td></td>
+    <td width="50%"><img src="assets/readme-mobile-context.jpg" alt="モバイルのコンテキストインスペクター" /><br /><strong>モバイルのコンテキスト</strong></td>
+    <td width="50%"><img src="assets/readme-mobile-prompts.jpg" alt="モバイルのプロンプトテンプレート" /><br /><strong>モバイルのテンプレート</strong></td>
   </tr>
 </table>
 
@@ -236,7 +240,7 @@ LAN への直接 HTTP は暗号化されません。QR アドレスの TLS は C
 
 #### テスト、CI、内部変数
 
-デプロイでは使わないでください。`CI`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL`、`PIWEB_LINT_SKIP_INSTALL` はテストと CI 専用です。
+デプロイでは使わないでください。`CI`、`VITEST`、`PIWEB_COVERAGE`、`PIWEB_COVERAGE_REPORT_DIR`、`PIWEB_TEST_REPORT`、`PIWEB_TEST_TUNNEL`、`PIWEB_TEST_TUNNEL_DIR`、`PIWEB_LARGE_WORKSPACE_TESTS`、`PIWEB_LINT_SKIP_INSTALL` はテストと CI 専用です。
 
 ランチャー、ロック、テストは次も注入します：`PI_WEB_LAUNCH_TOKEN`（起動のたびに作り直す、本機用ワンタイムログイントークン）、`PI_WEB_LISTEN_HOST`（子プロセスに渡す実際のバインドホスト）、`PIWEB_PORT`（子プロセスに渡す実際のポート）、`PIWEB_HTTP_GUARD`、`PIWEB_BUILD_LOCK_FILE` / `PIWEB_BUILD_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_FILE` / `PIWEB_PROCESS_LOCK_TOKEN`、`PIWEB_PROCESS_LOCK_TRACKED`、`PIWEB_PROXY_SOURCE`、`PIWEB_INHERITED_HTTP_PROXY` / `PIWEB_INHERITED_HTTPS_PROXY`、`PIWEB_MANAGED_NODE_USE_ENV_PROXY`、`PIWEB_MANAGED_NO_PROXY`、`PIWEB_RESTART_SUPPORTED`、`PIWEB_DEFERRED_UPDATE_ERROR`、`PIWEB_DEV_ASSET_ID`、`PIWEB_DISABLE_GRACEFUL_SHUTDOWN`、`PIWEB_DEBUG_PROMPT`、`PIWEB_BROWSER_URL`（Windows でホストのブラウザーを開くときの一時 URL）。`PYTHONUTF8` / `PYTHONIOENCODING`、`NODE_OPTIONS`、`NEXT_PHASE`、`NEXT_RUNTIME`、`NEXT_TELEMETRY_DISABLED` はプロセスまたは Next.js の規約です（ビルドスクリプトは Next のテレメトリを無効にします）。
 
@@ -256,7 +260,7 @@ PiWeb は、別途インストールした `pi` CLI を置き換えません。�
 - [環境変数リファレンス](docs/operations/environment.md)
 - [データ、プライバシー、保持期間](docs/operations/data-and-privacy.md)
 - [リリース、ダウングレード、ロールバック](docs/operations/release-and-rollback.md)
-- [最新リリースノート（0.3.43）](docs/releases/0.3.43.md)
+- [最新リリースノート（0.3.44）](docs/releases/0.3.44.md)
 - [拡張機能の Web UI](docs/extension-web-ui.md) と[拡張機能の例](examples/piweb-extensions/README.md)
 - ドキュメント案内：[docs/README.md](docs/README.md)
 
@@ -266,7 +270,7 @@ Issue とプルリクエストは [github.com/RexVane/PiWeb](https://github.com/
 
 ## 謝辞
 
-Ripple と Dawn の配色を提供してくださった [@webkubor](https://github.com/webkubor) に感謝します。上流プロジェクトと参照元は [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) にまとめています。依存関係のライセンスは [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) を参照してください。
+上流プロジェクト、テーマ配色（[@webkubor](https://github.com/webkubor) による従来の Ripple / Dawn パレットを含む）、および参照元は [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) にまとめています。依存関係のライセンスは [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) を参照してください。
 
 ## ライセンス
 

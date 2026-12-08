@@ -4,7 +4,7 @@
  * 点「重新发送」把（本条消息 id, 新文本）交给上层——上层 navigate + prompt 让模型重新回答。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChatWindow } from "@/components/ChatWindow";
 import type { WebMessage } from "@/lib/types";
 
@@ -112,5 +112,136 @@ describe("user message edit affordance", () => {
 		fireEvent.keyDown(editor, { key: "Enter" });
 		expect(onEdit).toHaveBeenCalledTimes(1);
 		expect(onEdit).toHaveBeenCalledWith("entry-1", "hello world");
+	});
+
+	it("shows clock, copy (image clipboard) and edit for standalone image messages without an empty bubble, and allows adding text or resending image-only", async () => {
+		const onEdit = vi.fn();
+		const writeClipboard = vi.fn(async () => undefined);
+		class MockClipboardItem {
+			readonly items: Record<string, unknown>;
+			constructor(items: Record<string, unknown>) { this.items = items; }
+		}
+		vi.stubGlobal("ClipboardItem", MockClipboardItem);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { write: writeClipboard },
+			configurable: true,
+		});
+
+		try {
+			const imageOnly = {
+				role: "user",
+				id: "entry-img-only",
+				content: [
+					{ type: "text", text: "" },
+					{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+				],
+				timestamp: 1_700_000_000_000,
+			} as unknown as WebMessage;
+			const { container } = render(<ChatWindow messages={[imageOnly]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+			expect(container.querySelector('[data-role="user"] .msg-user-bubble')).toBeNull();
+			expect(container.querySelector('[data-role="user"] .msg-clock')?.textContent?.trim()).toBeTruthy();
+
+			const copyButton = screen.getByRole("button", { name: "复制" });
+			fireEvent.click(copyButton);
+			await waitFor(() => expect(writeClipboard).toHaveBeenCalledTimes(1));
+
+			const editButton = screen.getByRole("button", { name: "编辑这条消息" });
+			fireEvent.click(editButton);
+
+			const editor = screen.getByRole("textbox", { name: "编辑这条消息" }) as HTMLTextAreaElement;
+			expect(editor.value).toBe("");
+			expect(editor.placeholder).toBe("给 pi 发消息…");
+
+			// 不补文字也可直接重发（原地重跑该图片回合）
+			const resend = screen.getByRole("button", { name: "重新发送" }) as HTMLButtonElement;
+			expect(resend.disabled).toBe(false);
+			fireEvent.click(resend);
+			expect(onEdit).toHaveBeenCalledWith("entry-img-only", "");
+
+			// 再次编辑并补充说明文字
+			fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+			fireEvent.change(screen.getByRole("textbox", { name: "编辑这条消息" }), { target: { value: "帮我看看这张图" } });
+			fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
+			expect(onEdit).toHaveBeenLastCalledWith("entry-img-only", "帮我看看这张图");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("allows clearing text on a text-plus-image message to resend as image-only", () => {
+		const onEdit = vi.fn();
+		const withImage = {
+			...userMessage,
+			id: "entry-text-img",
+			content: [{ type: "text", text: "看图" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+		} as unknown as WebMessage;
+		render(<ChatWindow messages={[withImage]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+		fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "编辑这条消息" }), { target: { value: "   " } });
+		const resend = screen.getByRole("button", { name: "重新发送" }) as HTMLButtonElement;
+		expect(resend.disabled).toBe(false);
+		fireEvent.click(resend);
+		expect(onEdit).toHaveBeenCalledWith("entry-text-img", "");
+	});
+
+	it("offers edit on skill-plus-image turns using the restored /skill command instead of raw skill XML", () => {
+		const onEdit = vi.fn();
+		const skillWithImage = {
+			role: "user",
+			id: "entry-skill-img",
+			content: [
+				{ type: "text", text: '<skill name="vision-check" location="/tmp/vision-check/SKILL.md">\n# Vision Check\nFull skill body\n</skill>\n\n检查截图布局' },
+				{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+			],
+			timestamp: 1,
+		} as unknown as WebMessage;
+		const { container } = render(<ChatWindow messages={[skillWithImage]} tools={{}} isStreaming={false} onEditMessage={onEdit} />);
+
+		// 不渲染展开后的 SKILL.md 用户文字气泡，但保留图片、复制与编辑按钮
+		expect(container.querySelector('[data-role="user"] .msg-user-bubble')).toBeNull();
+		expect(screen.getByRole("button", { name: "复制" })).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "编辑这条消息" }));
+		const editor = screen.getByRole("textbox", { name: "编辑这条消息" }) as HTMLTextAreaElement;
+		expect(editor.value).toBe("/skill:vision-check 检查截图布局");
+		fireEvent.change(editor, { target: { value: "/skill:vision-check 重点看右上角" } });
+		fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
+		expect(onEdit).toHaveBeenCalledWith("entry-skill-img", "/skill:vision-check 重点看右上角");
+	});
+
+	it("shows copy, fork, clock and turn metadata pill on image-only or timestamp-less assistant final answers", () => {
+		const onFork = vi.fn();
+		const assistantImageOnly: WebMessage = {
+			role: "assistant",
+			id: "entry-a-img",
+			content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+			stopReason: "stop",
+			provider: "google",
+			model: "gemini-image",
+			usage: { input: 120, output: 80, cacheRead: 0, cacheWrite: 0 },
+			timestamp: 1_700_000_005_000,
+		};
+		const { container } = render(
+			<ChatWindow
+				messages={[assistantImageOnly]}
+				tools={{}}
+				isStreaming={false}
+				onFork={onFork}
+			/>,
+		);
+
+		const assistant = container.querySelector('[data-role="assistant"]');
+		expect(assistant).not.toBeNull();
+		expect(screen.getByRole("button", { name: "复制" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "在新对话中分支" })).toBeTruthy();
+		expect(assistant?.querySelector(".msg-clock")?.textContent?.trim()).toBeTruthy();
+
+		const metaBtn = container.querySelector<HTMLButtonElement>('button[title="本回合用量"]');
+		expect(metaBtn).not.toBeNull();
+		expect(metaBtn?.textContent).toContain("200 tok");
+		fireEvent.click(metaBtn!);
+		const dialog = screen.getByRole("dialog", { name: "本回合用量" });
+		expect(dialog.textContent).toContain("google/gemini-image");
 	});
 });
