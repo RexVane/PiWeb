@@ -64,6 +64,17 @@ describe("splitStreamingMarkdown", () => {
 		expect(blocks).toEqual(["1. 甲\n\n   甲的续段\n\n2. 乙\n\n"]);
 		expect(tail).toBe("正文\n");
 	});
+
+	it("多行 $$ 数学块内的空行在流式期间不切块", () => {
+		const open = splitStreamingMarkdown("前言。\n\n$$\na = 1\n\nb = 2\n");
+		expect(open.blocks).toEqual(["前言。\n\n"]);
+		expect(open.tail).toBe("$$\na = 1\n\nb = 2\n");
+		expect(open.tailInFence).toBe(false);
+
+		const closed = splitStreamingMarkdown("前言。\n\n$$\na = 1\n\nb = 2\n$$\n\n正文");
+		expect(closed.blocks).toEqual(["前言。\n\n", "$$\na = 1\n\nb = 2\n$$\n\n"]);
+		expect(closed.tail).toBe("正文");
+	});
 });
 
 describe("splitOpenFence", () => {
@@ -97,6 +108,8 @@ describe("createStreamingSplitter 增量切分", () => {
 		"````md\n```js\n\nx\n```\n\n还在里面\n````\n\n后面",
 		"1. 甲\n\n   甲的续段\n\n2. 乙\n\n正文",
 		"- 甲\n懒续行\n\n- 乙\n\n```\n\n```\n\n尾巴",
+		"前言。\n\n$$\na = 1\n\nb = 2\n$$\n\n正文",
+		"1. 项\n\n   $$\\int_0^1 x\\,dx\n\n   = \\frac{1}{2}$$\n\n2. 下项\n\n尾巴",
 	];
 
 	it("逐字喂进去的结果与一次性切分一致（边界不因增量而漂移）", () => {

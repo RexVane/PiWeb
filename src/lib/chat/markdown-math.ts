@@ -69,7 +69,7 @@ function findClosingDollarRun(text: string, from: number, count: number): number
 			j += ticks;
 			continue;
 		}
-		if (count === 1 && text[j] === "\\" && j + 1 < text.length) {
+		if (text[j] === "\\" && j + 1 < text.length) {
 			j += 2;
 			continue;
 		}
@@ -82,6 +82,75 @@ function findClosingDollarRun(text: string, from: number, count: number): number
 		j++;
 	}
 	return -1;
+}
+
+function isBlankOrQuoteOnly(line: string, quotePrefix: string): boolean {
+	if (line.trim() === "") return true;
+	if (!quotePrefix) return false;
+	const marker = quotePrefix.trimEnd();
+	return line.trim() === marker || line.startsWith(quotePrefix) && line.slice(quotePrefix.length).trim() === "";
+}
+
+function formatDisplayBody(rawInner: string, contPrefix: string, quotePrefix: string): string {
+	const lines = rawInner.replace(/\r\n/g, "\n").split("\n");
+	while (lines.length > 0 && isBlankOrQuoteOnly(lines[0]!, quotePrefix)) {
+		lines.shift();
+	}
+	while (lines.length > 0 && isBlankOrQuoteOnly(lines[lines.length - 1]!, quotePrefix)) {
+		lines.pop();
+	}
+	return lines
+		.map((line) => {
+			if (quotePrefix) {
+				if (isBlankOrQuoteOnly(line, quotePrefix)) {
+					return line.trim() === "" ? quotePrefix.trimEnd() : line;
+				}
+				return line.startsWith(quotePrefix) || /^[ \t]*(?:>[ \t]?)+/.test(line) ? line : `${contPrefix}${line}`;
+			}
+			if (contPrefix && line.length > 0 && !line.startsWith(contPrefix)) {
+				return `${contPrefix}${line}`;
+			}
+			return line;
+		})
+		.join("\n");
+}
+
+function emitDisplayMathBlock(
+	out: string,
+	text: string,
+	openIdx: number,
+	closeEndIdx: number,
+	rawInner: string,
+	requireHintIfInline: boolean,
+): { chunk: string; nextIndex: number } | null {
+	const trimmed = rawInner.trim();
+	if (!trimmed) return null;
+
+	const lineStart = text.lastIndexOf("\n", openIdx - 1) + 1;
+	const before = text.slice(lineStart, openIdx);
+	const quotePrefix = /^[ \t]*(?:>[ \t]?)+/.exec(before)?.[0] ?? "";
+	const nextNl = text.indexOf("\n", closeEndIdx);
+	const after = nextNl === -1 ? text.slice(closeEndIdx) : text.slice(closeEndIdx, nextNl);
+	const standalone = before.slice(quotePrefix.length).trim() === "" && after.trim() === "";
+	const multiline = /\r?\n/.test(rawInner);
+
+	if (!standalone && !multiline && !(requireHintIfInline && MATH_HINT_RE.test(trimmed))) {
+		return null;
+	}
+
+	const contPrefix = standalone ? before.replace(/\r$/, "") : quotePrefix;
+	const needLeadingNewline = out.length > 0 && !out.endsWith("\n") && !standalone;
+	const body = formatDisplayBody(rawInner, contPrefix, quotePrefix);
+	const needTrailingNewline = closeEndIdx < text.length && after.trim() !== "";
+	let nextIndex = closeEndIdx;
+	if (needTrailingNewline) {
+		while (nextIndex < text.length && (text[nextIndex] === " " || text[nextIndex] === "\t")) {
+			nextIndex++;
+		}
+	}
+
+	const chunk = `${needLeadingNewline ? `\n${contPrefix}` : ""}$$\n${body}\n${contPrefix}$$${needTrailingNewline ? `\n${quotePrefix}` : ""}`;
+	return { chunk, nextIndex };
 }
 
 function transformProseMath(text: string): string {
@@ -113,7 +182,7 @@ function transformProseMath(text: string): string {
 				const close = findEscapedClose(text, i + 2, ")");
 				if (close !== -1) {
 					const inner = text.slice(i + 2, close).trim();
-					if (inner && !/\$$/.test(inner)) {
+					if (inner && !/^\$|\$$/.test(inner) && !inner.includes("$$")) {
 						// 使用内联 $$...$$ 可安全承载空格与数字开头公式，避免被单 $ 规则误伤；压平换行以保证不会触发块级 mathFlow
 						out += `$$${inner.replace(/\r?\n/g, " ")}$$`;
 						i = close + 2;
@@ -123,21 +192,10 @@ function transformProseMath(text: string): string {
 			} else if (next === "[") {
 				const close = findEscapedClose(text, i + 2, "]");
 				if (close !== -1) {
-					const rawInner = text.slice(i + 2, close);
-					const trimmed = rawInner.trim();
-					const lineStart = text.lastIndexOf("\n", i - 1) + 1;
-					const before = text.slice(lineStart, i);
-					const quotePrefix = /^[ \t]*(?:>[ \t]?)+/.exec(before)?.[0] ?? "";
-					const nextNl = text.indexOf("\n", close + 2);
-					const after = nextNl === -1 ? text.slice(close + 2) : text.slice(close + 2, nextNl);
-					const standalone = before.slice(quotePrefix.length).trim() === "" && after.trim() === "";
-					const multiline = /\r?\n/.test(trimmed);
-					if (trimmed && (standalone || multiline || MATH_HINT_RE.test(trimmed))) {
-						const needLeadingNewline = out.length > 0 && !out.endsWith("\n") && !standalone;
-						const body = quotePrefix ? trimmed.replace(/\r?\n/g, `\n${quotePrefix}`) : trimmed;
-						const needTrailingNewline = close + 2 < text.length && after.trim() !== "";
-						out += `${needLeadingNewline ? `\n${quotePrefix}` : ""}$$\n${quotePrefix}${body}\n${quotePrefix}$$${needTrailingNewline ? `\n${quotePrefix}` : ""}`;
-						i = close + 2;
+					const emitted = emitDisplayMathBlock(out, text, i, close + 2, text.slice(i + 2, close), true);
+					if (emitted) {
+						out += emitted.chunk;
+						i = emitted.nextIndex;
 						continue;
 					}
 				}
@@ -148,17 +206,25 @@ function transformProseMath(text: string): string {
 			continue;
 		}
 
-		// 3. `$$...$$` 原样跳过
+		// 3. `$$...$$`：未闭合转义以防吞噬全文；独立成行或多行块规范为标准围栏 `$$\n...\n$$`；同行内联原样保留
 		if (ch === "$" && text[i + 1] === "$") {
 			const run = countCharRun(text, i, "$");
 			const close = findClosingDollarRun(text, i + run, run);
-			if (close !== -1) {
-				out += text.slice(i, close + run);
-				i = close + run;
-			} else {
-				out += text.slice(i, i + run);
+			if (close === -1) {
+				out += "\\$".repeat(run);
 				i += run;
+				continue;
 			}
+			if (run === 2) {
+				const emitted = emitDisplayMathBlock(out, text, i, close + run, text.slice(i + run, close), false);
+				if (emitted) {
+					out += emitted.chunk;
+					i = emitted.nextIndex;
+					continue;
+				}
+			}
+			out += text.slice(i, close + run);
+			i = close + run;
 			continue;
 		}
 
@@ -190,6 +256,32 @@ function transformProseMath(text: string): string {
 	}
 
 	return out;
+}
+
+/** 在单行正文里追踪成对或未闭合的 `$$` 数学围栏状态，避免流式在公式内空行处切段。 */
+export function advanceLineMathFence(line: string, inMath: boolean): boolean {
+	if (!line.includes("$")) return inMath;
+	let i = 0;
+	while (i < line.length) {
+		if (line[i] === "`") {
+			const ticks = countCharRun(line, i, "`");
+			const closed = findCodeSpanClose(line, i, ticks);
+			i = closed !== -1 ? closed + ticks : i + ticks;
+			continue;
+		}
+		if (line[i] === "\\" && i + 1 < line.length) {
+			i += 2;
+			continue;
+		}
+		if (line[i] === "$") {
+			const run = countCharRun(line, i, "$");
+			if (run === 2) inMath = !inMath;
+			i += run;
+			continue;
+		}
+		i++;
+	}
+	return inMath;
 }
 
 /** 预处理 Markdown 中的 LaTeX 数学语法，安全跳过围栏代码块与行内代码。 */

@@ -86,4 +86,49 @@ describe("Markdown LaTeX rendering", () => {
 		expect(container.querySelectorAll(".katex").length).toBe(1);
 		expect(container.querySelector(".katex-error")).not.toBeNull();
 	});
+
+	it("renders standalone single-line and multiline $$...$$ blocks as display math without swallowing subsequent sections", () => {
+		const markdown = [
+			"**1. 高斯积分**",
+			"",
+			"$$\\int_{-\\infty}^{\\infty} e^{-ax^2+bx}\\,dx = \\sqrt{\\frac{\\pi}{a}}\\,e^{\\frac{b^2}{4a}}, \\quad \\operatorname{Re}(a) > 0$$",
+			"",
+			"**6. 嵌套积分恒等式**",
+			"$$\\int_0^1 \\frac{\\ln x\\,\\ln^2(1-x)}{x}\\,dx",
+			"= \\frac{\\pi^2}{12}\\ln^2 2 - \\frac{19}{16}\\zeta(4) + \\cdots$$    （这实际是 $\\zeta(\\bar{2},1,1)$ 与 $\\operatorname{Li}_4(\\frac{1}{2})$ 的线性组合。）",
+			"",
+			"**7. 无穷乘积**",
+			"$$\\prod_{n=1}^{\\infty}\\left(1+\\frac{x^2}{n^2}\\right)=\\frac{\\sinh \\pi x}{\\pi x}$$",
+			"",
+			"> $$a = 1",
+			"b = 2$$",
+		].join("\n");
+
+		const { container } = renderMarkdown(markdown);
+		expect(container.querySelector(".katex-error")).toBeNull();
+		expect(container.querySelectorAll(".katex-display").length).toBe(4);
+		expect(container.querySelector("blockquote .katex-display")).not.toBeNull();
+		expect(container.querySelector("pre code")).toBeNull();
+		const fullText = container.textContent ?? "";
+		expect(fullText).toContain("7. 无穷乘积");
+		expect(fullText).toContain("这实际是");
+	});
+
+	it("handles TeX line breaks before $$, inline $$ pairs, and unclosed $$ safely", () => {
+		expect(preprocessMarkdownMath("Value $$x + y$$ and $$z$$ inline.")).toBe("Value $$x + y$$ and $$z$$ inline.");
+		expect(preprocessMarkdownMath("$$\na \\\\$$")).toBe("$$\na \\\\\n$$");
+		expect(preprocessMarkdownMath("$$\na + \\$5$$")).toBe("$$\na + \\$5\n$$");
+
+		const { container, rerender } = renderMarkdown("Streaming $$\n\\int_0^1 x\\,dx\n= \\frac{1}{2}\n", true);
+		expect(container.querySelector(".katex-error")).toBeNull();
+		expect(container.textContent).not.toContain("\\$");
+
+		rerender(
+			<I18nProvider>
+				<StreamingMarkdownBlock text={"Streaming $$\n\\int_0^1 x\\,dx\n= \\frac{1}{2}\n$$"} />
+			</I18nProvider>,
+		);
+		expect(container.querySelector(".katex-error")).toBeNull();
+		expect(container.querySelectorAll(".katex-display").length).toBe(1);
+	});
 });

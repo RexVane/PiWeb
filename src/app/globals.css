@@ -1681,14 +1681,21 @@ body[data-ds-dark-theme] {
 	font-size: 13px;
 	line-height: 1.6;
 }
-/* KaTeX 数学公式：块级超宽横向滚动，避免撑破消息气泡 */
+/* KaTeX 数学公式：恢复 TeX 字距、避免分数线发虚，块级超宽横向滚动 */
 .md .katex {
 	font-size: 1.04em;
 	color: inherit;
+	letter-spacing: normal;
+}
+.md .katex .mfrac .frac-line[style*="0.04em"] {
+	border-bottom-width: max(0.04em, 0.8px) !important;
+}
+.md .katex-error {
+	color: color-mix(in srgb, var(--dsw-danger) 75%, var(--dsw-label-primary)) !important;
 }
 .md .katex-display {
 	margin: 0.85em 0;
-	padding: 0.25em 0;
+	padding: 0.35em 0;
 	max-width: 100%;
 	overflow-x: auto;
 	overflow-y: hidden;

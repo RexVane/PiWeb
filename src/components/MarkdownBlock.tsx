@@ -24,7 +24,7 @@ import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { preprocessMarkdownMath } from "@/lib/chat/markdown-math";
+import { advanceLineMathFence, preprocessMarkdownMath } from "@/lib/chat/markdown-math";
 import { ChatScrollContext } from "@/components/chat/chat-scroll";
 import { CopyButton } from "@/components/CopyButton";
 import { MermaidDiagram } from "@/components/MermaidDiagram";
@@ -400,6 +400,7 @@ export function createStreamingSplitter(): { update: (text: string) => Streaming
 	let prevText = "";
 	let scanPos = 0;
 	let fence: FenceState = { inFence: false, char: "", length: 0 };
+	let inMath = false;
 	let segStart = 0;
 	/** 最近一次顶格内容是列表项（还在列表里） */
 	let inList = false;
@@ -410,6 +411,7 @@ export function createStreamingSplitter(): { update: (text: string) => Streaming
 		prevText = "";
 		scanPos = 0;
 		fence = { inFence: false, char: "", length: 0 };
+		inMath = false;
 		segStart = 0;
 		inList = false;
 		prevBlank = true;
@@ -427,9 +429,11 @@ export function createStreamingSplitter(): { update: (text: string) => Streaming
 				if (nl === -1) break;
 				const line = text.slice(scanPos, nl);
 				const wasInFence = fence.inFence;
+				const wasInMath = inMath;
 				const fenceStep = advanceFence(fence, line);
+				if (!wasInFence && !fence.inFence) inMath = advanceLineMathFence(line, inMath);
 				const blank = line.trim() === "";
-				if (!fence.inFence && blank) {
+				if (!fence.inFence && !inMath && blank) {
 					const nextStart = nl + 1;
 					const nextNl = text.indexOf("\n", nextStart);
 					const nextLine = text.slice(nextStart, nextNl === -1 ? text.length : nextNl);
@@ -447,12 +451,12 @@ export function createStreamingSplitter(): { update: (text: string) => Streaming
 						segStart = nextStart;
 					}
 				}
-				// 列表状态只看围栏外的行：列表项进入列表；顶格的围栏、或空行后顶格的普通行离开列表
-				if (!wasInFence && !blank) {
+				// 列表状态只看围栏与数学块之外的行：列表项进入列表；顶格的围栏、或空行后顶格的普通行离开列表
+				if (!wasInFence && !fence.inFence && !wasInMath && !inMath && !blank) {
 					if (LIST_ITEM_RE.test(line)) inList = true;
 					else if (fenceStep === "open" ? !INDENTED_RE.test(line) : prevBlank && !INDENTED_RE.test(line)) inList = false;
 				}
-				if (!wasInFence || !fence.inFence) prevBlank = blank;
+				if ((!wasInFence || !fence.inFence) && !inMath) prevBlank = blank;
 				scanPos = nl + 1;
 			}
 			return { blocks: blocks.slice(), tail: text.slice(segStart), tailInFence: fence.inFence };
