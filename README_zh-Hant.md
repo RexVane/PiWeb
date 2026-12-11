@@ -14,9 +14,7 @@
   <a href="README.md">English</a> | <a href="README_zh.md">简体中文</a> | <strong>繁體中文</strong> | <a href="README_ja.md">日本語</a> | <a href="README_ru.md">Русский</a>
 </p>
 
-**PiWeb** 是 [Pi Coding Agent](https://github.com/earendil-works/pi) 的開源、自架網頁介面。用 npm 安裝，在自己的電腦或伺服器上執行，就能在桌面或手機瀏覽器中追蹤工具呼叫、審閱程式碼變更，並接著之前的會話繼續工作。
-
-它內建官方 `@earendil-works/pi-*` SDK，沿用已有的 pi 設定、模型、技能、擴充功能和 MCP（Model Context Protocol）配置。
+**PiWeb** 是基於官方 `@earendil-works/pi-*` SDK 的自架 AI 程式設計網頁介面，支援桌面與手機瀏覽器，並共用你既有的 `pi` 設定、模型、技能、擴充功能與 MCP 配置。
 
 <p align="center">
   <img src="assets/readme-chat.jpg" alt="PiWeb：可自架的 Pi Coding Agent 網頁介面，展示專案工作區、AI 對話和工具呼叫" width="840" />
@@ -43,122 +41,59 @@
     <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="桌面端提示詞範本工作區" /><br /><strong>提示詞範本</strong></td>
     <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光外觀" /><br /><strong>暮色微光外觀</strong></td>
   </tr>
-  <tr>
-    <td colspan="2" align="center"><img src="assets/readme-mobile.png" width="270" alt="手機端對話" /><br /><strong>手機端對話</strong></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><img src="assets/readme-mobile-workspaces.png" width="250" alt="手機端工作區側欄" /><br /><strong>工作區</strong></td>
-    <td width="50%" align="center"><img src="assets/readme-mobile-import.png" width="250" alt="手機端會話匯入" /><br /><strong>手機端匯入</strong></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><img src="assets/readme-mobile-files.png" width="250" alt="手機端檔案檢視器" /><br /><strong>檔案檢視器</strong></td>
-    <td width="50%" align="center"><img src="assets/readme-mobile-models.png" width="250" alt="手機端模型供應商選擇" /><br /><strong>模型供應商</strong></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><img src="assets/readme-mobile-context.png" width="250" alt="手機端上下文檢查器" /><br /><strong>手機端上下文檢查器</strong></td>
-    <td width="50%" align="center"><img src="assets/readme-mobile-prompts.png" width="250" alt="手機端提示詞範本" /><br /><strong>手機端提示詞範本</strong></td>
-  </tr>
 </table>
+
+<p align="center">
+  <img src="assets/readme-mobile-showcase.png" width="840" alt="手機端介面合集：對話、工作區、會話匯入、檔案檢視器、模型供應商、上下文檢查器、提示詞範本" /><br />
+  <strong>手機端介面</strong> — 對話 · 工作區 · 會話匯入 · 檔案檢視器 · 模型供應商 · 上下文檢查器 · 提示詞範本
+</p>
 
 ## 目錄
 
 - [特色功能](#特色功能)
-- [快速開始](#快速開始)
-- [使用與遠端連線](#使用與遠端連線)
-- [配置](#配置)
-- [工作原理](#工作原理)
-- [說明文件](#說明文件)
-- [貢獻](#貢獻)
-- [致謝](#致謝)
-- [授權條款](#授權條款)
+- [安裝與更新](#安裝與更新)
+- [更多文件](#更多文件)
+- [貢獻與授權](#貢獻與授權)
 
 ## 特色功能
 
-- **對話、Markdown 與圖片** — 串流顯示思考過程、工具呼叫、Markdown 正文、離線 **KaTeX** 數學公式（`$...$`、`$$...$$`、`\(...\)`、`\[...\]`、```` ```math ````）與按需安全 **Mermaid** 圖表（支援「圖表 / 原始碼」切換與放大檢視）。支援透過輸入框 **`+`** 選單、拖放或貼上上傳檔案與圖片，或透過原生/內建目錄選擇器附加**資料夾參照**；在內嵌 **Git 分支選擇器**直接切換本機分支或追蹤遠端分支；支援單獨傳圖、複製圖片及帶圖/技能訊息就地編輯重傳；透過**按日分組時間軸大綱**快速跳轉，執行時可補充指示或排隊並就地修改佇列，亦可在回合膠囊與上下文圓環檢視耗時與 token 用量。
-- **工作區與會話** — 按專案資料夾組織會話。支援新增、重新命名、分支、釘選、封存、恢復草稿，以及匯出為預設去識別化的 JSONL 或 HTML。
-- **會話匯入** — 搜尋並匯入 Claude Code、Codex、OpenCode、Grok、ZCode、dsh、Kimi Code、WorkBuddy、Antigravity、Antigravity CLI、Qwen Code 和 Cursor 的本機歷史。PiWeb 就地唯讀讀取原始檔案。
-- **檔案、Diff 與生長樹** — 在專案生長樹中按輪檢視改動，包括 `SKILL.md` 讀取步驟和 codemode 內的呼叫。支援原始碼高亮、Markdown 預覽（自動解析對話中的裸檔名跳轉）、**檔案檢視器獨立縮放**（`− / 100% / +`）、統一或並排 Diff（支援按區塊暫存）、對話引用選取行，以及 Git 抽屜的拉取/推送/提交操作。
-- **模型、技能、擴充功能與提示詞範本** — 配置內建或自訂模型供應商（支援端點能力偵測與後台思考檔位探測），使用 Pi 的 MCP 工具並按**全域 / 專案**作用域管理 Pi 套件、技能與**提示詞範本**（支援頁面內新建 `.md`、多檔拖放或貼上 Markdown 批次匯入、一鍵複製/匯出 `.md`、在**檔案檢視器中就地編輯原始碼儲存**、啟停開關以及系統資源回收筒刪除）。[透過 Pi 安裝擴充功能套件](docs/resources.md)，原生互動與 JSON UI 使用內建網頁介面。
-- **上下文檢查器** — 支援互動式矩形樹圖（**圖模式**）與 400 格華夫格（**清單模式**），按五大語意分組（`系統提示詞`、`工具`、`檔案`、`工具結果`、`對話內容`）檢視上下文分佈、提示詞快取命中率與剩餘請求估算，點擊下鑽檢視項目詳情，並可在標題列內嵌修改模型**上下文視窗**上限（支援 `200K`/`1M`）。
-- **手機訪問、外觀與語言** — 在「設定 → 遠端連線」掃碼配對連線，並在一般設定中自訂外觀（**北歐紙墨**與**暮色微光**配色 + 淺色/深色/跟隨系統）與字體（介面與對話字型大小）。介面支援簡體中文、繁體中文、English、日本語和 Русский。
+- **對話與工作區** — 串流推理與工具呼叫、離線 **KaTeX** 公式與 **Mermaid** 圖表、`+` 檔案/資料夾參照、內嵌 **Git 分支切換**、按日時間軸大綱、會話分支/釘選/草稿恢復及去識別化 JSONL/HTML 匯出。
+- **多端會話匯入** — 唯讀檢索並匯入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh 歷史。
+- **檔案、Diff 與生長樹** — 按輪追溯 Git 變動樹、語法高亮、可縮放 Markdown 預覽、並排 Diff 分區段暫存與提交推送。
+- **模型、技能與擴充** — 端點能力偵測與思考檔位探測、MCP 工具、套件與技能開關、可直接在檢視器內編輯的 `.md` [提示詞範本](docs/resources.md)，以及[擴充功能 Web UI](docs/extension-web-ui.md)。
+- **上下文與行動體驗** — 矩形樹圖與 400 格華夫格檢查器（支援內嵌修改 `200K`/`1M`）、一鍵掃碼遠端連線、**北歐紙墨** / **暮色微光** 外觀與五國語言介面。
 
-## 快速開始
+## 安裝與更新
 
-需要 **Node.js ≥ 22.19.0**（`package.json` 中的 `engines`），推薦 Node 24。專案生長曆史功能需要 Git。
+需要 **Node.js ≥ 22.19.0**（推薦 Node 24；專案生長歷史功能需要 Git）。發布套件自帶封存構建，啟動後直接開啟 `http://127.0.0.1:30141`（本機迴環預設免登入），並與既有 `pi` CLI 共用 `~/.pi/agent`。
 
 ```bash
+# 安裝並啟動
 npm install -g @rexvane/piweb
 piweb
+
+# 更新版本（終端執行，或點擊左下角提示 / 設定 → 一般中的「更新」）
+npm install -g @rexvane/piweb@latest
 ```
 
-PiWeb 預設直接在本機迴環開啟 `http://127.0.0.1:30141` 頁面且無需登入（除非設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1` 或 `--public-url`），同時區域網與隧道連線仍保持認證開啟（連接埠被佔用時自動遞增）。在設定中配置模型供應商，或沿用既有的 pi 設定。發布套件只註冊 `piweb` 命令，不會與官方 `pi` CLI 衝突。包內已包含封存的生產構建；如果安裝時跳過了生命週期腳本，第一次啟動會先構建一次再提供服務。詳見[安裝與建置](docs/operations/install-and-build.md)。
-
-## 使用與遠端連線
-
-```bash
-piweb                    # http://127.0.0.1:30141
-piweb -p 30143 --no-open # 指定連接埠，不自動開啟瀏覽器
-piweb -H 0.0.0.0         # 同時把主服務綁到區域網（認證仍然開啟）
-```
+**常用 CLI 參數**（`piweb -p 30143 --no-open`、`piweb -H 0.0.0.0`）：
 
 | 選項 | 說明 |
 | --- | --- |
-| `-p, --port <port>` | 監聽連接埠（預設 30141，環境變數 `PORT`） |
-| `-H, --hostname <host>` | 繫結地址（預設 127.0.0.1，環境變數 `PI_WEB_HOSTNAME`） |
-| `--public-url <url>` | 公開地址，用於登入連結，並自動加入 Host 白名單（環境變數 `PI_WEB_PUBLIC_URL`） |
-| `--dev` | 開發模式（僅迴環） |
-| `--no-open` | 不自動開啟瀏覽器 |
-| `-h, --help` | 顯示用法 |
+| `-p, --port <port>` | 監聽連接埠（預設 `30141`，佔用自動遞增；環境變數 `PORT`） |
+| `-H, --hostname <host>` | 繫結主機（預設 `127.0.0.1`；環境變數 `PI_WEB_HOSTNAME`，非本機繫結開啟認證） |
+| `--public-url <url>` | 公開訪問地址（環境變數 `PI_WEB_PUBLIC_URL`，自動加入 Host 白名單） |
+| `--dev` / `--no-open` / `-h` | 開發模式（僅迴環）/ 不自動開啟瀏覽器 / 幫助 |
 
-本機迴環直連預設免登入（除非設了 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、非迴環 `-H` 或 `--public-url`）；區域網、隧道與代理轉發請求預設開啟啟動令牌認證，可在 **設定 → 遠端連線** 掃碼一鍵配對手機端（`0.0.0.0:30142` 手機排版代理 + Cloudflare 快速隧道）。再次執行 `piweb` 會重新開啟已有例項。
+手機端可在 **設定 → 遠端連線** 直接掃碼訪問（內建 `0.0.0.0:30142` 代理 + Cloudflare 快速隧道）。完整環境變數（`PI_CODING_AGENT_DIR`、認證、代理等）與升級回滾細則見下方文件。
 
-macOS、Linux 與 Windows 全域 npm 安裝均支援在網頁端或左下角提示條一鍵點擊**更新**；手動升級（`npm install -g @rexvane/piweb@latest`）、解除安裝、降級與 `.next-releases` 回退見[發布、降級與回滾](docs/operations/release-and-rollback.md)。完整認證細節、令牌/Cookie 規則及反向代理設定（`PI_WEB_TRUSTED_HOSTS`、`PIWEB_REMOTE_LAN=0`）見[環境與安全說明](docs/operations/environment.md#认证与密钥)。
+## 更多文件
 
-## 配置
+- [安裝與建置](docs/operations/install-and-build.md) · [環境變數參考](docs/operations/environment.md) · [資料、隱私與留存](docs/operations/data-and-privacy.md) · [發布、降級與回滾](docs/operations/release-and-rollback.md)
+- [最新發布說明（0.3.45）](docs/releases/0.3.45.md) · [資源與提示詞範本](docs/resources.md) · [擴充功能 Web UI](docs/extension-web-ui.md) · [擴充功能範例](examples/piweb-extensions/README.md) · [文件導覽](docs/README.md)
 
-取值來自程序環境。命令列引數會覆蓋對應的環境變數。含作業系統路徑約定的維護文件見[環境變數參考](docs/operations/environment.md)。
+## 貢獻與授權
 
-| 變數 | 預設值 | 含義 |
-| --- | --- | --- |
-| `PORT` | `30141` | 主監聽連接埠。`piweb -p` 優先；連接埠被佔用時啟動器會按 `+1` 重試。 |
-| `PI_WEB_HOSTNAME` | `127.0.0.1` | 主繫結地址（等同 `-H`）。非迴環繫結仍會保持認證開啟。 |
-| `PI_WEB_AUTH` | `1` | 認證開關。本機迴環直連預設免登入（除非設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`）；`0` 僅在繫結迴環且沒有公開地址時被接受。 |
-| `PI_WEB_REQUIRE_LOCAL_AUTH` | 未設定 | 設為 `1` 時停用本機迴環直連免認證，強制 `127.0.0.1` / `localhost` 也必須透過啟動令牌或工作階段 Cookie 登入。 |
-| `PI_WEB_PUBLIC_URL` | 未設定 | 公開地址（等同 `--public-url`）。其主機名會加入 Host 白名單。 |
-| `PI_WEB_TRUSTED_HOSTS` | 空 | 自建反代或命名隧道的 Host 白名單，逗號分隔。 |
-| `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi / PiWeb 共用的 agent 目錄。它不是唯一資料根，見[資料與隱私](docs/operations/data-and-privacy.md)。 |
-| `PIWEB_REMOTE_LAN` | 啟用 | `0` / `false` / `off` / `no` 關閉區域網代理和 Cloudflare 快速隧道的自動準備。 |
-| `PIWEB_REMOTE_LAN_PORT` | `30142` | 內建區域網 / 手機代理的監聽連接埠。 |
-| `HTTP_PROXY` / `HTTPS_PROXY` | 未設定 | 模型請求使用的代理。設定 → 通用 → 網路代理預設使用系統代理，也支援直連、識別出的代理或自訂位址。 |
-| `PI_WEB_UPDATE_CHECK` | `1` | 設為 `0` 時跳過啟動時的更新檢查。設定 → 檢查更新仍可用。 |
-| `PI_OFFLINE` | 未設定 | `1` / `true` / `yes` 跳過 PiWeb / SDK 的聯網動作，例如更新檢查。 |
-
-完整環境變數（含代理、金鑰、清理留存、建置發布上限與內部測試開關）見[環境變數參考](docs/operations/environment.md)。
-
-## 工作原理
-
-PiWeb 是基於 Next.js 16 + React 19 的 TypeScript 應用，封裝了官方 `@earendil-works/pi-*` SDK。`piweb` 命令（`bin/piweb.js` → `scripts/launcher.mjs`）會選擇空閒連接埠、生成一次性啟動令牌、拉起 Next.js 服務，並開啟本機地址。未設定 `PI_WEB_REQUIRE_LOCAL_AUTH=1`、`--public-url` 或非迴環繫結時，本機迴環直連免登入；遠端、區域網與隧道用戶端則將令牌或配對碼兌換為經 HMAC 簽名的會話 Cookie，在生產模式且認證開啟時還會準備區域網入口和 Cloudflare 快速隧道。
-
-PiWeb 不會取代單獨安裝的 `pi` CLI。兩者**共用同一個 agent 目錄**（預設 `~/.pi/agent`，或由 `PI_CODING_AGENT_DIR` 指定）。該目錄是主要儲存，但不是唯一資料根——會話匯入會讀取家目錄下其他工具的歷史，全域性技能可能位於 `~/.agents/skills`。詳見[資料、隱私與留存](docs/operations/data-and-privacy.md)。
-
-## 說明文件
-
-- [安裝與建置](docs/operations/install-and-build.md)
-- [環境變數參考](docs/operations/environment.md)
-- [資料、隱私與留存](docs/operations/data-and-privacy.md)
-- [發布、降級與回滾](docs/operations/release-and-rollback.md)
-- [最新發布說明（0.3.44）](docs/releases/0.3.44.md)
-- [擴充功能 Web UI](docs/extension-web-ui.md) 與[擴充功能範例](examples/piweb-extensions/README.md)
-- 文件導覽：[docs/README.md](docs/README.md)
-
-## 貢獻
-
-歡迎在 [github.com/RexVane/PiWeb](https://github.com/RexVane/PiWeb) 提交 issue 和 pull request。開發環境、專案結構、提交前檢查和問題反饋方式見 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-## 致謝
-
-上游專案、配色方案（含 [@webkubor](https://github.com/webkubor) 提供的歷史天青、粉霞配色）與參考來源見 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)。依賴許可證見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
-
-## 授權條款
-
-[MIT](LICENSE)
+- **參與貢獻**：[CONTRIBUTING.md](CONTRIBUTING.md) · [GitHub Issues / PR](https://github.com/RexVane/PiWeb)
+- **致謝與合規**：[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- **開源授權**：[MIT](LICENSE)
