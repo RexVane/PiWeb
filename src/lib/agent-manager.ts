@@ -64,6 +64,7 @@ import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/
 import { onThinkingCapabilitiesChanged } from "./automatic-thinking";
 import { editSessionQueue, sessionQueueState, QueueEditError } from "./session-queue";
 import { buildEffectiveContext, type BuildEffectiveContextInput, type EffectiveContextResponse, type EffectiveModelRef } from "./effective-context";
+import { registerActiveSessionRuntime } from "./active-session-registry";
 import type {
 	AgentCommand,
 	ContextBreakdown,
@@ -3773,3 +3774,5 @@ export async function exportSession(
 		await recycleTemporaryDirectory(temporary).catch((error) => console.warn("[piweb] Temporary export was retained because recycling failed", error));
 	}
 }
+
+registerActiveSessionRuntime({ activeStatus, syncSessionsFromDisk });

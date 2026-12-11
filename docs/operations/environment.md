@@ -45,6 +45,13 @@
 | `PI_WEB_REQUIRE_LOCAL_AUTH` | 未设置 | 设为 `1` 时禁用本机回环直连免认证，强制本机 `127.0.0.1` / `localhost` 请求也使用启动令牌或会话 Cookie 认证。 |
 | `PI_WEB_PASSWORD` | 已废弃 | 已移除密码登录。设置后启动器**拒绝启动**并提示删除该变量。 |
 
+认证与反向代理约定：
+
+- **令牌与 Cookie**：需要认证时，通过 `GET /?token=…` 兑换 HMAC 签名、HttpOnly 会话 Cookie（有效期 30 天；HTTPS 下带 `Secure`）；回环免登录生效时，访问 `/?token=…` 会直接跳转 `/` 而不消耗令牌。启动令牌不接受用于 API 路径或 `Authorization` 头。
+- **关闭认证（`PI_WEB_AUTH=0`）**：仅允许回环绑定且未设置 `--public-url` / `PI_WEB_PUBLIC_URL`，否则启动器拒绝启动；关闭时不会准备内置 LAN 代理和 Cloudflare 隧道。
+- **开发模式（`--dev` / `PI_WEB_DEV=1`）**：仅允许回环绑定；Next.js 开发端点不受启动令牌保护。
+- **自建反向代理或隧道**：代理指向 `127.0.0.1:30142`（手机排版）或 `127.0.0.1:30141`（桌面），保持 `PI_WEB_AUTH=1`，并把外部域名加入 `PI_WEB_TRUSTED_HOSTS`（或 `--public-url`），否则请求返回 `403 untrusted host`。配合 `PIWEB_REMOTE_LAN=0` 可关闭内置代理与快速隧道自动准备；在设置中「让所有设备重新登录」会作废已有 Cookie 与配对码，同时保留处于回环免认证的宿主本机连接。
+
 ## 数据、工具与留存
 
 | 变量 | 默认值 | 作用 |

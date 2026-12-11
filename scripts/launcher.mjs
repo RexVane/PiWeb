@@ -657,18 +657,17 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 			// 本机地址通过代理自动签发会话 Cookie 预热，避免消耗一次性的启动令牌。
 			const canRunWarmup = currentPlan.command !== "dev" && env.PIWEB_SKIP_WARMUP !== "1";
 			const warmToken = canRunWarmup && authOn && !isLoopback(new URL(url).hostname) ? currentPlan.env.PI_WEB_LAUNCH_TOKEN : undefined;
-			let warmPromise = null;
-			if (canRunWarmup) {
-				const warm = dependencies.warmFirstPaint ?? warmFirstPaint;
-				warmPromise = Promise.resolve(warm(url, { token: warmToken, signal: controller.signal })).then(() => true, () => false);
-			}
 			const ready = async (attempt = 0) => {
 				if (controller.signal.aborted || attempt > 350) return;
 				if (await checkHealth(url, { signal: controller.signal })) {
 					if (controller.signal.aborted) return;
-					if (warmPromise) {
+					if (canRunWarmup) {
 						log("[piweb] 预热首屏…");
-						await warmPromise;
+						const warm = dependencies.warmFirstPaint ?? warmFirstPaint;
+						const warmPromise = Promise.resolve(warm(url, { token: warmToken, signal: controller.signal })).then(() => true, () => false);
+						// 本机免认证预热不消耗启动令牌，不让超多会话把就绪和拉起浏览器无限拖慢；带令牌预热则等令牌轮换完成再开页。
+						if (warmToken) await warmPromise;
+						else await Promise.race([warmPromise, delay(250, controller.signal)]);
 						if (controller.signal.aborted) return;
 					}
 					log(`[piweb] 就绪：${url}`);

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkForUpdate, runUpdate, UpdateBusyError, type UpdateTarget } from "@/lib/update-service";
 import { ensureStartupCheck, markUpdated, recordCheck } from "@/lib/update/startup-check";
-import { activeStatus } from "@/lib/agent-manager";
 import { apiError } from "@/lib/api-error";
 import { runShutdownHooks } from "@/lib/graceful-shutdown";
 
@@ -56,6 +55,7 @@ export async function POST(req: Request) {
 			return json({ success: true, data: check });
 		}
 		const assertIdle = async () => {
+			const { activeStatus } = await import("@/lib/agent-manager");
 			if (Object.values(activeStatus()).some((session) => session.streaming)) {
 				throw new UpdateBusyError("An agent session is running. Wait for it to finish and update in a maintenance window; do not start new sessions until the release is ready.");
 			}

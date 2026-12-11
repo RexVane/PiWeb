@@ -338,7 +338,7 @@ export async function listModels(): Promise<{
 export async function listModelsForPiWeb(runtime?: ModelRuntime): Promise<{ providers: ProviderView[]; models: ModelView[] }> {
 	if (runtime) await refreshModelRuntimeIfFilesChanged();
 	const data = runtime ? await listModelsUncached(runtime) : await listModels();
-	const patterns = await getEnabledModelPatterns();
+	const patterns = await getEnabledModelPatterns(getAgentDir());
 	return filterPiWebModelCatalog(data, patterns, runtime ?? await getModelRuntime());
 }
 
@@ -407,7 +407,7 @@ async function readWorkspaceModelCatalog(cwd: string, agentDir: string, sourceAg
 	if (!workspaceCatalogCurrent(context)) throw new CatalogChangedDuringRead();
 	const previous = workspaceCatalogs.get(scope);
 	if (previous && workspaceCatalogCurrent(previous.context) && Date.now() >= previous.at && Date.now() - previous.at < LIST_TTL_MS) return previous;
-	const patterns = await getEnabledModelPatterns();
+	const patterns = await getEnabledModelPatterns(sourceAgentDir);
 	const definitions = await withResourceLock(async () => {
 		const runtime = getResourceLoader(cwd).getExtensions().runtime;
 		return {

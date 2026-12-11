@@ -25,16 +25,19 @@ export async function registerNode() {
 		updateTimer.unref?.();
 	}
 
-	// 生产模式下等健康检查就绪并拉起浏览器后，在后台预热会话/工作区/模型目录，与浏览器加载并行。
+	// 生产模式下在首屏就绪后分两批预热：轻量的会话索引与工作区最先热身，重的 Pi SDK / 模型目录延后，避免堵住健康检查。
 	if (process.env.NODE_ENV === "production" && !process.env.VITEST && process.env.PIWEB_SKIP_WARMUP !== "1") {
-		const warmTimer = setTimeout(() => {
+		const lightWarmTimer = setTimeout(() => {
 			void Promise.allSettled([
 				import("./lib/session-reader").then(({ listSessions }) => listSessions()),
 				import("./lib/workspace-store").then(({ getWorkspaceRegistry }) => getWorkspaceRegistry()),
-				import("./lib/models-service").then(({ listModelsForPiWeb }) => listModelsForPiWeb()),
 			]);
 		}, 80);
-		warmTimer.unref?.();
+		lightWarmTimer.unref?.();
+		const modelWarmTimer = setTimeout(() => {
+			void import("./lib/models-service").then(({ listModelsForPiWeb }) => listModelsForPiWeb()).catch(() => {});
+		}, 600);
+		modelWarmTimer.unref?.();
 	}
 
 	const { remoteBlocked, remoteLanEnabled, ensureRemoteAccess } = await import("./lib/remote/supervisor");

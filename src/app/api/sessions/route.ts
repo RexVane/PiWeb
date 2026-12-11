@@ -3,7 +3,7 @@ import { after, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { sortArchivedSessions } from "@/lib/archived-sessions-sort";
 import { listSessions } from "@/lib/session-reader";
-import { activeStatus, warmSessionResources } from "@/lib/agent-manager";
+import { getLoadedActiveStatus } from "@/lib/active-session-registry";
 import { canonicalWorkspacePath, getWorkspaceRegistry } from "@/lib/workspace-store";
 import path from "node:path";
 
@@ -62,7 +62,7 @@ export async function GET(req: Request) {
 			success: true,
 			data: {
 				sessions: page,
-				running: activeStatus(),
+				running: getLoadedActiveStatus(),
 				workspaceRegistry,
 				...(limit !== null ? { total: visible.length, nextOffset } : {}),
 			},
@@ -70,7 +70,7 @@ export async function GET(req: Request) {
 		const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
 		// Resource discovery can load extensions and read many source files. Start
 		// it after the sidebar response is sent, not while computing that response.
-		after(() => warmSessionResources(recentCwds));
+		after(() => import("@/lib/agent-manager").then(({ warmSessionResources }) => warmSessionResources(recentCwds)));
 		if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-cache" } });
 		return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", ETag: etag, "Cache-Control": "private, no-cache" } });
 	} catch (err: any) {

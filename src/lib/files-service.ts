@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BoundaryError, isPathInside, resolveWorkspacePath, samePath } from "./path-security";
-import { getAgentDir } from "./pi";
+import { getAgentDir } from "./agent-paths";
 import { resolveGitBin } from "./growth-service";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { StringDecoder } from "node:string_decoder";

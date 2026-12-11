@@ -6,9 +6,9 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { createHash, randomUUID } from "node:crypto";
 import type { SessionSummary, WebMessage } from "./types";
-import { getManaged, getSessionHistory, syncSessionsFromDisk } from "./agent-manager";
+import { syncLoadedSessionsFromDisk } from "./active-session-registry";
 import type { HistoryPage } from "./chat/web-history";
-import { getAgentDir } from "./pi";
+import { getAgentDir } from "./agent-paths";
 import { BoundaryError, isPathInside } from "./path-security";
 import { promptTitleText } from "./chat/skill-expansion";
 import { canonicalWorkspacePath } from "./workspace-store";
@@ -358,7 +358,7 @@ export async function listSessions(query?: string, options: SessionListOptions =
 		list = await scanning;
 		listCache = { at: Date.now(), source, list };
 		// 顺带看看开着的会话有没有被终端 pi 写过（见 agent-manager syncWithDisk）
-		syncSessionsFromDisk();
+		syncLoadedSessionsFromDisk();
 	}
 	if (query?.trim()) {
 		const q = query.trim().toLowerCase();
@@ -418,6 +418,7 @@ export async function readSession(sessionPath: string): Promise<{
 	messages: WebMessage[];
 	historyPage: Omit<HistoryPage, "messages" | "trajectory">;
 }> {
+	const { getManaged, getSessionHistory } = await import("./agent-manager");
 	const managed = getManaged(sessionPath);
 	const { messages, trajectory: _trajectory, ...page } = getSessionHistory(managed);
 	const sm = managed.sm;

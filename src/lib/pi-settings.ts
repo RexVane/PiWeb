@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { invalidateJsonFile } from "./agent-config";
-import { getAgentDir, reloadSettingsManagers, resolveProjectTrust } from "./pi";
+import { getAgentDir } from "./agent-paths";
 import { readFileBounded } from "./read-file-bounded";
 import { withSettingsWriteLock } from "./settings-write-lock";
 import { redactUrlCredentials } from "./secret-redaction";
@@ -68,12 +68,12 @@ const QUEUE_MODES: readonly QueueMode[] = ["all", "one-at-a-time"];
 const MAX_NUMBER = 1_000_000_000;
 
 /** settings.json 走统一缓存：文件没变就不重复读盘解析（每次快照 / 模型目录都会读它） */
-function settingsFile(): string {
-	return path.join(getAgentDir(), "settings.json");
+function settingsFile(agentDir = getAgentDir()): string {
+	return path.join(agentDir, "settings.json");
 }
 
-function webProxyFile(): string {
-	return path.join(getAgentDir(), "web-proxy.json");
+function webProxyFile(agentDir = getAgentDir()): string {
+	return path.join(agentDir, "web-proxy.json");
 }
 
 function readDirectProxyMode(): boolean {
@@ -85,8 +85,8 @@ function readDirectProxyMode(): boolean {
 	}
 }
 
-function writeDirectProxyMode(direct: boolean): void {
-	const file = webProxyFile();
+function writeDirectProxyMode(direct: boolean, agentDir = getAgentDir()): void {
+	const file = webProxyFile(agentDir);
 	if (direct) {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		fs.writeFileSync(file, `${JSON.stringify({ mode: "direct" }, null, 2)}\n`, "utf8");
@@ -102,16 +102,16 @@ async function readSettingsObject(file: string): Promise<Record<string, unknown>
 	if (errors.length || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new PiSettingsValidationError("Settings file is not a valid object");
 	return parsed as Record<string, unknown>;
 }
-async function readSettingsFileStrict(): Promise<Record<string, unknown>> {
-	return readSettingsObject(settingsFile());
+async function readSettingsFileStrict(agentDir?: string): Promise<Record<string, unknown>> {
+	return readSettingsObject(settingsFile(agentDir));
 }
 function mergedSettings(global: Record<string, unknown>, project: Record<string, unknown>): Record<string, unknown> {
 	return { ...global, ...project, compaction: { ...objectOf(global.compaction), ...objectOf(project.compaction) }, retry: { ...objectOf(global.retry), ...objectOf(project.retry) }, httpProxy: global.httpProxy, cacheWarming: global.cacheWarming };
 }
 
 /** enabledModels 是 pi 的模型范围；没写或写错就不过滤 PiWeb 的选择器 */
-export async function getEnabledModelPatterns(): Promise<string[] | null> {
-	const patterns = (await readSettingsFileStrict()).enabledModels;
+export async function getEnabledModelPatterns(agentDir?: string): Promise<string[] | null> {
+	const patterns = (await readSettingsFileStrict(agentDir)).enabledModels;
 	if (!Array.isArray(patterns) || patterns.some((pattern) => typeof pattern !== "string")) return null;
 	return patterns;
 }
@@ -152,6 +152,7 @@ export async function getPiSettings(cwd?: string): Promise<PiSettings> {
 	if (!cwd) return normalizedSettings(global, directMode);
 	const projectRoot = await resolveWorkspacePath(cwd);
 	const project = readJsoncSettingsObjectSync(path.join(projectRoot, ".pi", "settings.json"), { projectRoot });
+	const { resolveProjectTrust } = await import("./pi");
 	const trusted = resolveProjectTrust(cwd).trusted;
 	return { ...normalizedSettings(mergedSettings(global, project), directMode), effective: normalizedSettings(trusted ? mergedSettings(global, project) : global, directMode), projectTrusted: trusted };
 }
@@ -240,7 +241,9 @@ export async function patchPiSettings(value: unknown, cwd?: string): Promise<PiS
 	const patch = validatePiSettingsPatch(value);
 	if (cwd && (patch.httpProxy !== undefined || patch.cacheWarming !== undefined)) throw new PiSettingsValidationError("Network proxy and cache warming are global settings");
 	const projectRoot = cwd ? await resolveWorkspacePath(cwd) : undefined;
-	const file = projectRoot ? path.join(projectRoot, ".pi", "settings.json") : settingsFile();
+	const { getAgentDir: piAgentDir, reloadSettingsManagers } = await import("./pi");
+	const agentDir = piAgentDir();
+	const file = projectRoot ? path.join(projectRoot, ".pi", "settings.json") : settingsFile(agentDir);
 	// retryBusy：Windows 并发写时 settings.json 的 rename/lock 可能暂时 EACCES/EPERM/EBUSY，
 	// 在锁内退避重试；合并式 patch 是幂等的，重试安全。重试耗尽由路由映射为 409/503。
 	await withSettingsWriteLock(file, async () => {
@@ -258,12 +261,13 @@ export async function patchPiSettings(value: unknown, cwd?: string): Promise<PiS
 			return raw;
 		}, { projectRoot });
 		if (patch.httpProxy !== undefined) {
-			writeDirectProxyMode(patch.httpProxy === "direct");
+			writeDirectProxyMode(patch.httpProxy === "direct", agentDir);
 		}
 		invalidateJsonFile(file);
 	}, { retryBusy: true });
 	// 正在运行的会话每次压缩/重试都从 SettingsManager 读：让它们重新读盘，改动立即生效
-	try { await reloadSettingsManagers(); }
-	catch (error) { throw new PiSettingsRefreshError(patch, error); }
+	try {
+		await reloadSettingsManagers();
+	} catch (error) { throw new PiSettingsRefreshError(patch, error); }
 	return patch;
 }

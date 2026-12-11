@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "./agent-paths";
 import lockfile from "proper-lockfile";
 import { GROWTH_EXCLUDE_DIRS } from "./growth-tree";
 import { utf8Prefix } from "./text-sanitize";

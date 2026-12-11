@@ -8,7 +8,7 @@ import path from "node:path";
 import { APP_ROOT } from "./app-root";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { getAgentDir } from "./pi";
+import { getAgentDir } from "./agent-paths";
 import { randomUUID } from "node:crypto";
 import { withExternalSettingsLock, withSettingsWriteLock } from "./settings-write-lock";
 import { createRecoverableCopy } from "./recoverable-remove";

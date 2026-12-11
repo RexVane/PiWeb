@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { decodeSessionId, getAgentDir, isSessionId } from "./pi";
+import { decodeSessionId, getAgentDir, isSessionId } from "./agent-paths";
 import { BoundaryError, isPathInside, samePath } from "./path-boundary";
 
 export { BoundaryError, isPathInside, samePath } from "./path-boundary";

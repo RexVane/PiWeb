@@ -18,10 +18,10 @@ import {
 	createCodemodeExtension,
 	createMcpExtension,
 	createToolSearchExtension,
-	getAgentDir,
 	hasTrustRequiringProjectResources,
 	loadProjectContextFiles,
 } from "@earendil-works/pi-coding-agent";
+import { encodeSessionId, decodeSessionId, isSessionId, getAgentDir } from "./agent-paths";
 
 import { modelFilesFingerprint, reloadStoredCredentials } from "./model-files";
 import { invalidateJsonFile } from "./agent-config";
@@ -648,17 +648,7 @@ export function getPackageManager(cwd: string): DefaultPackageManager {
 }
 
 /** 会话 JSONL 绝对路径 ↔ URL 安全 id */
-export function encodeSessionId(sessionPath: string): string {
-	return Buffer.from(sessionPath, "utf8").toString("base64url");
-}
-
-export function decodeSessionId(id: string): string {
-	return Buffer.from(id, "base64url").toString("utf8");
-}
-
-export function isSessionId(id: string): boolean {
-	return /^[A-Za-z0-9_-]+$/.test(id) && id.length > 8;
-}
+export { encodeSessionId, decodeSessionId, isSessionId };
 
 /** 打开已有会话（不启动 agent，仅读文件树） */
 export function openSessionManager(sessionPath: string, sessionDir?: string): SessionManager {

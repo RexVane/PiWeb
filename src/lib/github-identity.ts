@@ -19,7 +19,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { resolveGitBin } from "./growth-service";
-import { getAgentDir } from "./pi";
+import { getAgentDir } from "./agent-paths";
 
 const exec = promisify(execFile);
 
