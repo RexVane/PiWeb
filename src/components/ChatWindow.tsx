@@ -1194,7 +1194,9 @@ function CustomStep({ customType, text }: { customType: string; text: string }) 
 
 function WorkingStep({ startedAt, outputTokens, workingMessage }: { startedAt: number; outputTokens?: number; workingMessage?: string | null }) {
 	const elapsed = useElapsed(startedAt, true);
-	const label = workingMessage || "Working…";
+	const { t } = useI18n();
+	// 没有具体步骤可显示时用界面语言的「工作中」，不写死英文。
+	const label = workingMessage || t.workingLabel;
 	return (
 		<Step kind="work" tone="live" live>
 			<div className="pw-line pw-work-line">

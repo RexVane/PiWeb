@@ -98,7 +98,8 @@ describe("ChatWindow process phases UI", () => {
 		const workStep = container.querySelector('.pw-step[data-kind="work"]') as HTMLElement | null;
 		expect(workStep).not.toBeNull();
 		expect(workStep!.querySelector(".pw-pi svg")).not.toBeNull();
-		expect(workStep!.textContent).toContain("Working…");
+		// The fallback label follows the interface language instead of hardcoded English.
+		expect(workStep!.textContent).toContain("工作中…");
 		expect(workStep!.querySelector("button")).toBeNull();
 		expect(workStep!.textContent).not.toContain("已推进");
 		expect(workStep!.textContent).not.toContain("查看实时思路");

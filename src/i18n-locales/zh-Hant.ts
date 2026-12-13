@@ -111,6 +111,7 @@ export const zhHant: Dict = {
 	candidateAdopt: "新增 {n} 個",
 	candidateInCatalog: "已在目錄中",
 	thinkingStepLive: "正在思考下一步",
+	workingLabel: "工作中…",
 	stepRunning: "正在執行",
 	stepRan: "已執行",
 	stepRead: "已讀取",

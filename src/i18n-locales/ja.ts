@@ -111,6 +111,7 @@ export const ja: Dict = {
 	candidateAdopt: "{n} 個を追加",
 	candidateInCatalog: "カタログにあり",
 	thinkingStepLive: "次のステップを思考中",
+	workingLabel: "作業中…",
 	stepRunning: "実行中",
 	stepRan: "実行済み",
 	stepRead: "読み取り済み",

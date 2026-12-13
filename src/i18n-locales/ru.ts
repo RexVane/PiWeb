@@ -111,6 +111,7 @@ export const ru: Dict = {
 	candidateAdopt: "Добавить ({n})",
 	candidateInCatalog: "Уже в каталоге",
 	thinkingStepLive: "Продумывает следующий шаг",
+	workingLabel: "Работаю…",
 	stepRunning: "Выполняется",
 	stepRan: "Выполнено",
 	stepRead: "Прочитано",
