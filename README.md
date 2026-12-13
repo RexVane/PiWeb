@@ -59,8 +59,8 @@
 
 - **Chat &amp; workspaces** — Streaming reasoning/tools, offline **KaTeX** &amp; **Mermaid**, `+` file refs, inline **Git branch switching**, day-grouped timeline, session branching/pinning/drafts, and redacted JSONL/HTML export.
 - **Session import** — Read-only search &amp; import from Claude Code, Codex, OpenCode, Cursor, Antigravity, Kimi Code, WorkBuddy, Qwen Code, Grok, ZCode, and dsh.
-- **Files, diffs &amp; growth tree** — Per-round Git history tree, syntax highlighting, zoomable Markdown previews, side-by-side diffs with hunk staging, and Git push/pull/commit.
-- **Models, skills &amp; extensions** — Custom/built-in providers with thinking probing, MCP tools, package/skill toggles, editable `.md` [prompt templates](docs/resources.md), and [extension Web UI](docs/extension-web-ui.md).
+- **Overview, terminal &amp; diffs** — Compact session overview popover (workspace, GitHub identity, running PTY tasks, and outputs), interactive right-drawer **PTY terminal** (`node-pty` + `xterm`), per-round Git growth tree, code highlighting, zoomable Markdown previews, and side-by-side diffs with hunk staging.
+- **Models, skills &amp; extensions** — Custom/built-in providers with thinking probing, MCP tools, package/skill toggles, editable `.md` [prompt templates](docs/resources.md), and inline [extension Web UI](docs/extension-web-ui.md).
 - **Context &amp; mobile UI** — Treemap and 400-cell context inspector with inline `200K`/`1M` editing, QR mobile pairing, **Nord &amp; Paper** / **Dusk &amp; Mist** themes, and 5 UI languages.
 
 ## Install &amp; update
@@ -90,7 +90,7 @@ For mobile access, scan the QR code in **Settings → Remote access** (`0.0.0.0:
 ## Documentation
 
 - [Install &amp; build](docs/operations/install-and-build.md) · [Environment reference](docs/operations/environment.md) · [Data &amp; privacy](docs/operations/data-and-privacy.md) · [Release &amp; rollback](docs/operations/release-and-rollback.md)
-- [Release notes (0.3.45)](docs/releases/0.3.45.md) · [Resources &amp; templates](docs/resources.md) · [Extension Web UI](docs/extension-web-ui.md) · [Extension examples](examples/piweb-extensions/README.md) · [Docs index](docs/README.md)
+- [Release notes (0.4.0)](docs/releases/0.4.0.md) · [Resources &amp; templates](docs/resources.md) · [Extension Web UI](docs/extension-web-ui.md) · [Extension examples](examples/piweb-extensions/README.md) · [Docs index](docs/README.md)
 
 ## Contributing &amp; License
 

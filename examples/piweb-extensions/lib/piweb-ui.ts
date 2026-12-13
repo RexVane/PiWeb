@@ -15,13 +15,22 @@ export interface WebUiListItem {
 	disabled?: boolean;
 }
 
+export interface WebUiFormChoice {
+	value: string;
+	label: string;
+	description?: string;
+	recommended?: boolean;
+}
+
 export interface WebUiFormField {
-	kind: "input" | "select" | "confirm";
+	kind: "input" | "textarea" | "select" | "radio" | "multiselect" | "confirm";
 	name: string;
 	label: string;
 	placeholder?: string;
-	value?: string;
+	value?: string | string[];
 	options?: string[];
+	choices?: WebUiFormChoice[];
+	allowOther?: boolean;
 }
 
 export type WebUiNode =
@@ -36,7 +45,7 @@ export type WebUiNode =
 export interface WebUiResult {
 	action?: string;
 	name?: string;
-	values?: Record<string, string | boolean>;
+	values?: Record<string, string | boolean | string[]>;
 }
 
 export interface PiWebUi {

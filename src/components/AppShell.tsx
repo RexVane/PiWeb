@@ -7,7 +7,7 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  * AppShell：三栏网格（对齐 dsh ui-layout 几何）+ 拖拽调宽 + 侧栏窄条 +
  * 头部（对话/轨迹标签 + Session log）+ Hero 新会话页 + 设置弹窗。
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import shellStyles from "./AppShell.module.css";
 import { PiMark } from "@/components/PiMark";
 import { ChatInput, EMPTY_CHAT_DRAFT, type ChatDraft, type ChatDraftUpdate, type DraftStore } from "@/components/ChatInput";
@@ -20,6 +20,8 @@ import { SessionSidebar, type WorkspaceView } from "@/components/SessionSidebar"
 import type { DrawerSection } from "@/components/DrawerPanel";
 import { preserveChatReadingPosition } from "@/components/chat/reading-anchor";
 import { canonicalDraftPath, knownWorkspaceCwds, sameWorkspacePath } from "@/lib/workspace-path";
+import { setActiveTerminalId } from "@/lib/terminal-client";
+import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 
 // 首屏不需要的重组件按需加载（设置面板含供应商配置与代码高亮，轨迹/文件只在打开时才用）
 const SkillsWorkspaceView = dynamic(() => import("@/components/workspace/SkillsPluginsViews").then((m) => m.SkillsWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
@@ -46,12 +48,24 @@ const TrajInspector = dynamic(() => import("@/components/TrajectoryView").then((
 
 const samePath = sameWorkspacePath;
 const DrawerPanel = dynamic(() => import("@/components/DrawerPanel").then((m) => m.DrawerPanel), { ssr: false });
+const OverviewPanel = dynamic(() => import("@/components/OverviewPanel").then((m) => m.OverviewPanel), {
+	ssr: false,
+	loading: () => (
+		<div className="flex min-h-[120px] items-center justify-center p-6" aria-label="loading">
+			<span
+				className="piweb-spin"
+				style={{ width: 16, height: 16, borderRadius: "50%", border: "2px solid var(--dsw-border-l3)", borderTopColor: "var(--dsw-accent)", display: "inline-block" }}
+			/>
+		</div>
+	),
+});
 const FileViewer = dynamic(() => import("@/components/FileViewer").then((m) => m.FileViewer), { ssr: false });
 // Git 面板不再由 AppShell 直接渲染:它现在是抽屉里的一个入口(DrawerPanel 内部按需加载)
 import {
 	IconCheckOutline14,
 	IconChevronDown14,
 	IconFolderClose16,
+	IconOverviewOutline16,
 	IconPanelLeftOutline16,
 	IconPanelRightOutline16,
 	IconProjectAddOutline16,
@@ -69,7 +83,8 @@ import type { NewSessionDefaults } from "@/lib/model-defaults";
 import { readRememberedHeroModel, writeRememberedHeroModel } from "@/lib/hero-model-memory";
 import { newSessionThinkingLevel } from "@/lib/thinking-level";
 import { promptTitleText } from "@/lib/chat/skill-expansion";
-import type { ContextResource, ImageAttachment, QueueEditRequest, TrajEntry, WebSnapshot } from "@/lib/types";
+import type { OverviewToolSnapshot } from "@/lib/overview-data";
+import type { ContextResource, ImageAttachment, QueueEditRequest, TrajEntry, WebMessage, WebSnapshot } from "@/lib/types";
 
 function WorkspaceViewLoading() {
 	const { t } = useI18n();
@@ -92,6 +107,10 @@ const RIGHT_DEFAULT = 360;
 /** 稳定的空队列 / 思考档位兜底：流式期间不能每帧给输入区换新数组 */
 const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
 const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
+const EMPTY_OVERVIEW_MESSAGES: WebMessage[] = [];
+const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
+const EMPTY_OVERVIEW_TRAJECTORY: TrajEntry[] = [];
+const EMPTY_OVERVIEW_STATUSES: Record<string, string> = {};
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 
@@ -317,6 +336,12 @@ export function AppShell() {
 	}, []);
 	/** 右侧抽屉(最右一列):入口列表 + 内容 */
 	const [drawerOpen, setDrawerOpen] = useState(false);
+	/** 顶栏概述悬浮卡片（Popover 下拉浮层，独立于右抽屉与轨迹详情，不挤压中间聊天区） */
+	const [overviewOpen, setOverviewOpen] = useState(false);
+	const overviewPopoverId = useId();
+	const overviewAnchorRef = useRef<HTMLDivElement>(null);
+	const overviewBtnRef = useRef<HTMLButtonElement>(null);
+	const overviewPopoverRef = useRef<HTMLDivElement>(null);
 	/** 打开抽屉时「落到最新轮」只跳过这一次(点 badge 指定轮次时用) */
 	const skipLatestOnce = useRef(false);
 	/** useGrowth 的"落到最新轮":它在 AppShell 里、不随抽屉卸载,所以必须显式调用 */
@@ -337,9 +362,13 @@ export function AppShell() {
 		setRightWidth(restoreRightWidth());
 		setSidebarCollapsed(safeLocalStorage.getItem("piweb.sidebarCollapsed") === "1");
 		setDrawerOpen(safeLocalStorage.getItem("piweb.drawerOpen") === "1");
+		safeLocalStorage.removeItem("piweb.overviewOpen");
 		const section = safeLocalStorage.getItem("piweb.drawerSection");
-		if (["project", "git", "import"].includes(section ?? "")) setDrawerSection(section as DrawerSection);
-		else if (section === "tree" || section === "prompts") safeLocalStorage.setItem("piweb.drawerSection", "project");
+		if (["project", "import", "terminal"].includes(section ?? "")) setDrawerSection(section as DrawerSection);
+		else if (section === "tree" || section === "prompts" || section === "overview" || section === "git") {
+			setDrawerSection("project");
+			safeLocalStorage.setItem("piweb.drawerSection", "project");
+		}
 	}, []);
 	/** 新会话时加载用户之前的选择；没有记住的，等 /api/models/defaults 回来用 pi 设置里的建议模型兜底 */
 	useEffect(() => {
@@ -417,17 +446,22 @@ export function AppShell() {
 			return v;
 		});
 	}, []);
-	/** 切到某个抽屉入口并打开抽屉(顶栏图标 / 点 badge 都用这条) */
+	/** 切到某个抽屉入口并打开抽屉(顶栏图标 / 点 badge / 概述跳 Git 都用这条) */
 	const openDrawerSection = useCallback(
 		(section: DrawerSection) => {
+			setOverviewOpen(false);
 			chooseDrawerSection(section);
 			setSelected(null);
 			toggleDrawer(true);
 		},
 		[toggleDrawer, chooseDrawerSection],
 	);
+	const closeOverviewPopover = useCallback(() => {
+		setOverviewOpen(false);
+		overviewBtnRef.current?.focus({ preventScroll: true });
+	}, []);
 	// Ctrl/⌘+Shift+E：打开抽屉并切到「项目」入口；已经停在该入口时再按收起。
-	// 轨迹详情占着这一列时，这个快捷键把抽屉叫回来（而不是切到轨迹详情）。
+	// 轨迹详情占着这一列时，按一下就把抽屉切回来。
 	useEffect(() => {
 		const h = (e: KeyboardEvent) => {
 			if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e") {
@@ -477,22 +511,6 @@ export function AppShell() {
 		return () => {
 			mq.removeEventListener("change", sync);
 			window.removeEventListener("storage", onStorage);
-		};
-	}, []);
-
-	// 会话区与 Markdown 分块空闲预取：首屏不下载，等真正打开会话时通常已经就绪。
-	// 两个分块并行取，不阻塞首屏；用户很快点进会话时会由 dynamic() 自己等这同一份请求。
-	useEffect(() => {
-		let cancelled = false;
-		const timer = setTimeout(() => {
-			if (cancelled) return;
-			// 预取失败（离线、版本切换或测试环境卸载）不应产生未捕获 rejection。
-			void import("@/components/ChatWindow").catch(() => {});
-			void import("@/components/MarkdownBlock").catch(() => {});
-		}, 1200);
-		return () => {
-			cancelled = true;
-			clearTimeout(timer);
 		};
 	}, []);
 
@@ -631,7 +649,14 @@ export function AppShell() {
 		const entry = trajectoryRef.current.find((item) => item.toolCallId === toolCallId);
 		if (!entry) return;
 		preserveChatReadingPosition();
-		// 最右一列与抽屉互斥:选中轨迹详情即接管这一列,关掉后回落回抽屉的当前入口
+		// 最右一列与抽屉互斥:选中轨迹详情即接管这一列,关掉后回落回抽屉
+		setSelected(entry);
+	}, []);
+	const openOverviewTrajectory = useCallback((toolCallId: string) => {
+		const entry = trajectoryRef.current.find((item) => item.toolCallId === toolCallId);
+		if (!entry) return;
+		setOverviewOpen(false);
+		preserveChatReadingPosition();
 		setSelected(entry);
 	}, []);
 
@@ -956,7 +981,14 @@ export function AppShell() {
 		"pi";
 
 	// 项目栏/文件查看器的工作区：当前会话的工作区优先，快照未到时回落到会话列表里的 cwd
-	const panelCwd = snapshot?.cwd || currentSession?.cwd || heroCwd || knownCwds[0] || "";
+	const panelCwd = (
+		currentSession?.cwd
+		|| (state.snapshot?.sessionPath && samePath(state.snapshot.sessionPath, currentPath ?? "") ? state.snapshot.cwd : "")
+		|| pendingSessionCwd
+		|| heroCwd
+		|| knownCwds[0]
+		|| ""
+	);
 
 	// Git 面板自动刷新：pi 每完成一个会改动文件的工具，或一轮结束时，静默重拉
 	const mutatingDone = useMemo(
@@ -966,14 +998,20 @@ export function AppShell() {
 	const [panelRefreshKey, setPanelRefreshKey] = useState(0);
 	const [promptsReloadSeq, setPromptsReloadSeq] = useState(0);
 	const bumpGitRefresh = useCallback(() => setPanelRefreshKey((k) => k + 1), []);
+	const prevMutatingSessionRef = useRef<string | null>(currentPath);
 	const prevMutatingRef = useRef(mutatingDone);
 	const prevStreamingRef = useRef(isStreaming);
 	useEffect(() => {
+		if (prevMutatingSessionRef.current !== currentPath) {
+			prevMutatingSessionRef.current = currentPath;
+			prevMutatingRef.current = mutatingDone;
+			return;
+		}
 		if (prevMutatingRef.current !== mutatingDone) {
 			prevMutatingRef.current = mutatingDone;
 			setPanelRefreshKey((k) => k + 1);
 		}
-	}, [mutatingDone]);
+	}, [currentPath, mutatingDone]);
 	useEffect(() => {
 		if (prevStreamingRef.current && !isStreaming) setPanelRefreshKey((k) => k + 1);
 		prevStreamingRef.current = isStreaming;
@@ -1028,6 +1066,13 @@ export function AppShell() {
 	const openFileNode = useCallback((node: TreeNode) => viewerOpen(node.path, { from: node.from, lazy: node.lazy, kind: node.kind }), [viewerOpen]);
 	// 正文行内代码里的路径走页内查看器；工具行上那个按钮仍然是本机编辑器（openInEditor）
 	const openPathInViewer = useCallback((filePath: string) => viewerOpen(filePath), [viewerOpen]);
+	const growthChangesRef = useRef(growth.changes);
+	growthChangesRef.current = growth.changes;
+	const openOverviewFile = useCallback((filePath: string) => {
+		setOverviewOpen(false);
+		const inChanges = growthChangesRef.current.some((c) => c.path === filePath);
+		viewerOpen(filePath, inChanges ? undefined : { lazy: true });
+	}, [viewerOpen]);
 	/** 输入框里还没发出去的附件：不在工作区内，走 upload 预览分支 */
 	const previewUploadInViewer = useCallback((filePath: string) => viewerOpen(filePath, { kind: "upload" }), [viewerOpen]);
 	const openTemplateInViewer = useCallback(
@@ -1045,6 +1090,10 @@ export function AppShell() {
 			},
 		});
 	}, [viewerOpen]);
+	const openOverviewDiffInViewer = useCallback((target: { path: string; from?: string; mode: "worktree" | "staged" | "untracked" | "commit"; hash?: string; label?: string }) => {
+		setOverviewOpen(false);
+		openGitDiffInViewer(target);
+	}, [openGitDiffInViewer]);
 	const bumpPromptsReload = useCallback(() => setPromptsReloadSeq((k) => k + 1), []);
 	const closeSettings = useCallback(() => {
 		setSettingsOpen(false);
@@ -1083,11 +1132,9 @@ export function AppShell() {
 	const growthSelect = growth.select;
 	const showRound = useCallback((commit: string) => {
 		skipLatestOnce.current = true;
-		chooseDrawerSection("project");
-		setSelected(null);
-		toggleDrawer(true);
+		openDrawerSection("project");
 		growthSelect(commit);
-	}, [toggleDrawer, growthSelect, chooseDrawerSection]);
+	}, [openDrawerSection, growthSelect]);
 	const jumpToChat = useCallback((messageId: string) => {
 		requestAnimationFrame(() => {
 			const node = document.querySelector<HTMLElement>(`[data-role="user"][data-message-id="${CSS.escape(messageId)}"]`);
@@ -1115,19 +1162,221 @@ export function AppShell() {
 		updateDraft(draftKey, (previous) => ({ ...previous, text: request.text }));
 	}, [state.editorText, draftKey, updateDraft]);
 
+	useEffect(() => {
+		if (activeView !== "chat" || settingsOpen || dirPickerOpen || viewer.state.open) {
+			setOverviewOpen(false);
+		}
+	}, [activeView, settingsOpen, dirPickerOpen, viewer.state.open]);
+
+	useEffect(() => {
+		if (!overviewOpen) return;
+		let pointerStartedInside = false;
+		let resetTimer: ReturnType<typeof setTimeout> | null = null;
+		const isInsideOverview = (target: Node | null) => {
+			if (!target) return false;
+			if (overviewAnchorRef.current?.contains(target) || overviewPopoverRef.current?.contains(target)) return true;
+			return target instanceof Element && Boolean(target.closest('[data-overview-branch-menu="true"]'));
+		};
+		const scheduleReset = () => {
+			if (resetTimer) clearTimeout(resetTimer);
+			resetTimer = setTimeout(() => {
+				resetTimer = null;
+				pointerStartedInside = false;
+			}, 0);
+		};
+		const onPointerDown = (event: Event) => {
+			const target = event.target as Node | null;
+			if (isInsideOverview(target)) {
+				pointerStartedInside = true;
+				return;
+			}
+			pointerStartedInside = false;
+			setOverviewOpen(false);
+		};
+		const onOutsideClick = (event: MouseEvent) => {
+			if (pointerStartedInside) {
+				pointerStartedInside = false;
+				return;
+			}
+			if (!isInsideOverview(event.target as Node | null)) {
+				setOverviewOpen(false);
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+			if (
+				settingsOpen
+				|| viewer.state.open
+				|| dirPickerOpen
+				|| state.extensionDialogs.length > 0
+				|| document.querySelector('[data-overview-branch-menu="true"]')
+				|| document.querySelector('[role="dialog"][aria-modal="true"]')
+			) {
+				return;
+			}
+			event.preventDefault();
+			closeOverviewPopover();
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("mousedown", onPointerDown);
+		document.addEventListener("pointerup", scheduleReset);
+		document.addEventListener("dragend", scheduleReset);
+		document.addEventListener("click", onOutsideClick);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			if (resetTimer) clearTimeout(resetTimer);
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("mousedown", onPointerDown);
+			document.removeEventListener("pointerup", scheduleReset);
+			document.removeEventListener("dragend", scheduleReset);
+			document.removeEventListener("click", onOutsideClick);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [overviewOpen, settingsOpen, viewer.state.open, dirPickerOpen, state.extensionDialogs.length, closeOverviewPopover]);
+
+	useLayoutEffect(() => {
+		if (!overviewOpen) return;
+		let raf = 0;
+		const align = () => {
+			const pop = overviewPopoverRef.current;
+			const btn = overviewBtnRef.current;
+			if (!pop || !btn) return;
+			pop.style.setProperty("--overview-popover-right", "0px");
+			const rect = pop.getBoundingClientRect();
+			const triggerRect = btn.getBoundingClientRect();
+			const viewport = window.visualViewport;
+			const vpLeft = viewport?.offsetLeft ?? 0;
+			const vpTop = viewport?.offsetTop ?? 0;
+			const vpWidth = viewport?.width ?? (document.documentElement.clientWidth || window.innerWidth);
+			const vpHeight = viewport?.height ?? (document.documentElement.clientHeight || window.innerHeight);
+			const mainEl = pop.closest(".pi-main") as HTMLElement | null;
+			const mainRect = mainEl?.getBoundingClientRect() ?? null;
+
+			if (rect.width > 0) {
+				const minLeft = vpLeft + 12;
+				const maxRight = vpLeft + vpWidth - 12;
+				let shiftX = 0;
+				if (mainRect && mainRect.width > 0) {
+					const targetRight = Math.min(maxRight, mainRect.right - 12);
+					shiftX = targetRight - rect.right;
+					if (rect.left + shiftX < minLeft) shiftX = minLeft - rect.left;
+					if (rect.right + shiftX > maxRight) shiftX = maxRight - rect.right;
+				} else {
+					if (rect.left < minLeft) shiftX = minLeft - rect.left;
+					else if (rect.right > maxRight) shiftX = maxRight - rect.right;
+				}
+				pop.style.setProperty("--overview-popover-right", `${-shiftX}px`);
+			}
+
+			if (triggerRect.height > 0 && vpHeight > 0) {
+				const availableHeight = Math.floor(vpTop + vpHeight - triggerRect.bottom - 20);
+				const isMobileViewport = vpWidth <= 840;
+				const cap = isMobileViewport ? Math.min(560, Math.floor(vpHeight * 0.72)) : Math.min(680, Math.floor(vpHeight * 0.78));
+				const maxH = Math.max(120, Math.min(cap, availableHeight));
+				pop.style.setProperty("--overview-popover-max-h", `${maxH}px`);
+			} else {
+				pop.style.removeProperty("--overview-popover-max-h");
+			}
+		};
+		align();
+		const scheduleAlign = () => {
+			cancelAnimationFrame(raf);
+			raf = requestAnimationFrame(align);
+		};
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(scheduleAlign);
+		if (overviewBtnRef.current) observer?.observe(overviewBtnRef.current);
+		if (overviewPopoverRef.current) observer?.observe(overviewPopoverRef.current);
+		const mainEl = overviewPopoverRef.current?.closest(".pi-main");
+		if (mainEl) observer?.observe(mainEl);
+		window.addEventListener("resize", align);
+		window.visualViewport?.addEventListener("resize", align);
+		window.visualViewport?.addEventListener("scroll", align);
+		return () => {
+			cancelAnimationFrame(raf);
+			observer?.disconnect();
+			window.removeEventListener("resize", align);
+			window.visualViewport?.removeEventListener("resize", align);
+			window.visualViewport?.removeEventListener("scroll", align);
+		};
+	}, [overviewOpen, currentId, activeView, drawerOpen, selected, sidebarCollapsed, sidebarWidth, rightWidth, isNarrow]);
+
+	const preloadOverview = useCallback(() => {
+		void import("@/components/OverviewPanel").catch(() => {});
+	}, []);
+
 	// 网格列(宽屏):侧栏 | 对话区 | 最右一列(轨迹详情 ⇄ 抽屉)。项目栏已降级成
 	// 抽屉里的一个入口,不再单独占一列,所以是 3 列而不是 4 列。
 	// JSX 里各列的渲染顺序必须与这里严格一致,否则网格会把内容摆错列。
 	// 最右一列只有一条宽度(rightWidth):详情栏与抽屉合并后不再各占一列。
+	const openOverviewTerminal = useCallback((terminalId?: string) => {
+		if (terminalId) {
+			const scopeKey = normalizeTerminalScopeKey(currentPath ?? "", panelCwd);
+			if (scopeKey) setActiveTerminalId(scopeKey, terminalId);
+		}
+		openDrawerSection("terminal");
+	}, [currentPath, openDrawerSection, panelCwd]);
+
 	const rightColumnVisible = activeView === "chat" && (Boolean(selected) || drawerOpen);
+	const drawerActive = drawerOpen && !selected;
+	const overviewToggle = (
+		<button
+			ref={overviewBtnRef}
+			type="button"
+			className="icon-btn"
+			style={{ width: 30, height: 30, background: overviewOpen ? "var(--dsw-active)" : undefined }}
+			title={t.overviewPanel}
+			aria-label={t.overviewPanel}
+			aria-haspopup="dialog"
+			aria-expanded={overviewOpen}
+			aria-controls={overviewOpen ? overviewPopoverId : undefined}
+			data-testid="overview-toggle"
+			onMouseEnter={preloadOverview}
+			onFocus={preloadOverview}
+			onClick={() => setOverviewOpen((cur) => !cur)}
+		>
+			<IconOverviewOutline16 size={15} />
+		</button>
+	);
+	const overviewPopover = (
+		<div
+			ref={overviewPopoverRef}
+			id={overviewPopoverId}
+			role="dialog"
+			aria-label={t.overviewPanel}
+			data-testid="overview-popover"
+			className="popover pw-overview-popover absolute top-full z-[95] mt-2 flex w-[288px] max-w-[calc(100vw-24px)] flex-col"
+			style={{ right: "var(--overview-popover-right, 0px)" }}
+		>
+			<OverviewPanel
+				cwd={panelCwd}
+				workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
+				hasSession={Boolean(currentPath)}
+				sessionKey={currentPath ?? ""}
+				messages={currentId ? state.messages : EMPTY_OVERVIEW_MESSAGES}
+				tools={currentId ? state.tools : EMPTY_OVERVIEW_TOOLS}
+				trajectory={currentId ? (snapshot?.trajectory ?? EMPTY_OVERVIEW_TRAJECTORY) : EMPTY_OVERVIEW_TRAJECTORY}
+				isStreaming={currentId ? isStreaming : false}
+				workingMessage={currentId ? state.workingMessage : null}
+				retryNotice={currentId ? state.retryNotice : null}
+				compacting={currentId ? state.compaction?.phase === "start" : false}
+				extensionStatuses={currentId ? state.extensionStatuses : EMPTY_OVERVIEW_STATUSES}
+				gitRefreshKey={panelRefreshKey}
+				onOpenFile={openOverviewFile}
+				onOpenGitDiff={openOverviewDiffInViewer}
+				onOpenTrajectory={openOverviewTrajectory}
+				onOpenTerminal={openOverviewTerminal}
+				onClose={closeOverviewPopover}
+			/>
+		</div>
+	);
 	const drawerToggle = (
 		<button
 			type="button"
 			className="icon-btn"
-			style={{ width: 30, height: 30, background: drawerOpen && !selected ? "var(--dsw-active)" : undefined }}
+			style={{ width: 30, height: 30, background: drawerActive ? "var(--dsw-active)" : undefined }}
 			title={t.drawerPanel}
 			aria-label={t.drawerPanel}
-			aria-expanded={drawerOpen && !selected}
+			aria-expanded={drawerActive}
 			data-testid="drawer-toggle"
 			onClick={() => {
 				if (selected) {
@@ -1139,8 +1388,17 @@ export function AppShell() {
 			<IconPanelRightOutline16 size={15} />
 		</button>
 	);
+	const rightHeaderActions = (
+		<div className="flex shrink-0 items-center gap-1">
+			<div ref={overviewAnchorRef} className="relative">
+				{overviewToggle}
+				{overviewOpen && overviewPopover}
+			</div>
+			{drawerToggle}
+		</div>
+	);
 	// 最右一列(宽屏是网格列,窄屏是贴左右的 fixed 覆盖层):轨迹详情 ⇄ 抽屉互斥。
-	// selected(点对话里的工具行)优先——它临时接管这一列;关掉后自动回落回抽屉,
+	// selected(点对话里的工具行或概述步骤)优先——它临时接管这一列;关掉后自动回落回抽屉,
 	// 并回到抽屉原本选中的入口(入口状态在 drawerSection,不随锁定/解锁重置)。
 	const rightColumn = (
 		<div
@@ -1151,10 +1409,10 @@ export function AppShell() {
 			) : (
 				<DrawerPanel
 					cwd={panelCwd}
+					sessionPath={currentPath ?? ""}
 					section={drawerSection}
 					onSectionChange={chooseDrawerSection}
 					onClose={() => toggleDrawer(false)}
-					gitRefreshKey={panelRefreshKey}
 					growth={growth}
 					workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
 					hasSession={Boolean(currentPath)}
@@ -1164,9 +1422,6 @@ export function AppShell() {
 					onOpenEditor={openInEditor}
 					onJumpToChat={jumpToChat}
 					onError={setError}
-					onOpenFile={openInEditor}
-					onOpenGitDiff={openGitDiffInViewer}
-					onGitMutated={bumpGitRefresh}
 				/>
 			)}
 		</div>
@@ -1238,7 +1493,7 @@ export function AppShell() {
 			{/* 三列网格:侧栏 | 会话区 | 最右一列(项目栏已进抽屉,不再有独立的项目列) */}
 
 			{/* 会话区 / 顶部工作区页面（技能 / 扩展 / 提示词模板） */}
-			<div className="pi-main flex min-h-0 min-w-0 flex-col">
+			<div data-overview-open={overviewOpen ? "true" : undefined} className="pi-main flex min-h-0 min-w-0 flex-col">
 				{activeView === "skills" ? (
 					<SkillsWorkspaceView
 						knownCwds={knownCwds}
@@ -1262,7 +1517,7 @@ export function AppShell() {
 					/>
 				 ) : !currentId ? (
 					<div className="flex min-h-0 flex-1 flex-col">
-						<div className="flex shrink-0 justify-end px-5 pt-3">{drawerToggle}</div>
+						<div className="flex shrink-0 justify-end px-5 pt-3">{rightHeaderActions}</div>
 						<Hero
 							draftStore={draftStore}
 							draftKey={heroDraftKey}
@@ -1317,7 +1572,7 @@ export function AppShell() {
 										{title}
 									</span>
 									{/* 右侧抽屉的入口与开关 */}
-									{drawerToggle}
+									{rightHeaderActions}
 								</div>
 							{projectTrust?.required && !projectTrust.trusted && (
 								<div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" style={{ fontSize: "var(--dsh-ui-font-125)", background: "var(--dsw-hover)", border: "0.5px solid var(--dsw-border-l2)" }} role="status">
@@ -1383,6 +1638,12 @@ export function AppShell() {
 									<div className="mx-auto w-full" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
 										{/* 运行状态指示由 ChatWindow 内的 WorkingIndicator 承担（含工具/输出 token 信息） */}
 										<ExtensionWidgets widgets={state.extensionWidgets} placement="aboveEditor" className="mb-2" />
+										<ExtensionDialogHost
+											embedded
+											dialog={state.extensionDialogs[0] ?? null}
+											queueCount={state.extensionDialogs.length}
+											onAnswer={(id, response) => void answerExtensionDialog(id, response)}
+										/>
 										<DraftChatInput
 											key={draftKey}
 												draftStore={draftStore}
@@ -1483,7 +1744,13 @@ export function AppShell() {
 				/>
 			)}
 
-			<ExtensionDialogHost dialog={state.extensionDialogs[0] ?? null} onAnswer={(id, response) => void answerExtensionDialog(id, response)} />
+			{!currentPath && (
+				<ExtensionDialogHost
+					dialog={state.extensionDialogs[0] ?? null}
+					queueCount={state.extensionDialogs.length}
+					onAnswer={(id, response) => void answerExtensionDialog(id, response)}
+				/>
+			)}
 
 			{/* 只有远程设备（手机走 tailnet）会走到这里：本机仍然用系统原生对话框 */}
 			{dirPickerOpen && <DirectoryPicker open onConfirm={(path) => void confirmDirPicker(path)} onCancel={cancelDirPicker} />}

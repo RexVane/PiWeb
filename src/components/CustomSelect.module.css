@@ -34,6 +34,17 @@
 	cursor: not-allowed;
 }
 
+.sizeXs {
+	height: 26px;
+	min-height: 26px;
+	padding: 0 7px;
+	gap: 4px;
+	font-size: 11.5px;
+	border-radius: 7px;
+	background: var(--dsw-hover);
+	color: var(--dsw-label-secondary);
+}
+
 .sizeSm {
 	min-height: 32px;
 	padding: 4px 9px;
@@ -90,6 +101,12 @@
 .menuFlip {
 	top: auto;
 	bottom: calc(100% + 5px);
+}
+
+.menuRight {
+	left: auto;
+	right: 0;
+	min-width: 116px;
 }
 
 @keyframes popover-in {

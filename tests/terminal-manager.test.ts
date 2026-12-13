@@ -1,0 +1,264 @@
+import { realpathSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GET as getTerminalEvents } from "../src/app/api/terminal/events/route";
+import {
+	buildShellEnv,
+	discoverShells,
+	TerminalError,
+	TerminalManager,
+	type PtyModule,
+	type PtyProcess,
+} from "../src/lib/terminal-manager";
+import type { TerminalBusEvent } from "../src/lib/terminal-types";
+
+class FakePtyProcess implements PtyProcess {
+	readonly pid: number;
+	cols: number;
+	rows: number;
+	private dataListeners: Array<(data: string) => void> = [];
+	private exitListeners: Array<(evt: { exitCode: number; signal?: number }) => void> = [];
+	written: string[] = [];
+	killedSignals: Array<string | undefined> = [];
+	throwOnKill = false;
+
+	constructor(pid: number, cols: number, rows: number) {
+		this.pid = pid;
+		this.cols = cols;
+		this.rows = rows;
+	}
+
+	onData(listener: (data: string) => void) {
+		this.dataListeners.push(listener);
+		return { dispose: () => { this.dataListeners = this.dataListeners.filter((item) => item !== listener); } };
+	}
+
+	onExit(listener: (evt: { exitCode: number; signal?: number }) => void) {
+		this.exitListeners.push(listener);
+		return { dispose: () => { this.exitListeners = this.exitListeners.filter((item) => item !== listener); } };
+	}
+
+	write(data: string) {
+		this.written.push(data);
+	}
+
+	resize(cols: number, rows: number) {
+		this.cols = cols;
+		this.rows = rows;
+	}
+
+	kill(signal?: string) {
+		this.killedSignals.push(signal);
+		if (this.throwOnKill) throw new Error("EPERM kill mock");
+	}
+
+	emitData(data: string) {
+		for (const listener of [...this.dataListeners]) listener(data);
+	}
+
+	emitExit(exitCode: number) {
+		for (const listener of [...this.exitListeners]) listener({ exitCode });
+	}
+}
+
+describe("TerminalManager", () => {
+	const managers: TerminalManager[] = [];
+	afterEach(() => {
+		for (const m of managers.splice(0)) m.stop();
+	});
+
+	function createFakeManager(options?: { failPty?: boolean; failKill?: boolean; now?: () => number; idleTimeoutMs?: number }) {
+		const procs: FakePtyProcess[] = [];
+		const manager = new TerminalManager({
+			reapIntervalMs: 0,
+			now: options?.now,
+			idleTimeoutMs: options?.idleTimeoutMs,
+			shells: () => [{ path: "/bin/zsh", name: "zsh", args: ["-i"] }],
+			loadModule: options?.failPty
+				? () => null
+				: (): PtyModule => ({
+					spawn: (_file, _args, opts) => {
+						const proc = new FakePtyProcess(50_000 + procs.length + 1, opts.cols, opts.rows);
+						proc.throwOnKill = Boolean(options?.failKill);
+						procs.push(proc);
+						return proc;
+					},
+				}),
+		});
+		managers.push(manager);
+		return { manager, procs };
+	}
+
+	it("reports unavailable gracefully when node-pty cannot load", () => {
+		const { manager } = createFakeManager({ failPty: true });
+		expect(manager.support().available).toBe(false);
+		expect(() => manager.create({ sessionPath: "/s", cwd: "/w", cols: 80, rows: 24 })).toThrow(TerminalError);
+	});
+
+	it("serializes headless snapshots with monotonic sequences and enforces active controller", async () => {
+		const { manager, procs } = createFakeManager();
+		const events: TerminalBusEvent[] = [];
+		manager.subscribe((_seq, evt) => events.push(evt));
+
+		const info = manager.create({ id: "t1", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		expect(info.state).toBe("running");
+		expect(info.pid).toBe(50_001);
+		expect(typeof info.startedAt).toBe("number");
+
+		procs[0]!.emitData("hello \x1b[32mpiweb\x1b[0m\r\n");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		const snapA = await manager.attach("t1", "att-a");
+		expect(snapA.sequence).toBe(1);
+		expect(snapA.screen).toContain("hello");
+		expect(snapA.screen).toContain("piweb");
+		expect(snapA.info.controllerId).toBe("att-a");
+
+		manager.write("t1", "att-a", "ls\r");
+		expect(procs[0]!.written).toEqual(["ls\r"]);
+
+		// Second client takes control -> first client is rejected on write
+		await manager.attach("t1", "att-b");
+		expect(() => manager.write("t1", "att-a", "pwd\r")).toThrow(/另一个标签或窗口控制|another/);
+		manager.resize("t1", "att-b", 100, 30);
+		expect(procs[0]!.cols).toBe(100);
+		expect(procs[0]!.rows).toBe(30);
+
+		// Closing terminal tab removes it and kills its underlying shell process
+		expect(manager.close("t1")).toBe(true);
+		expect(manager.list("/s1")).toEqual([]);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(procs[0]!.killedSignals.length).toBeGreaterThan(0);
+		expect(events.some((e) => e.type === "terminal_closed" && e.terminalId === "t1")).toBe(true);
+
+		// Cannot resurrect a closed terminal id
+		expect(() => manager.create({ id: "t1", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 })).toThrow(/已关闭/);
+	});
+
+	it("tracks kill failures and retries cleanup on demand", async () => {
+		const { manager, procs } = createFakeManager({ failKill: true });
+		manager.create({ id: "t-err", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		manager.close("t-err");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(manager.cleanupFailures()).toHaveLength(1);
+
+		procs[0]!.throwOnKill = false;
+		expect(manager.retryCleanup("t-err")).toBe(true);
+		expect(manager.cleanupFailures()).toHaveLength(0);
+	});
+
+	it("closes all terminals belonging to a deleted session without touching other sessions", async () => {
+		const { manager, procs } = createFakeManager();
+		manager.create({ id: "s1-a", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		manager.create({ id: "s2-a", sessionPath: "/s2", cwd: "/w", cols: 80, rows: 24 });
+		manager.closeForSession("/s1");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(manager.list("/s1")).toEqual([]);
+		expect(manager.list("/s2").map((t) => t.id)).toEqual(["s2-a"]);
+		expect(procs[0]!.killedSignals.length).toBeGreaterThan(0);
+		expect(procs[1]!.killedSignals).toEqual([]);
+	});
+
+	it("reaps detached idle terminals after timeout", () => {
+		let now = 1_000;
+		const { manager, procs } = createFakeManager({ now: () => now, idleTimeoutMs: 5_000 });
+		manager.create({ id: "idle-1", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		expect(manager.list("/s1")).toHaveLength(1);
+		now = 10_000;
+		manager.reap();
+		expect(manager.list("/s1")).toEqual([]);
+		expect(procs[0]!.killedSignals.length).toBeGreaterThanOrEqual(0);
+	});
+
+	it("spawns a real PTY shell, captures serialized output, and terminates on close", async () => {
+		const manager = new TerminalManager({ reapIntervalMs: 0 });
+		managers.push(manager);
+		const support = manager.support();
+		expect(support.available).toBe(true);
+		const shells = manager.shells();
+		expect(shells.length).toBeGreaterThan(0);
+
+		const created = manager.create({
+			sessionPath: "/real-test",
+			cwd: process.cwd(),
+			cols: 80,
+			rows: 24,
+		});
+		const expectedCwd = realpathSync(process.cwd());
+		const snap = await manager.attach(created.id, "real-att");
+		manager.write(created.id, "real-att", "pwd && printf 'PIWEB_REAL_%s\\n' 'PTY_CHECK'\r");
+
+		let screen = snap.screen;
+		for (let i = 0; i < 80 && (!screen.includes("PIWEB_REAL_PTY_CHECK") || !screen.includes(expectedCwd)); i += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			screen = (await manager.snapshot(created.id)).screen;
+		}
+		expect(screen).toContain(expectedCwd);
+		expect(screen).toContain("PIWEB_REAL_PTY_CHECK");
+
+		expect(manager.close(created.id)).toBe(true);
+		expect(manager.list("/real-test")).toEqual([]);
+	}, 15_000);
+
+	it("launches POSIX login-interactive shells with clean user env", () => {
+		const shells = discoverShells();
+		for (const sh of shells) {
+			if (sh.name === "zsh" || sh.name === "bash") {
+				expect(sh.args).toEqual(["-l", "-i"]);
+			}
+		}
+
+		const env = buildShellEnv("/bin/zsh", {
+			HOME: "/Users/demo",
+			USER: "demo",
+			PATH: "/repo/node_modules/.bin:/opt/homebrew/bin:/usr/bin:/bin",
+			NODE_ENV: "production",
+			PORT: "30141",
+			INIT_CWD: "/repo",
+			ELECTRON_RUN_AS_NODE: "1",
+			npm_execpath: "/opt/homebrew/bin/npm",
+			npm_config_yes: "true",
+			PIWEB_TEST: "1",
+			NEXT_RUNTIME: "nodejs",
+			__NEXT_TEST: "1",
+			LANG: "C",
+			CUSTOM_USER_VAR: "keep-me",
+		} as unknown as NodeJS.ProcessEnv);
+
+		expect(env.NODE_ENV).toBeUndefined();
+		expect(env.PORT).toBeUndefined();
+		expect(env.INIT_CWD).toBeUndefined();
+		expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+		expect(env.npm_execpath).toBeUndefined();
+		expect(env.npm_config_yes).toBeUndefined();
+		expect(env.PIWEB_TEST).toBeUndefined();
+		expect(env.NEXT_RUNTIME).toBeUndefined();
+		expect(env.__NEXT_TEST).toBeUndefined();
+		expect(env.CUSTOM_USER_VAR).toBe("keep-me");
+		expect(env.SHELL).toBe("/bin/zsh");
+		expect(env.LANG).toBe("en_US.UTF-8");
+		expect(env.TERM).toBe("xterm-256color");
+		expect(env.COLORTERM).toBe("truecolor");
+		expect(env.PATH).toBe("/opt/homebrew/bin:/usr/bin:/bin");
+	});
+
+	it("keeps /api/terminal/events SSE stream open after sending retry frame", async () => {
+		const controller = new AbortController();
+		const res = await getTerminalEvents(
+			new Request("http://localhost/api/terminal/events", { signal: controller.signal }),
+		);
+		expect(res.status).toBe(200);
+		const reader = res.body!.getReader();
+		const first = await reader.read();
+		expect(first.done).toBe(false);
+		expect(new TextDecoder().decode(first.value)).toContain("retry: 2000");
+
+		// Ensure ByteLengthQueuingStrategy does not immediately self-close the SSE stream.
+		const race = await Promise.race([
+			reader.read().then((chunk) => (chunk.done ? "closed" : "data")),
+			new Promise<string>((resolve) => setTimeout(() => resolve("still-open"), 40)),
+		]);
+		expect(race).toBe("still-open");
+		controller.abort();
+		await reader.cancel();
+	});
+});

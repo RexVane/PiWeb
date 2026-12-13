@@ -585,3 +585,40 @@ export const IconZoomInOutline14 = ({ size = 14, ...rest }: P) => (
 		<path d="M16 16l4.5 4.5" />
 	</svg>
 );
+
+/** 右侧会话概述图标（卡片内含环境/进度/产出三行概要） */
+export const IconOverviewOutline16 = ({ size = 16, ...rest }: P) => (
+	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
+		<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3" stroke="currentColor" strokeWidth="1.35" />
+		<path d="M4.75 5.25h6.5M4.75 8h4.5M4.75 10.75h5.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+	</svg>
+);
+
+/** 六点拖拽排序手柄 */
+export const IconGripVertical14 = ({ size = 14, ...rest }: P) => (
+	<svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" {...rest}>
+		<circle cx="5.5" cy="3.5" r="1.15" />
+		<circle cx="10.5" cy="3.5" r="1.15" />
+		<circle cx="5.5" cy="8" r="1.15" />
+		<circle cx="10.5" cy="8" r="1.15" />
+		<circle cx="5.5" cy="12.5" r="1.15" />
+		<circle cx="10.5" cy="12.5" r="1.15" />
+	</svg>
+);
+
+/** 本机电脑轮廓图标 */
+export const IconLaptopOutline16 = ({ size = 16, ...rest }: P) => (
+	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+		<rect x="3" y="4" width="18" height="12" rx="2" />
+		<path d="M2 20h20" />
+	</svg>
+);
+
+/** 终端轮廓图标（>_ prompt 框） */
+export const IconTerminalOutline16 = ({ size = 16, ...rest }: P) => (
+	<svg width={size} height={size} viewBox="0 0 16 16" fill="none" {...rest}>
+		<rect x="1.5" y="2.25" width="13" height="11.5" rx="2.5" stroke="currentColor" strokeWidth="1.35" />
+		<path d="M4.5 6.25L6.75 8L4.5 9.75" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+		<path d="M8.25 10H11.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+	</svg>
+);

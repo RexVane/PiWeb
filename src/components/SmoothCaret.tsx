@@ -65,6 +65,19 @@ export function SmoothCaret() {
 		let seenEnd: number | null = null;
 		let hiddenOn: { element: CaretField; inline: string } | null = null;
 		let blinkTimer: ReturnType<typeof setTimeout> | null = null;
+		let burstUntil = 0;
+
+		const wake = (durationMs = 500) => {
+			if (!field || (typeof document !== "undefined" && document.hidden)) return;
+			const until = Date.now() + durationMs;
+			if (until > burstUntil) burstUntil = until;
+			if (!frame) frame = requestAnimationFrame(tick);
+		};
+
+		const schedule = () => {
+			if (!field || frame || (typeof document !== "undefined" && document.hidden)) return;
+			frame = requestAnimationFrame(tick);
+		};
 
 		const release = () => {
 			placed = false;
@@ -76,23 +89,27 @@ export function SmoothCaret() {
 			}
 		};
 
+		let resizeObserver: ResizeObserver | null = null;
 		const detach = () => {
 			if (frame) cancelAnimationFrame(frame);
 			frame = 0;
+			burstUntil = 0;
+			resizeObserver?.disconnect();
 			field = null;
 			seenGeometry = "";
 			seenValue = null;
 			release();
 		};
 
-		/** 每帧只读几个属性比对；位置、文字、选区都没变就什么也不做 */
+		/** 仅在交互突发窗口（如聚焦动画/输入/滚动）期间按帧对齐，稳定 500ms 后停止空转 rAF */
 		const tick = () => {
+			frame = 0;
 			const element = field;
 			if (!element || !element.isConnected || document.activeElement !== element) {
 				detach();
 				return;
 			}
-			frame = requestAnimationFrame(tick);
+			if (typeof document !== "undefined" && document.hidden) return;
 			const start = element.selectionStart;
 			const end = element.selectionEnd;
 			const value = element.value;
@@ -100,7 +117,12 @@ export function SmoothCaret() {
 			const computed = getComputedStyle(element);
 			const geometry = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${element.scrollLeft}|${element.scrollTop}|${computed.paddingLeft}|${computed.paddingTop}|${element.disabled}|${element.readOnly}|${finePointer.matches}`;
 			const textChanged = value !== seenValue || start !== seenStart || end !== seenEnd;
-			if (!textChanged && geometry === seenGeometry) return;
+			if (!textChanged && geometry === seenGeometry) {
+				if (Date.now() < burstUntil) schedule();
+				return;
+			}
+			burstUntil = Math.max(burstUntil, Date.now() + 500);
+			schedule();
 			const previousValue = seenValue;
 			seenGeometry = geometry;
 			seenValue = value;
@@ -179,16 +201,34 @@ export function SmoothCaret() {
 
 		const attach = (target: EventTarget | null) => {
 			const next = caretField(target);
-			if (next === field) return;
+			if (next === field) {
+				wake();
+				return;
+			}
 			detach();
 			if (!next) return;
 			field = next;
-			frame = requestAnimationFrame(tick);
+			if (typeof ResizeObserver !== "undefined") {
+				resizeObserver ??= new ResizeObserver(() => wake());
+				resizeObserver.observe(next);
+			}
+			wake();
 		};
 		const onFocusIn = (event: FocusEvent) => attach(event.target);
 		// 失焦要立刻交还原生光标，不等下一帧
 		const onFocusOut = (event: FocusEvent) => {
 			if (event.target === field) detach();
+		};
+		const onFieldActivity = () => {
+			if (field) wake();
+		};
+		const onVisibilityChange = () => {
+			if (document.hidden) {
+				if (frame) cancelAnimationFrame(frame);
+				frame = 0;
+			} else if (field) {
+				wake();
+			}
 		};
 
 		// 窗口不在前台时聚焦不会派发 focusin：窗口回到前台、选区变化时再对一次
@@ -196,6 +236,17 @@ export function SmoothCaret() {
 		document.addEventListener("focusin", onFocusIn);
 		document.addEventListener("focusout", onFocusOut);
 		document.addEventListener("selectionchange", recheck);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		document.addEventListener("input", onFieldActivity, true);
+		document.addEventListener("keydown", onFieldActivity, true);
+		document.addEventListener("keyup", onFieldActivity, true);
+		document.addEventListener("pointerdown", onFieldActivity, true);
+		document.addEventListener("pointerup", onFieldActivity, true);
+		document.addEventListener("compositionend", onFieldActivity, true);
+		document.addEventListener("transitionrun", onFieldActivity, true);
+		document.addEventListener("transitionend", onFieldActivity, true);
+		document.addEventListener("scroll", onFieldActivity, { capture: true, passive: true });
+		window.addEventListener("resize", onFieldActivity);
 		window.addEventListener("focus", recheck);
 		recheck();
 
@@ -203,6 +254,17 @@ export function SmoothCaret() {
 			document.removeEventListener("focusin", onFocusIn);
 			document.removeEventListener("focusout", onFocusOut);
 			document.removeEventListener("selectionchange", recheck);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+			document.removeEventListener("input", onFieldActivity, true);
+			document.removeEventListener("keydown", onFieldActivity, true);
+			document.removeEventListener("keyup", onFieldActivity, true);
+			document.removeEventListener("pointerdown", onFieldActivity, true);
+			document.removeEventListener("pointerup", onFieldActivity, true);
+			document.removeEventListener("compositionend", onFieldActivity, true);
+			document.removeEventListener("transitionrun", onFieldActivity, true);
+			document.removeEventListener("transitionend", onFieldActivity, true);
+			document.removeEventListener("scroll", onFieldActivity, true);
+			window.removeEventListener("resize", onFieldActivity);
 			window.removeEventListener("focus", recheck);
 			if (blinkTimer) clearTimeout(blinkTimer);
 			detach();

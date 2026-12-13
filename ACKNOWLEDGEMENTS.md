@@ -18,6 +18,8 @@ These are direct runtime or framework foundations declared in `package.json` (or
 | [KaTeX](https://katex.org/) | https://github.com/KaTeX/KaTeX | MIT (`package-lock.json`, `katex@0.19.1`) | Offline math formula rendering in Markdown (`src/components/MarkdownBlock.tsx`) |
 | [Mermaid](https://mermaid.js.org/) | https://github.com/mermaid-js/mermaid | MIT (`package-lock.json`, `mermaid@12.4.1`) | Lazy strict diagram rendering (`src/lib/mermaid.ts`, `src/components/MermaidDiagram.tsx`) |
 | [qrcode](https://www.npmjs.com/package/qrcode) | https://www.npmjs.com/package/qrcode | MIT (`package-lock.json`, `qrcode@1.5.4`) | Connection QR codes for remote access |
+| [xterm.js](https://xtermjs.org/) (`@xterm/xterm`, `@xterm/addon-fit`, `@xterm/headless`, `@xterm/addon-serialize`) | https://github.com/xtermjs/xterm.js | MIT | Right-drawer terminal emulator and server-side headless screen snapshot |
+| [node-pty](https://github.com/microsoft/node-pty) | https://github.com/microsoft/node-pty | MIT (`optionalDependencies`) | Interactive PTY shell host for the right-drawer terminal |
 | cloudflared | Invoked as an optional executable (`PIWEB_CLOUDFLARED`, `<agent dir>/web-bin/cloudflared`, or `PATH`) | Not recorded in this repository | Production quick tunnel used by `src/lib/remote/` |
 
 The `qrcode` package is recorded in this repository only as the npm dependency of that name; no GitHub URL for it is recorded here.

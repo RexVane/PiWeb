@@ -59,8 +59,8 @@
 
 - **对话与工作区** — 流式推理与工具调用、离线 **KaTeX** 公式与 **Mermaid** 图表、`+` 文件/文件夹引用、内联 **Git 分支切换**、按日时间轴大纲、会话分支/置顶/草稿恢复及脱敏 JSONL/HTML 导出。
 - **多端会话导入** — 只读检索并导入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh 历史。
-- **文件、Diff 与生长树** — 按轮追溯 Git 变动树、代码高亮、可缩放 Markdown 预览、并排 Diff 分块暂存与提交推送。
-- **模型、技能与扩展** — 端点能力探测与思考档位识别、MCP 工具、包与技能开关、可直接在查看器内编辑的 `.md` [提示词模板](docs/resources.md)，以及[扩展 Web UI](docs/extension-web-ui.md)。
+- **概述、终端与 Diff** — 顶部会话概述浮窗（工作区环境、后台 PTY 进程进度与文件产出）、右抽屉原生交互式 **PTY 终端**（`node-pty` + `xterm`）、按轮追溯生长树、代码高亮、可缩放 Markdown 预览与并排 Diff 分块暂存。
+- **模型、技能与扩展** — 端点能力探测与思考档位识别、MCP 工具、包与技能开关、可直接在查看器内编辑的 `.md` [提示词模板](docs/resources.md)，以及非阻塞内联[扩展 Web UI](docs/extension-web-ui.md)。
 - **上下文与移动体验** — 矩形树图与 400 格华夫格检查器（支持内联修改 `200K`/`1M`）、一键扫码远程连接、**北欧纸墨** / **暮色微光** 皮肤与五国语言界面。
 
 ## 安装与更新
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb@latest
 ## 更多文档
 
 - [安装与构建](docs/operations/install-and-build.md) · [环境变量参考](docs/operations/environment.md) · [数据、隐私与留存](docs/operations/data-and-privacy.md) · [发布、降级与回滚](docs/operations/release-and-rollback.md)
-- [最新发布说明（0.3.45）](docs/releases/0.3.45.md) · [资源与提示词模板](docs/resources.md) · [扩展 Web UI](docs/extension-web-ui.md) · [扩展示例](examples/piweb-extensions/README.md) · [文档导航](docs/README.md)
+- [最新发布说明（0.4.0）](docs/releases/0.4.0.md) · [资源与提示词模板](docs/resources.md) · [扩展 Web UI](docs/extension-web-ui.md) · [扩展示例](examples/piweb-extensions/README.md) · [文档导航](docs/README.md)
 
 ## 贡献与协议
 

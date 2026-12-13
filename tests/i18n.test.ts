@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { localizeApiError, TRANSLATIONS } from "@/i18n";
+import { localizeApiError, TRANSLATIONS } from "@/i18n-catalog";
+import { loadLocaleDict } from "@/lib/i18n-loader";
 import { LANGUAGES, htmlLangOf, isLang } from "@/lib/lang";
 
 describe("localizeApiError", () => {
@@ -89,6 +90,13 @@ describe("translation dictionaries", () => {
 			const dict = TRANSLATIONS[lang];
 			expect(dict.apiErrorRequestFailed).not.toBe(source.apiErrorRequestFailed);
 			expect(dict.settings).not.toBe(source.settings);
+		}
+	});
+
+	it("lazy-loads every locale dictionary dynamically on demand", async () => {
+		for (const { value: lang } of LANGUAGES) {
+			const loaded = await loadLocaleDict(lang);
+			expect(loaded).toEqual(TRANSLATIONS[lang]);
 		}
 	});
 });

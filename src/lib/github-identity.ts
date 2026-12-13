@@ -212,7 +212,17 @@ function start(root: string): Promise<GithubIdentity | null> {
 	if (existing) return existing;
 	const task = compute(root)
 		.then((value) => {
-			memory.set(root, { at: Date.now(), value });
+			const now = Date.now();
+			for (const [key, entry] of memory) {
+				if (now - entry.at >= TTL_MS) memory.delete(key);
+			}
+			memory.delete(root);
+			memory.set(root, { at: now, value });
+			while (memory.size > 64) {
+				const oldest = memory.keys().next().value;
+				if (oldest === undefined) break;
+				memory.delete(oldest);
+			}
 			persist();
 			return value;
 		})

@@ -587,7 +587,7 @@ export async function gitDiff(
 	return { ...out, binary: false, stats: counts.stats };
 }
 
-/** 单次提交的改动文件清单（用于右侧 GitPanel 展开点击进 FileViewer） */
+/** 单次提交的改动文件清单（用于 Git 提交历史展开点击进 FileViewer） */
 export async function gitCommitFiles(cwdValue: unknown, hashValue: unknown): Promise<{ hash: string; title: string; files: GitCommitFile[] }> {
 	const root = await resolveRepo(cwdValue);
 	const hash = assertCommitHash(hashValue);

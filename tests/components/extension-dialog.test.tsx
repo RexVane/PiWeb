@@ -107,6 +107,125 @@ describe("ExtensionDialogHost", () => {
 		rerender(<ExtensionDialogHost dialog={makeDialog({ id: "e2", method: "editor", prefill: "第二份" })} onAnswer={vi.fn()} />);
 		expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("第二份");
 	});
+
+	it("renders embedded inline cards without modal backdrop, shows queue/countdown, and supports pop-out toggle", () => {
+		const onAnswer = vi.fn();
+		render(
+			<ExtensionDialogHost
+				embedded
+				queueCount={3}
+				dialog={makeDialog({
+					title: "Confirm deployment?",
+					options: ["Deploy", "Abort"],
+					timeout: 30_000,
+				})}
+				onAnswer={onAnswer}
+			/>,
+		);
+		const dialog = screen.getByTestId("extension-dialog-host");
+		expect(dialog.getAttribute("aria-modal")).toBeNull();
+		expect(dialog.getAttribute("data-embedded")).toBe("true");
+		expect(screen.getByTestId("extension-dialog-queue").textContent).toBe("1 / 3");
+		expect(screen.getByTestId("extension-dialog-countdown").textContent).toMatch(/秒|left/);
+
+		// Toggle into modal overlay and back cleanly
+		fireEvent.click(screen.getByTestId("extension-dialog-popout"));
+		expect(dialog.getAttribute("aria-modal")).toBe("true");
+		fireEvent.click(screen.getByTestId("extension-dialog-popout"));
+		expect(dialog.getAttribute("aria-modal")).toBeNull();
+
+		// Number shortcut picks option directly while preserving exact textContent
+		const options = screen.getAllByRole("option");
+		expect(options.map((o) => o.textContent)).toEqual(["Deploy", "Abort"]);
+		fireEvent.keyDown(document, { key: "2" });
+		expect(onAnswer).toHaveBeenCalledWith("dialog-1", { value: "Abort" });
+	});
+
+	it("does not intercept number keys or Escape when typing inside an unrelated external input", () => {
+		const onAnswer = vi.fn();
+		render(
+			<div>
+				<input data-testid="composer-input" />
+				<ExtensionDialogHost
+					embedded
+					dialog={makeDialog({ options: ["One", "Two"] })}
+					onAnswer={onAnswer}
+				/>
+			</div>,
+		);
+		const input = screen.getByTestId("composer-input");
+		input.focus();
+		fireEvent.keyDown(input, { key: "1" });
+		expect(onAnswer).not.toHaveBeenCalled();
+	});
+
+	it("submits structured radio, multiselect with custom Other input, confirm toggle, and textarea fields via web form", () => {
+		const onAnswer = vi.fn();
+		render(
+			<ExtensionDialogHost
+				embedded
+				dialog={makeDialog({
+					method: "web",
+					title: "Preferences",
+					tree: {
+						type: "form",
+						submitLabel: "Save",
+						fields: [
+							{
+								kind: "radio",
+								name: "scope",
+								label: "Scope",
+								allowOther: true,
+								choices: [
+									{ value: "local", label: "Local", description: "Only this repo", recommended: true },
+									{ value: "global", label: "Global" },
+								],
+							},
+							{
+								kind: "multiselect",
+								name: "features",
+								label: "Features",
+								allowOther: true,
+								options: ["Inline card", "Shortcuts"],
+								value: ["Inline card"],
+							},
+							{ kind: "confirm", name: "remember", label: "Remember choice" },
+							{ kind: "textarea", name: "notes", label: "Extra notes", placeholder: "Optional notes" },
+						],
+					},
+				})}
+				onAnswer={onAnswer}
+			/>,
+		);
+
+		expect(screen.getByText("推荐")).toBeTruthy();
+		// Select second option on multiselect and custom Other text on radio + multiselect
+		fireEvent.click(screen.getByRole("checkbox", { name: "Shortcuts" }));
+		const otherButtons = screen.getAllByRole("radio", { name: "其他" });
+		fireEvent.click(otherButtons[0]!);
+		const otherInputs = screen.getAllByPlaceholderText("输入自定义内容…");
+		fireEvent.change(otherInputs[0]!, { target: { value: "custom-scope" } });
+
+		const multiOther = screen.getByRole("checkbox", { name: "其他" });
+		fireEvent.click(multiOther);
+		const allOtherInputs = screen.getAllByPlaceholderText("输入自定义内容…");
+		fireEvent.change(allOtherInputs[1]!, { target: { value: "custom-feature" } });
+
+		fireEvent.click(screen.getByRole("checkbox", { name: "Remember choice" }));
+		fireEvent.change(screen.getByPlaceholderText("Optional notes"), { target: { value: "Looks great" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(onAnswer).toHaveBeenCalledWith("dialog-1", {
+			value: JSON.stringify({
+				values: {
+					scope: "custom-scope",
+					features: ["Inline card", "Shortcuts", "custom-feature"],
+					remember: true,
+					notes: "Looks great",
+				},
+			}),
+		});
+	});
 });
 
 describe("ExtensionWidgets", () => {

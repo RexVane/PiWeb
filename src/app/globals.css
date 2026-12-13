@@ -425,8 +425,12 @@ html[data-pw-background] *::after {
 		overflow-y: auto !important;
 		-webkit-overflow-scrolling: touch;
 	}
-	.popover:not(.pw-select-popover) {
+	.popover:not(.pw-select-popover):not(.pw-overview-popover) {
 		max-height: 420px !important;
+	}
+	.popover.pw-overview-popover {
+		overflow: hidden !important;
+		max-height: var(--overview-popover-max-h, min(72vh, 560px)) !important;
 	}
 	.popover.pw-context-popover {
 		max-width: calc(100vw - 96px) !important;
@@ -515,8 +519,11 @@ html[data-pw-background] *::after {
 		textarea {
 			max-height: min(132px, 26dvh) !important;
 		}
-		.popover:not(.pw-select-popover) {
+		.popover:not(.pw-select-popover):not(.pw-overview-popover) {
 			max-height: min(60dvh, 420px) !important;
+		}
+		.popover.pw-overview-popover {
+			max-height: var(--overview-popover-max-h, min(72dvh, 560px)) !important;
 		}
 		.settings-dialog {
 			height: calc(100dvh - 16px) !important;
@@ -1432,6 +1439,96 @@ html[data-pw-background] *::after {
 		opacity: 1;
 		transform: none;
 	}
+}
+
+/* 顶栏概述悬浮卡片（锚定在概述按钮下方，圆角毛玻璃浮层、内部滚动不挤压聊天区） */
+.popover.pw-overview-popover {
+	padding: 0;
+	overflow: hidden;
+	max-height: var(--overview-popover-max-h, min(78vh, 680px));
+	transform-origin: top right;
+	animation: pw-overview-popover-in 160ms var(--isx-ease) both;
+}
+.popover.pw-overview-popover > [data-testid="overview-panel"] {
+	flex: 1 1 auto;
+	min-height: 0;
+	height: auto;
+	max-height: inherit;
+}
+@keyframes pw-overview-popover-in {
+	from {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* 扩展交互提问卡片（内嵌于输入框上方 / 弹窗共用样式，不遮挡对话上下文） */
+.pw-extension-card {
+	background: var(--dsw-layer-2);
+	border: 1px solid var(--dsw-border-l2);
+	border-radius: var(--pw-radius-card);
+	box-shadow: inset 0 1px 0 var(--pw-specular-rim), var(--dsw-elevation-panel);
+	overflow: hidden;
+	animation: isx-popover-in 160ms var(--isx-ease) both;
+}
+.pw-extension-card-head {
+	background: color-mix(in srgb, var(--dsw-layer-2) 96%, var(--dsw-label-primary));
+	border-bottom: 1px solid var(--dsw-border-l1);
+}
+.pw-extension-option {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 8px 12px;
+	text-align: left;
+	transition: background-color 120ms ease, border-color 120ms ease;
+	cursor: pointer;
+}
+.pw-extension-option[data-shortcut]::before {
+	content: attr(data-shortcut);
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 5px;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	line-height: 1;
+	color: var(--dsw-label-caption);
+	background: var(--dsw-hover);
+	border: 0.5px solid var(--dsw-border-l2);
+}
+.pw-extension-option[aria-selected="true"][data-shortcut]::before {
+	color: var(--dsw-accent);
+	background: var(--dsw-accent-soft);
+	border-color: color-mix(in srgb, var(--dsw-accent) 45%, transparent);
+}
+.pw-extension-choice-card {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	padding: 8px 10px;
+	border-radius: 10px;
+	border: 0.5px solid var(--dsw-border-l2);
+	background: transparent;
+	text-align: left;
+	transition: background-color 120ms ease, border-color 120ms ease;
+	cursor: pointer;
+}
+.pw-extension-choice-card:hover {
+	background: var(--dsw-hover);
+}
+.pw-extension-choice-card[data-checked="true"] {
+	background: var(--dsw-accent-soft);
+	border-color: color-mix(in srgb, var(--dsw-accent) 45%, transparent);
 }
 
 /* 居中遮罩层（dsh Modal.mask：遮罩色 + blur） */
@@ -5713,4 +5810,70 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 .outline-day-turn:hover:not([data-active="true"]) {
 	background: var(--dsw-hover);
 	color: var(--dsw-label-primary);
+}
+
+/* 右侧概述面板（环境 / 进度 / 产出 3 区块，支持折叠与拖拽重排） */
+.pw-overview-section {
+	transition: opacity 150ms ease, background-color 150ms ease;
+}
+.pw-overview-section[data-dragging="true"] {
+	opacity: 0.45;
+}
+.pw-overview-section[data-drop-position="before"]::before,
+.pw-overview-section[data-drop-position="after"]::after {
+	content: "";
+	position: absolute;
+	left: 12px;
+	right: 12px;
+	height: 2px;
+	border-radius: 999px;
+	background: var(--dsw-accent);
+	pointer-events: none;
+	z-index: 10;
+}
+.pw-overview-section[data-drop-position="before"]::before {
+	top: 0;
+}
+.pw-overview-section[data-drop-position="after"]::after {
+	bottom: 0;
+}
+.pw-overview-section-head {
+	cursor: grab;
+	transition: background-color 140ms ease;
+}
+.pw-overview-section-head:hover {
+	background: var(--dsw-hover);
+}
+.pw-overview-section-head:active {
+	cursor: grabbing;
+}
+.pw-overview-drag-handle {
+	opacity: 0.35;
+	cursor: grab;
+	color: var(--dsw-label-caption);
+	transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.pw-overview-drag-handle:active {
+	cursor: grabbing;
+}
+.pw-overview-section-head:hover .pw-overview-drag-handle,
+.pw-overview-drag-handle:focus-visible {
+	opacity: 0.9;
+}
+.pw-overview-item {
+	transition: background-color 140ms ease;
+}
+.pw-overview-item:hover {
+	background: var(--dsw-hover);
+}
+.pw-overview-progress-track {
+	height: 3px;
+	border-radius: 999px;
+	background: var(--dsw-hover);
+	overflow: hidden;
+}
+.pw-overview-progress-bar {
+	height: 100%;
+	border-radius: 999px;
+	transition: width 220ms var(--isx-ease), background-color 220ms ease;
 }

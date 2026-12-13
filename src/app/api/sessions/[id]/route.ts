@@ -25,6 +25,12 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 	const { id } = await params;
 	try {
 		const sessionPath = await resolveSessionPath(id, { allowPending: true });
+		try {
+			const { getTerminalManager } = await import("@/lib/terminal-manager");
+			getTerminalManager().closeForSession(sessionPath);
+		} catch {
+			/* ignore terminal cleanup failures during session deletion */
+		}
 		await disposeSessionPath(sessionPath);
 		const recycled = await deleteSession(sessionPath);
 		let warning = recycled?.warning;

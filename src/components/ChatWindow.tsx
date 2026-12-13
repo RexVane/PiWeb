@@ -2602,6 +2602,12 @@ export function ChatWindow({
 		}
 		return cb;
 	}, [registerSlot]);
+	useEffect(() => {
+		if (slotCbRef.current.size <= turns.length) return;
+		for (const key of slotCbRef.current.keys()) {
+			if (key >= turns.length) slotCbRef.current.delete(key);
+		}
+	}, [turns.length]);
 	const isNear = useCallback((index: number) => index >= (tailStartRef.current ?? 0) || nearTurns.has(index), [nearTurns]);
 
 	useEffect(() => {
@@ -2714,8 +2720,9 @@ export function ChatWindow({
 						lastScrollTop.current = node.scrollTop;
 						if (movedUp) stickToBottom.current = false;
 						else stickToBottom.current = atBottom;
-						setAwayFromBottom(!atBottom);
-						if (atBottom) setUnseen(0);
+						const nextAway = !atBottom;
+						setAwayFromBottom((prev) => (prev === nextAway ? prev : nextAway));
+						if (atBottom) setUnseen((n) => (n === 0 ? 0 : 0));
 						// 滚到顶部附近时自动加载上一页更早的消息（无限滚动，不再有按钮）。
 						if (node.scrollTop < 80 && hasEarlier && !loadingEarlier) {
 							earlierAnchor.current = { height: node.scrollHeight, top: node.scrollTop };

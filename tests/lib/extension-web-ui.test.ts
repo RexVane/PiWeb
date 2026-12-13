@@ -122,4 +122,54 @@ describe("sanitize keeps nested depth bounded", () => {
 		expect(depth).toBeLessThanOrEqual(10);
 		expect(cursor).toBeUndefined();
 	});
+
+	it("sanitizes radio, multiselect, textarea choices, allowOther, and default arrays", () => {
+		const tree = sanitizeUiTree({
+			type: "form",
+			fields: [
+				{
+					kind: "radio",
+					name: "mode",
+					label: "Choose mode",
+					allowOther: true,
+					choices: [
+						{ value: "fast", label: "Fast", description: "Quick pass", recommended: true },
+						{ value: "", label: "Dropped invalid" },
+					],
+				},
+				{
+					kind: "multiselect",
+					name: "targets",
+					label: "Targets",
+					allowOther: true,
+					options: ["web", "cli"],
+					value: ["web"],
+				},
+				{
+					kind: "textarea",
+					name: "notes",
+					label: "Notes",
+					value: "x".repeat(3000),
+				},
+			],
+		}) as Extract<WebUiNode, { type: "form" }>;
+
+		expect(tree.fields[0]).toEqual({
+			kind: "radio",
+			name: "mode",
+			label: "Choose mode",
+			allowOther: true,
+			choices: [{ value: "fast", label: "Fast", description: "Quick pass", recommended: true }],
+		});
+		expect(tree.fields[1]).toEqual({
+			kind: "multiselect",
+			name: "targets",
+			label: "Targets",
+			allowOther: true,
+			options: ["web", "cli"],
+			value: ["web"],
+		});
+		expect(tree.fields[2]?.kind).toBe("textarea");
+		expect((tree.fields[2]?.value as string).length).toBe(2000);
+	});
 });

@@ -11,23 +11,23 @@ import { useId, useRef } from "react";
  * 关掉后回到抽屉,并回到抽屉原本选中的那个入口——所以选中项由 AppShell 持有,
  * 不能放在本组件的局部 state 里,否则轨迹详情来回切换会丢掉入口。
  */
-import { GitPanel, type GitDiffOpenTarget } from "@/components/GitPanel";
 import { ProjectPanel } from "@/components/ProjectPanel";
 import { SessionImportSection } from "@/components/SessionImportSection";
-import { IconCloseOutline14, IconDownloadOutline16, IconGitOutline16, IconFolderOpenOutline16 } from "@/components/icons";
+import { TerminalPanel } from "@/components/TerminalPanel";
+import { IconCloseOutline14, IconDownloadOutline16, IconFolderOpenOutline16, IconTerminalOutline16 } from "@/components/icons";
 import type { GrowthApi } from "@/hooks/useGrowth";
 import { useI18n } from "@/i18n";
 import type { TreeNode } from "@/lib/growth-tree";
 
-/** 抽屉入口：项目 → Git 详情 → 会话导入。 */
-export type DrawerSection = "project" | "git" | "import";
+/** 抽屉入口：项目 → 会话导入 → 终端。 */
+export type DrawerSection = "project" | "import" | "terminal";
 
 export function DrawerPanel({
 	cwd,
+	sessionPath = "",
 	section,
 	onSectionChange,
 	onClose,
-	gitRefreshKey,
 	growth,
 	workspaceName,
 	hasSession,
@@ -37,17 +37,14 @@ export function DrawerPanel({
 	onOpenEditor,
 	onJumpToChat,
 	onError,
-	onOpenFile,
-	onOpenGitDiff,
-	onGitMutated,
 }: {
 	cwd: string;
+	/** 当前会话文件路径（新会话 Hero 阶段为空字符串） */
+	sessionPath?: string;
 	/** 当前入口(由 AppShell 持有:轨迹详情关掉后要回到这个入口) */
 	section: DrawerSection;
 	onSectionChange: (section: DrawerSection) => void;
 	onClose: () => void;
-	/** Git 面板重新拉取的键(回合结束 / pi 改了文件) */
-	gitRefreshKey?: number;
 	/** 项目入口用的生长视图状态(AppShell 里 useGrowth 不随抽屉卸载) */
 	growth: GrowthApi;
 	workspaceName: string;
@@ -63,12 +60,6 @@ export function DrawerPanel({
 	/** 跳到对话里这一轮的提问(用户消息 entryId) */
 	onJumpToChat?: (messageId: string) => void;
 	onError: (message: string) => void;
-	/** 在本机编辑器打开(Git 文件) */
-	onOpenFile?: (absPath: string) => void;
-	/** 在居中 FileViewer 打开 Git 并排差异 */
-	onOpenGitDiff?: (target: GitDiffOpenTarget) => void;
-	/** Git 面板产生写操作后通知上层刷新 */
-	onGitMutated?: () => void;
 }) {
 	const { t } = useI18n();
 	const id = useId();
@@ -76,9 +67,9 @@ export function DrawerPanel({
 
 	const entries: { id: DrawerSection; label: string; icon: React.ReactNode }[] = [
 		{ id: "project", label: t.projectPanel, icon: <IconFolderOpenOutline16 size={15} /> },
-		{ id: "git", label: t.gitDetails, icon: <IconGitOutline16 size={15} /> },
 		// 「导入会话」的设置栏已移除,文案复用在这里
 		{ id: "import", label: t.importSessions, icon: <IconDownloadOutline16 size={15} /> },
+		{ id: "terminal", label: t.terminalPanel, icon: <IconTerminalOutline16 size={15} /> },
 	];
 
 	return (
@@ -154,7 +145,7 @@ export function DrawerPanel({
 						onError={onError}
 					/>
 				) : (
-					<GitPanel cwd={cwd} refreshKey={gitRefreshKey} onClose={onClose} onOpenFile={onOpenFile} onOpenDiff={onOpenGitDiff} onMutated={onGitMutated} />
+					<TerminalPanel cwd={cwd} sessionPath={sessionPath} onClose={onClose} onError={onError} />
 				)}
 			</div>
 		</div>

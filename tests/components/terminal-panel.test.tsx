@@ -1,0 +1,291 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { TerminalPanel } from "@/components/TerminalPanel";
+import { resetTerminalClientState, writeTerminalInput } from "@/lib/terminal-client";
+
+const xtermMocks = vi.hoisted(() => ({
+	instances: [] as Array<{
+		written: string[];
+		disposed: boolean;
+		options: Record<string, unknown>;
+		textarea: HTMLTextAreaElement | null;
+		clearedCount: number;
+		customKeyHandler: ((e: KeyboardEvent) => boolean) | null;
+	}>,
+	onDataHandlers: [] as Array<(data: string) => void>,
+}));
+
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+vi.mock("@xterm/addon-fit", () => ({
+	FitAddon: class {
+		fit() {}
+	},
+}));
+vi.mock("@xterm/xterm", () => ({
+	Terminal: class {
+		cols = 80;
+		rows = 24;
+		options: Record<string, unknown>;
+		written: string[] = [];
+		disposed = false;
+		textarea: HTMLTextAreaElement | null = null;
+		clearedCount = 0;
+		customKeyHandler: ((e: KeyboardEvent) => boolean) | null = null;
+		constructor(opts: Record<string, unknown>) {
+			this.options = opts;
+			xtermMocks.instances.push(this);
+		}
+		loadAddon() {}
+		open(el: HTMLElement) {
+			const ta = document.createElement("textarea");
+			el.appendChild(ta);
+			this.textarea = ta;
+		}
+		reset() {
+			this.written.length = 0;
+		}
+		clear() {
+			this.clearedCount += 1;
+		}
+		resize(cols: number, rows: number) {
+			this.cols = cols;
+			this.rows = rows;
+		}
+		write(data: string) {
+			this.written.push(data);
+		}
+		focus() {}
+		attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
+			this.customKeyHandler = fn;
+		}
+		onData(cb: (data: string) => void) {
+			xtermMocks.onDataHandlers.push(cb);
+			return { dispose: () => {} };
+		}
+		dispose() {
+			this.disposed = true;
+		}
+	},
+}));
+
+describe("TerminalPanel", () => {
+	const shell = { path: "/bin/zsh", name: "zsh", args: ["-i"] };
+	let serverTerminals: Array<{
+		id: string;
+		sessionPath: string;
+		title: string;
+		shell: typeof shell;
+		cwd: string;
+		cols: number;
+		rows: number;
+		state: "running";
+		exitCode: null;
+		controllerId?: string;
+	}>;
+	let nextId: number;
+	let deleteCalls: string[];
+	let createBodies: Array<{ shellPath?: string }>;
+	let inputCalls: Array<{ id: string; data: string }>;
+
+	beforeEach(() => {
+		resetTerminalClientState();
+		xtermMocks.instances = [];
+		xtermMocks.onDataHandlers = [];
+		serverTerminals = [];
+		nextId = 1;
+		deleteCalls = [];
+		createBodies = [];
+		inputCalls = [];
+
+		vi.stubGlobal(
+			"EventSource",
+			class {
+				onopen: (() => void) | null = null;
+				onmessage: ((e: MessageEvent) => void) | null = null;
+				addEventListener() {}
+				close() {}
+			},
+		);
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input);
+				const method = init?.method ?? "GET";
+				if (url.startsWith("/api/terminal?") && method === "GET") {
+					return {
+						ok: true,
+						status: 200,
+						json: async () => ({
+							success: true,
+							data: {
+								support: { available: true },
+								environment: { cwd: "/workspace", maxCols: 500, maxRows: 200, maxInputBytes: 65536, scrollback: 1000 },
+								shells: [shell, { path: "/bin/bash", name: "bash", args: ["-i"] }],
+								defaultShell: shell,
+								terminals: serverTerminals,
+								cleanup: [],
+							},
+						}),
+					};
+				}
+				if (url === "/api/terminal" && method === "POST") {
+					const body = JSON.parse(String(init?.body ?? "{}")) as { shellPath?: string };
+					createBodies.push(body);
+					const chosenShell = body.shellPath === "/bin/bash"
+						? { path: "/bin/bash", name: "bash", args: ["-l", "-i"] }
+						: shell;
+					const created = {
+						id: `term-${nextId++}`,
+						sessionPath: "/session-1",
+						title: chosenShell.name,
+						shell: chosenShell,
+						cwd: "/workspace",
+						cols: 80,
+						rows: 24,
+						state: "running" as const,
+						exitCode: null,
+					};
+					serverTerminals.push(created);
+					return { ok: true, status: 201, json: async () => ({ success: true, data: { terminal: created } }) };
+				}
+				const attachMatch = url.match(/\/api\/terminal\/([^/]+)\/attach$/);
+				if (attachMatch && method === "POST") {
+					const body = JSON.parse(String(init?.body ?? "{}")) as { attachmentId: string };
+					const term = serverTerminals.find((item) => item.id === attachMatch[1])!;
+					term.controllerId = body.attachmentId;
+					return {
+						ok: true,
+						status: 200,
+						json: async () => ({ success: true, data: { info: term, screen: `prompt:${term.id}$ `, sequence: 0 } }),
+					};
+				}
+				const delMatch = url.match(/\/api\/terminal\/([^/]+)$/);
+				if (delMatch && method === "DELETE") {
+					deleteCalls.push(delMatch[1]!);
+					serverTerminals = serverTerminals.filter((item) => item.id !== delMatch[1]);
+					return { ok: true, status: 200, json: async () => ({ success: true, data: { closed: true } }) };
+				}
+				const inputMatch = url.match(/\/api\/terminal\/([^/]+)\/input$/);
+				if (inputMatch && method === "POST") {
+					const body = JSON.parse(String(init?.body ?? "{}")) as { data: string };
+					inputCalls.push({ id: inputMatch[1]!, data: body.data });
+					return { ok: true, status: 200, json: async () => ({ success: true, data: { ok: true } }) };
+				}
+				return { ok: true, status: 200, json: async () => ({ success: true, data: { ok: true } }) };
+			}),
+		);
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("auto-starts an interactive terminal, renders its snapshot, and kills the shell when its tab is closed", async () => {
+		render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
+
+		const firstTab = await screen.findByTestId("terminal-tab-term-1");
+		expect(firstTab.textContent).toContain("zsh");
+		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$"));
+
+		// Select bash via custom popover menu before creating second terminal tab
+		fireEvent.click(screen.getByTestId("terminal-shell-select"));
+		const listbox = await screen.findByRole("listbox", { name: "默认 Shell" });
+		fireEvent.click(within(listbox).getByRole("option", { name: "bash" }));
+		fireEvent.click(screen.getByTestId("terminal-new-btn"));
+		expect(await screen.findByTestId("terminal-tab-term-2")).toBeTruthy();
+		expect(createBodies[1]?.shellPath).toBe("/bin/bash");
+
+		// Closing tab 2 calls DELETE /api/terminal/term-2 to stop its backing shell
+		fireEvent.click(screen.getByTestId("terminal-tab-close-term-2"));
+		await waitFor(() => expect(deleteCalls).toContain("term-2"));
+		expect(screen.queryByTestId("terminal-tab-term-2")).toBeNull();
+		expect(screen.getByTestId("terminal-tab-term-1")).toBeTruthy();
+
+		// Closing the last tab kills its shell and stays empty instead of immediately respawning
+		fireEvent.click(screen.getByTestId("terminal-tab-close-term-1"));
+		await waitFor(() => expect(deleteCalls).toContain("term-1"));
+		expect(await screen.findByTestId("terminal-empty")).toBeTruthy();
+
+		// User can explicitly create a new terminal afterwards
+		fireEvent.click(screen.getByTestId("terminal-empty-new-btn"));
+		expect(await screen.findByTestId("terminal-tab-term-3")).toBeTruthy();
+	});
+
+	it("detaches instead of killing the shell when the panel unmounts (e.g. switching drawer tabs)", async () => {
+		const beacon = vi.fn(() => true);
+		Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
+
+		const { unmount } = render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
+		await screen.findByTestId("terminal-tab-term-1");
+		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$"));
+
+		unmount();
+		expect(deleteCalls).toEqual([]);
+		expect(beacon).toHaveBeenCalledWith("/api/terminal/term-1/detach", expect.any(Blob));
+	});
+
+	it("displays active workspace directory and deduplicates double IME commits without blocking intentional repeats", async () => {
+		render(<TerminalPanel cwd="/Users/demo/Agent/PiWeb" sessionPath="/session-1" onClose={() => {}} />);
+		await screen.findByTestId("terminal-tab-term-1");
+		await waitFor(() => expect(xtermMocks.onDataHandlers.length).toBeGreaterThan(0));
+
+		const cwdBadge = screen.getByTestId("terminal-cwd");
+		expect(cwdBadge.getAttribute("title")).toBe("/workspace");
+		expect(cwdBadge.textContent).toBe("workspace");
+
+		const instance = xtermMocks.instances[0]!;
+		const emit = xtermMocks.onDataHandlers[0]!;
+		const textarea = instance.textarea!;
+
+		// Cmd+K clears viewport locally
+		expect(instance.customKeyHandler?.(new KeyboardEvent("keydown", { key: "k", metaKey: true }))).toBe(false);
+		expect(instance.clearedCount).toBe(1);
+
+		// Simulate IME commit emitting twice (keydown finalize + compositionend setTimeout)
+		fireEvent.compositionStart(textarea);
+		fireEvent.compositionUpdate(textarea, { data: "codex" });
+		fireEvent.compositionEnd(textarea, { data: "codex" });
+		emit("codex");
+		emit("codex");
+		emit("\r");
+
+		await waitFor(() => expect(inputCalls.map((item) => item.data).join("")).toBe("codex\r"));
+
+		// A fresh composition can intentionally commit the same string again
+		fireEvent.compositionStart(textarea);
+		fireEvent.compositionUpdate(textarea, { data: "codex" });
+		fireEvent.compositionEnd(textarea, { data: "codex" });
+		emit("codex");
+
+		await waitFor(() => expect(inputCalls.map((item) => item.data).join("")).toBe("codex\rcodex"));
+	});
+
+	it("serializes queued terminal writes strictly in FIFO order", async () => {
+		const order: string[] = [];
+		let releaseFirst: (() => void) | null = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+				const body = JSON.parse(String(init?.body ?? "{}")) as { data: string };
+				order.push(body.data);
+				if (order.length === 1) {
+					await new Promise<void>((resolve) => {
+						releaseFirst = resolve;
+					});
+				}
+				return { ok: true, status: 200, json: async () => ({ success: true, data: { ok: true } }) };
+			}),
+		);
+
+		const p1 = writeTerminalInput("term-fifo", "att-1", "a");
+		const p2 = writeTerminalInput("term-fifo", "att-1", "b");
+		const p3 = writeTerminalInput("term-fifo", "att-1", "c");
+		expect(order).toEqual(["a"]);
+		releaseFirst!();
+		await Promise.all([p1, p2, p3]);
+		expect(order).toEqual(["a", "bc"]);
+	});
+});

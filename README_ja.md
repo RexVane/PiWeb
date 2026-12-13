@@ -59,8 +59,8 @@
 
 - **チャット＆ワークスペース** — ストリーミング推論とツール呼び出し、オフライン **KaTeX** / **Mermaid**、`+` ファイル参照、入力欄の **Git ブランチ切替**、日別タイムライン、分岐・ピン留め・下書き復元、JSONL/HTML 秘匿エクスポート。
 - **セッションインポート** — Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh の履歴を元の場所のまま検索・取り込み。
-- **ファイル・差分・履歴ツリー** — ターンごとの Git 変更履歴、シンタックスハイライト、拡大可能な Markdown プレビュー、左右並列差分（部分ステージング）、Git プル／プッシュ／コミット。
-- **モデル・スキル・拡張機能** — 思考レベル探索付きプロバイダー設定、MCP ツール、パッケージ／スキル切替、ビューアー内編集対応の `.md` [プロンプトテンプレート](docs/resources.md)、[拡張 Web UI](docs/extension-web-ui.md)。
+- **概要・ターミナル・差分** — セッション概要ポップオーバー（環境・稼働中の PTY プロセス進捗・変更ファイル）、右ドロワー内のネイティブ **PTY ターミナル**（`node-pty` + `xterm`）、ターンごとの変更履歴ツリー、シンタックスハイライト、拡大可能な Markdown プレビュー、部分ステージング対応の左右並列差分。
+- **モデル・スキル・拡張機能** — 思考レベル探索付きプロバイダー設定、MCP ツール、パッケージ／スキル切替、ビューアー内編集対応の `.md` [プロンプトテンプレート](docs/resources.md)、インライン非ブロッキング[拡張 Web UI](docs/extension-web-ui.md)。
 - **コンテキスト＆モバイル UI** — ツリーマップ＆400 マスのコンテキスト検査（`200K`/`1M` インライン編集可）、QR コードでモバイル接続、**Nord & Paper** / **Dusk & Mist** テーマ、5 言語 UI に対応。
 
 ## インストールと更新
@@ -90,7 +90,7 @@ npm install -g @rexvane/piweb@latest
 ## ドキュメント
 
 - [インストールとビルド](docs/operations/install-and-build.md) · [環境変数リファレンス](docs/operations/environment.md) · [データとプライバシー](docs/operations/data-and-privacy.md) · [リリースとロールバック](docs/operations/release-and-rollback.md)
-- [最新リリースノート（0.3.45）](docs/releases/0.3.45.md) · [リソースとテンプレート](docs/resources.md) · [拡張機能の Web UI](docs/extension-web-ui.md) · [拡張機能の例](examples/piweb-extensions/README.md) · [ドキュメント一覧](docs/README.md)
+- [最新リリースノート（0.4.0）](docs/releases/0.4.0.md) · [リソースとテンプレート](docs/resources.md) · [拡張機能の Web UI](docs/extension-web-ui.md) · [拡張機能の例](examples/piweb-extensions/README.md) · [ドキュメント一覧](docs/README.md)
 
 ## 貢献とライセンス
 

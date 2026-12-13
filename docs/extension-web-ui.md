@@ -50,7 +50,7 @@ if (result?.action === "task:1") {
 | `table` | `columns: string[]`、`rows: string[][]` | 表格 |
 | `progress` | `value: 0..1`、`label?` | 进度条 |
 | `code` | `text`、`language?` | 等宽代码块 |
-| `form` | `fields[{kind: input/select/confirm, name, label, placeholder?, value?, options?}]`、`submitLabel?` | 表单 |
+| `form` | `fields[{kind: input/textarea/select/radio/multiselect/confirm, name, label, placeholder?, value?, options?, choices?, allowOther?}]`、`submitLabel?` | 表单 |
 
 ## 限制（服务端强制，超了截断或丢弃）
 

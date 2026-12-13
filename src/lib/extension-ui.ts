@@ -149,15 +149,46 @@ function sanitizeUiNode(input: unknown, depth: number, budget: UiBudget): WebUiN
 			const fields = Array.isArray(raw.fields)
 				? raw.fields.slice(0, 20).map((field) => {
 					const entry = (field ?? {}) as Record<string, unknown>;
-					const kind: "input" | "select" | "confirm" = entry.kind === "select" || entry.kind === "confirm" ? entry.kind : "input";
-					const options = Array.isArray(entry.options) ? entry.options.slice(0, 60).map((option) => clipText(option, 200)) : undefined;
+					const rawKind = typeof entry.kind === "string" ? entry.kind : "";
+					const kind: "input" | "textarea" | "select" | "radio" | "multiselect" | "confirm" = (
+						rawKind === "select"
+						|| rawKind === "radio"
+						|| rawKind === "multiselect"
+						|| rawKind === "confirm"
+						|| rawKind === "textarea"
+					) ? rawKind : "input";
+					const hasChoices = kind === "select" || kind === "radio" || kind === "multiselect";
+					const options = hasChoices && Array.isArray(entry.options)
+						? entry.options.slice(0, 60).map((option) => clipText(option, 200))
+						: undefined;
+					const choices = hasChoices && Array.isArray(entry.choices)
+						? entry.choices.slice(0, 60).map((item) => {
+							const opt = (item ?? {}) as Record<string, unknown>;
+							const value = clipText(opt.value, 200);
+							const label = clipText(opt.label ?? opt.value, 200);
+							if (!value || !label) return null;
+							return {
+								value,
+								label,
+								...(typeof opt.description === "string" ? { description: clipText(opt.description, 400) } : {}),
+								...(opt.recommended === true ? { recommended: true } : {}),
+							};
+						}).filter((item): item is NonNullable<typeof item> => item !== null)
+						: undefined;
+					const value = kind === "multiselect" && Array.isArray(entry.value)
+						? entry.value.slice(0, 60).map((v) => clipText(v, 200))
+						: typeof entry.value === "string"
+							? clipText(entry.value, kind === "textarea" ? 2_000 : 400)
+							: undefined;
 					return {
 						kind,
 						name: clipText(entry.name, 80),
 						label: clipText(entry.label, 200),
 						...(typeof entry.placeholder === "string" ? { placeholder: clipText(entry.placeholder, 200) } : {}),
-						...(typeof entry.value === "string" ? { value: clipText(entry.value, 400) } : {}),
-						...(kind === "select" && options ? { options } : {}),
+						...(value !== undefined ? { value } : {}),
+						...(options && options.length > 0 ? { options } : {}),
+						...(choices && choices.length > 0 ? { choices } : {}),
+						...((kind === "radio" || kind === "multiselect") && entry.allowOther === true ? { allowOther: true } : {}),
 					};
 				}).filter((field) => field.name && field.label)
 				: [];

@@ -17,7 +17,8 @@ export interface CustomSelectProps {
 	options: SelectOption[];
 	placeholder?: string;
 	disabled?: boolean;
-	size?: "sm" | "md";
+	size?: "xs" | "sm" | "md";
+	align?: "left" | "right";
 	className?: string;
 	style?: CSSProperties;
 	"aria-label"?: string;
@@ -31,6 +32,7 @@ export function CustomSelect({
 	placeholder,
 	disabled = false,
 	size = "md",
+	align = "left",
 	className = "",
 	style,
 	"aria-label": ariaLabel,
@@ -106,15 +108,20 @@ export function CustomSelect({
 				aria-haspopup="listbox"
 				aria-expanded={open}
 				aria-controls={open ? listId : undefined}
-				className={`${styles.trigger} ${size === "sm" ? styles.sizeSm : styles.sizeMd}`}
+				className={`${styles.trigger} ${size === "xs" ? styles.sizeXs : size === "sm" ? styles.sizeSm : styles.sizeMd}`}
 				onClick={() => open ? keyboard.closeMenu() : keyboard.openMenu()}
 			>
 				<span className={styles.label}>{selectedOption?.label ?? placeholder ?? value}</span>
-				<IconChevronDown14 size={size === "sm" ? 13 : 15} className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`} />
+				<IconChevronDown14 size={size === "xs" ? 11 : size === "sm" ? 13 : 15} className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`} />
 			</button>
 
 			{open && (
-				<div id={listId} className={`${styles.menu} ${flip ? styles.menuFlip : ""}`} role="listbox" aria-label={ariaLabel}>
+				<div
+					id={listId}
+					className={`${styles.menu} ${flip ? styles.menuFlip : ""} ${align === "right" ? styles.menuRight : ""}`}
+					role="listbox"
+					aria-label={ariaLabel}
+				>
 					{options.map((opt, index) => {
 						const isSelected = opt.value === value;
 						return (
@@ -131,7 +138,7 @@ export function CustomSelect({
 								onClick={() => keyboard.choose(index)}
 							>
 								<span className="truncate">{opt.label}</span>
-								{isSelected ? <IconCheckOutline14 size={14} className={styles.check} /> : null}
+								{isSelected ? <IconCheckOutline14 size={size === "xs" ? 12 : 14} className={styles.check} /> : null}
 							</button>
 						);
 					})}

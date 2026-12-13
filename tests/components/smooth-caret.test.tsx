@@ -236,4 +236,23 @@ describe("SmoothCaret", () => {
 		await nextFrame();
 		expect(caret.style.transform).toContain("translate3d(3.50px");
 	});
+
+	it("stops scheduling idle animation frames once settled without activity", async () => {
+		stubPointer(true);
+		stubLayout();
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+		const { getByTestId } = render(<Harness />);
+		const textarea = getByTestId("area") as HTMLTextAreaElement;
+
+		act(() => textarea.focus());
+		await nextFrame();
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		});
+		const settledCalls = rafSpy.mock.calls.length;
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 120));
+		});
+		expect(rafSpy.mock.calls.length).toBe(settledCalls);
+	});
 });

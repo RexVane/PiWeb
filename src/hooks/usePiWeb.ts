@@ -11,7 +11,7 @@ import { MAX_VISIBLE_TOOLS, previewMessage, recentTrajectory } from "@/lib/chat/
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pollEventStream, usesEventPolling } from "@/lib/chat/event-stream";
 import { createEventBatcher, type EventBatcher } from "@/lib/event-batcher";
-import { notifySessionsChanged } from "@/lib/session-change-events";
+import { SESSION_CHANGE_EVENT, notifySessionsChanged } from "@/lib/session-change-events";
 import { clampThinkingLevelTo } from "@/lib/thinking-level";
 import { useI18n } from "@/i18n";
 import type {
@@ -994,12 +994,14 @@ export function usePiWeb() {
 		[refreshWorkspaces],
 	);
 
-	// 会话列表轮询（3 秒，多标签同步）；隐藏标签页暂停，单个标签内不会重叠请求。
+	// 会话列表自适应同步（活跃生成中 5 秒，空闲未变化逐步退避至 30 秒）；本地增删改或切回前台立即同步。
 	useEffect(() => {
 		let alive = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let controller: AbortController | undefined;
-		// 上一次列表的 ETag：内容没变服务端答 304，跳过解析与 setState（侧栏不会每 3 秒白白重渲染一次）
+		let idlePolls = 0;
+		let wasHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+		// 上一次列表的 ETag：内容没变服务端答 304，跳过解析与 setState（侧栏不会白白重渲染）
 		let lastEtag: string | null = null;
 		let lastRunning: Record<string, { streaming: boolean; lastStep?: string }> = {};
 		const reconcile = () => {
@@ -1011,19 +1013,32 @@ export function usePiWeb() {
 				}
 			} else idleMismatchRef.current = 0;
 		};
+		const nextIntervalMs = () => {
+			const activeStreaming = liveStateRef.current.snapshot?.isStreaming === true
+				|| Object.values(lastRunning).some((item) => item?.streaming === true);
+			if (activeStreaming) return 5_000;
+			return idlePolls === 0 ? 10_000 : 30_000;
+		};
 		const schedule = () => {
 			if (!alive || document.visibilityState !== "visible") return;
-			timer = setTimeout(() => void load(false), 3000);
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => void load(false), nextIntervalMs());
 		};
 		const load = async (force: boolean) => {
 			if (!alive || (!force && document.visibilityState !== "visible")) return;
+			if (timer) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
 			controller = new AbortController();
 			try {
 				const r = await fetch(`/api/sessions?limit=${Math.min(sessionPageLimit, 500)}${sessionSearch ? `&q=${encodeURIComponent(sessionSearch)}` : ""}`, { signal: controller.signal, headers: lastEtag ? { "If-None-Match": lastEtag } : undefined });
 				if (r.status === 304) {
+					idlePolls += 1;
 					if (alive) { setSessionListError(null); reconcile(); }
 					return;
 				}
+				idlePolls = 0;
 				const j = await r.json();
 				if (!alive) return;
 				if (!r.ok || !j.success) throw new Error(j.error || `request failed (${r.status})`);
@@ -1070,18 +1085,39 @@ export function usePiWeb() {
 			}
 		};
 		const onVisibilityChange = () => {
+			const visible = document.visibilityState === "visible";
+			if (!visible) {
+				wasHidden = true;
+				if (timer) clearTimeout(timer);
+				timer = undefined;
+				controller?.abort();
+				return;
+			}
+			if (!wasHidden) return;
+			wasHidden = false;
+			idlePolls = 0;
 			if (timer) clearTimeout(timer);
 			timer = undefined;
 			controller?.abort();
-			if (document.visibilityState === "visible") void load(false);
+			void load(false);
+		};
+		const onSessionsChanged = () => {
+			idlePolls = 0;
+			lastEtag = null;
+			if (timer) clearTimeout(timer);
+			timer = undefined;
+			controller?.abort();
+			void load(true);
 		};
 		document.addEventListener("visibilitychange", onVisibilityChange);
+		window.addEventListener(SESSION_CHANGE_EVENT, onSessionsChanged);
 		void load(true);
 		return () => {
 			alive = false;
 			if (timer) clearTimeout(timer);
 			controller?.abort();
 			document.removeEventListener("visibilitychange", onVisibilityChange);
+			window.removeEventListener(SESSION_CHANGE_EVENT, onSessionsChanged);
 		};
 	}, [sessionListRetryNonce, refreshWorkspacesFallback, sessionSearch, sessionPageLimit]);
 
@@ -1150,6 +1186,8 @@ export function usePiWeb() {
 	useEffect(() => {
 		setModels(null);
 		modelsEtagRef.current = null;
+		// 首帧挂载时若 URL/存储已有待恢复会话，等同轮 restore effect 选定 currentId 后再请求模型，避免先打一次无会话请求又立刻取消。
+		if (!restoredRef.current && typeof window !== "undefined" && savedSessionLocation()) return;
 		void refreshModels({ reusePending: true });
 		return () => {
 			modelRequestRef.current += 1;
@@ -1263,6 +1301,10 @@ export function usePiWeb() {
 					return;
 				}
 				if (parsed.type === "snapshot" && parsed.snapshot) {
+					if (typeof parsed.snapshot.cwd === "string" && parsed.snapshot.cwd && modelCwdRef.current !== parsed.snapshot.cwd) {
+						modelCwdRef.current = parsed.snapshot.cwd;
+						setModelCwd(parsed.snapshot.cwd);
+					}
 					void refreshModels({ reusePending: true });
 					// 快照是权威状态：之前缓冲的增量已经过时，直接丢弃
 					batcher.cancel();

@@ -19,6 +19,28 @@ const OVERSCAN = 20;
 const CONTEXT = 3;
 const HIGHLIGHT_MAX_ROWS = 6000;
 const BRIDGE_WIDTH = 46;
+const WORD_DIFF_RUN_CACHE_CAP = 128;
+
+type DiffRunRange = { start: number; end: number };
+
+function buildDiffRunRanges(lines: readonly DiffLine[]): Map<number, DiffRunRange> {
+	const byIndex = new Map<number, DiffRunRange>();
+	let i = 0;
+	while (i < lines.length) {
+		if (lines[i].kind !== "del") {
+			i += 1;
+			continue;
+		}
+		const delStart = i;
+		while (i < lines.length && lines[i].kind === "del") i += 1;
+		const addStart = i;
+		while (i < lines.length && lines[i].kind === "add") i += 1;
+		if (addStart === i) continue;
+		const range: DiffRunRange = { start: delStart, end: i };
+		for (let k = delStart; k < i; k += 1) byIndex.set(k, range);
+	}
+	return byIndex;
+}
 
 export type DiffLayout = "split" | "inline";
 
@@ -403,7 +425,29 @@ export const FullDiff = memo(function FullDiff({
 	useEffect(() => setUnfolded(new Set()), [lines]);
 	useEffect(() => () => { if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current); }, []);
 
-	const wordDiff = useMemo(() => computeWordDiffLines(lines), [lines]);
+	const wordDiffRuns = useMemo(() => buildDiffRunRanges(lines), [lines]);
+	const wordDiffCacheRef = useRef<{ lines: readonly DiffLine[]; runs: Map<number, Map<number, DiffSegment[]>> }>({
+		lines,
+		runs: new Map(),
+	});
+	if (wordDiffCacheRef.current.lines !== lines) {
+		wordDiffCacheRef.current = { lines, runs: new Map() };
+	}
+	const wordDiffForLine = useCallback((lineIndex: number): DiffSegment[] | undefined => {
+		const range = wordDiffRuns.get(lineIndex);
+		if (!range) return undefined;
+		const runs = wordDiffCacheRef.current.runs;
+		let segsByOffset = runs.get(range.start);
+		if (!segsByOffset) {
+			segsByOffset = computeWordDiffLines(lines.slice(range.start, range.end));
+			if (runs.size >= WORD_DIFF_RUN_CACHE_CAP) {
+				const oldest = runs.keys().next().value;
+				if (oldest !== undefined) runs.delete(oldest);
+			}
+			runs.set(range.start, segsByOffset);
+		}
+		return segsByOffset.get(lineIndex - range.start);
+	}, [lines, wordDiffRuns]);
 	const inlineModel = useMemo(
 		() => (layout === "inline" ? buildInlineRows(lines, folded, unfolded) : null),
 		[layout, lines, folded, unfolded],
@@ -689,7 +733,7 @@ export const FullDiff = memo(function FullDiff({
 							const l = row.line;
 							const h = html(l.text);
 							const hunkStart = blockByStartRow.get(rowIndex);
-							const segs = wordDiff.get(row.index);
+							const segs = wordDiffForLine(row.index);
 							return (
 								<div key={row.index} className="pw-fdiff-row" data-kind={l.kind} style={{ top }}>
 									<span className="pw-fdiff-gutter" style={{ width: `${width * 2 + 3}ch` }}>
@@ -807,7 +851,7 @@ export const FullDiff = memo(function FullDiff({
 							}
 							const l = row.line;
 							const h = html(l.text);
-							const segs = wordDiff.get(row.index);
+							const segs = wordDiffForLine(row.index);
 							return (
 								<div key={`l${row.index}`} className="pw-fdiff-row pw-sdiff-row" data-kind={l.kind} style={{ top }}>
 									<span className="pw-fdiff-sign pw-sdiff-sign">{l.kind === "del" ? "-" : " "}</span>
@@ -909,7 +953,7 @@ export const FullDiff = memo(function FullDiff({
 							}
 							const l = row.line;
 							const h = html(l.text);
-							const segs = wordDiff.get(row.index);
+							const segs = wordDiffForLine(row.index);
 							return (
 								<div key={`r${row.index}`} className="pw-fdiff-row pw-sdiff-row" data-kind={l.kind} style={{ top }}>
 									<span className="pw-sdiff-num pw-sdiff-num-right" style={{ width: `${width + 2}ch` }}>

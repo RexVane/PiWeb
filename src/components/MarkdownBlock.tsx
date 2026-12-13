@@ -19,7 +19,7 @@
  */
 import "katex/dist/katex.min.css";
 import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -293,39 +293,67 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
 	return <code className={className}>{children}</code>;
 }
 
+const REMARK_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [
+	[rehypeKatex, { strict: "ignore" }],
+	[rehypeHighlight, { detect: false, ignoreMissing: true }],
+];
+const ProcessedMarkdownTextContext = createContext("");
+
+const MarkdownAnchor: NonNullable<Components["a"]> = ({ node, ...props }) => {
+	return <MarkdownLink node={node as MarkdownTextNode | undefined} {...props} />;
+};
+
+const MarkdownImage: NonNullable<Components["img"]> = ({ src, alt, title }) => {
+	return <SafeImage src={src} alt={alt} title={title} />;
+};
+
+const MarkdownTable: NonNullable<Components["table"]> = ({ node: _node, children, ...props }) => {
+	return (
+		<div className="md-table-wrap">
+			<table {...props}>{children}</table>
+		</div>
+	);
+};
+
+function MarkdownPre({ node, children, ...props }: React.ComponentPropsWithoutRef<"pre"> & { node?: unknown }) {
+	const processedText = useContext(ProcessedMarkdownTextContext);
+	const mdNode = node as MarkdownTextNode | undefined;
+	const diagram = mermaidSource(mdNode, processedText);
+	if (diagram !== null) return <MermaidDiagram source={diagram} />;
+	const lang = extractCodeLang(mdNode);
+	return (
+		<MarkdownCodeBlock codeText={markdownNodeText(mdNode)} lang={lang}>
+			<pre {...props}>{children}</pre>
+		</MarkdownCodeBlock>
+	);
+}
+
+const MarkdownInlineCode: NonNullable<Components["code"]> = ({ node: _node, className, children }) => {
+	return <MarkdownCode className={className}>{children}</MarkdownCode>;
+};
+
+// 文件引用显示短名称；完整路径留在悬停提示、打开动作与辅助名称中。
+const MARKDOWN_COMPONENTS: Components = {
+	a: MarkdownAnchor,
+	img: MarkdownImage,
+	table: MarkdownTable,
+	pre: MarkdownPre as NonNullable<Components["pre"]>,
+	code: MarkdownInlineCode,
+};
+
 const MarkdownContent = memo(function MarkdownContent({ text }: { text: string }) {
 	const processedText = useMemo(() => preprocessMarkdownMath(text), [text]);
 	return (
-		<ReactMarkdown
-			remarkPlugins={[remarkGfm, remarkMath]}
-			rehypePlugins={[
-				[rehypeKatex, { strict: "ignore" }],
-				[rehypeHighlight, { detect: false, ignoreMissing: true }],
-			]}
-			components={{
-				a: ({ node, ...props }) => <MarkdownLink node={node} {...props} />,
-				img: ({ src, alt, title }) => <SafeImage src={src} alt={alt} title={title} />,
-				table: ({ node: _node, children, ...props }) => (
-					<div className="md-table-wrap">
-						<table {...props}>{children}</table>
-					</div>
-				),
-				pre: ({ node, children, ...props }) => {
-					const diagram = mermaidSource(node, processedText);
-					if (diagram !== null) return <MermaidDiagram source={diagram} />;
-					const lang = extractCodeLang(node);
-					return (
-						<MarkdownCodeBlock codeText={markdownNodeText(node)} lang={lang}>
-							<pre {...props}>{children}</pre>
-						</MarkdownCodeBlock>
-					);
-				},
-				// 文件引用显示短名称；完整路径留在悬停提示、打开动作与辅助名称中。
-				code: ({ node: _node, className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
-			}}
-		>
-			{processedText}
-		</ReactMarkdown>
+		<ProcessedMarkdownTextContext.Provider value={processedText}>
+			<ReactMarkdown
+				remarkPlugins={REMARK_PLUGINS}
+				rehypePlugins={REHYPE_PLUGINS}
+				components={MARKDOWN_COMPONENTS}
+			>
+				{processedText}
+			</ReactMarkdown>
+		</ProcessedMarkdownTextContext.Provider>
 	);
 });
 

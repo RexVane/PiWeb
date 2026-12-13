@@ -68,10 +68,10 @@ export async function GET(req: Request) {
 			},
 		});
 		const etag = `"${createHash("sha1").update(body).digest("base64url")}"`;
-		// Resource discovery can load extensions and read many source files. Start
-		// it after the sidebar response is sent, not while computing that response.
-		after(() => import("@/lib/agent-manager").then(({ warmSessionResources }) => warmSessionResources(recentCwds)));
 		if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-cache" } });
+		// Resource discovery can load extensions and read many source files. Start
+		// it after a fresh 200 sidebar response is sent, not on repeated 304 checks.
+		after(() => import("@/lib/agent-manager").then(({ warmSessionResources }) => warmSessionResources(recentCwds)));
 		return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", ETag: etag, "Cache-Control": "private, no-cache" } });
 	} catch (err: any) {
 		return NextResponse.json({ success: false, ...apiError(err, "会话列表读取失败，请重试。") }, { status: 500, headers: { "Cache-Control": "no-store" } });

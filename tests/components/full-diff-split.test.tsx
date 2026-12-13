@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { FullDiff, type FullDiffHandle } from "@/components/FullDiff";
 import type { DiffLine } from "@/components/DiffView";
+import * as wordDiff from "@/lib/word-diff";
 
 afterEach(cleanup);
 
@@ -125,5 +126,27 @@ describe("FullDiff split & inline modes", () => {
 		leftPane.scrollTop = 0;
 		fireEvent.scroll(leftPane);
 		expect(rightPane.scrollTop).toBe(0);
+	});
+
+	it("defers computeWordDiffLines to visible diff hunks instead of scanning offscreen hunks upfront", () => {
+		const lines: DiffLine[] = [
+			{ kind: "ctx", old: 1, new: 1, text: "top" },
+			{ kind: "del", old: 2, text: "old visible alpha" },
+			{ kind: "add", new: 2, text: "new visible alpha" },
+		];
+		for (let i = 3; i <= 180; i += 1) {
+			lines.push({ kind: "ctx", old: i, new: i, text: `filler_${i}` });
+		}
+		lines.push({ kind: "del", old: 181, text: "old faraway beta" });
+		lines.push({ kind: "add", new: 181, text: "new faraway beta" });
+
+		const spy = vi.spyOn(wordDiff, "computeWordDiffLines");
+		const view = render(<FullDiff lines={lines} folded={false} layout="inline" />);
+		expect(spy).toHaveBeenCalledTimes(1);
+		expect(spy.mock.calls[0]?.[0]).toHaveLength(2);
+		expect(Array.from(view.container.querySelectorAll("mark.pw-diff-word")).map((m) => m.textContent)).toEqual(
+			expect.arrayContaining(["old", "new"]),
+		);
+		spy.mockRestore();
 	});
 });

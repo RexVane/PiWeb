@@ -1,9 +1,9 @@
 {
 	"name": "@rexvane/piweb",
-	"version": "0.3.46",
+	"version": "0.4.0",
 	"license": "MIT",
 	"type": "module",
-	"description": "Self-hosted desktop & mobile web UI for Pi Coding Agent: AI coding chat, file diffs, Git growth tree, MCP, session import (Claude Code, Codex, OpenCode), and Cloudflare QR tunnel.",
+	"description": "Self-hosted desktop & mobile web UI for Pi Coding Agent: AI coding chat, session overview & integrated PTY terminal, file diffs, Git growth tree, MCP, session import (Claude Code, Codex, OpenCode), and Cloudflare QR tunnel.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/RexVane/PiWeb.git"
@@ -94,6 +94,10 @@
 		"@types/qrcode": "^1.5.6",
 		"@types/react": "^19",
 		"@types/react-dom": "^19",
+		"@xterm/addon-fit": "^0.11.0",
+		"@xterm/addon-serialize": "^0.14.0",
+		"@xterm/headless": "^6.0.0",
+		"@xterm/xterm": "^6.0.0",
 		"highlight.js": "^11.11.1",
 		"ignore": "7.0.8",
 		"jsonc-parser": "3.3.1",
@@ -130,7 +134,8 @@
 		"access": "public"
 	},
 	"optionalDependencies": {
-		"koffi": "^3.3.8"
+		"koffi": "^3.3.8",
+		"node-pty": "^1.1.0"
 	},
 	"overrides": {
 		"cross-spawn": "^7.1.2",

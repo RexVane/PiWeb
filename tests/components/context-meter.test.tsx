@@ -30,7 +30,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 		const view = render(meter(COLD, loadFull));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 
-		expect(screen.getByTestId("context-inspector-modal")).toBeTruthy();
+		expect(await screen.findByTestId("context-inspector-modal")).toBeTruthy();
 		expect(screen.queryByTestId("context-bar")).toBeNull();
 		expect(screen.getByText(/会话还没启动/)).toBeTruthy();
 
@@ -47,17 +47,18 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 		const loadFull = vi.fn(async () => ({ success: false, error: "no model" }));
 		render(meter(COLD, loadFull));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		fireEvent.click(screen.getByRole("button", { name: "现在统计" }));
 		expect(await screen.findByRole("button", { name: "现在统计" })).toBeTruthy();
 	});
 
-	it("打开弹窗前不读取消息，点圆环打开后才通过惰性 getter 取最新内容", () => {
+	it("打开弹窗前不读取消息，点圆环打开后才通过惰性 getter 取最新内容", async () => {
 		const getMessages = vi.fn(() => MESSAGES);
 		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} source={{ getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		const modal = await screen.findByTestId("context-inspector-modal");
 		expect(getMessages).toHaveBeenCalled();
-		const modal = screen.getByTestId("context-inspector-modal");
 		const turnRow = modal.querySelector("button.pw-ctx-row");
 		expect(turnRow).toBeTruthy();
 		fireEvent.click(turnRow!);
@@ -65,14 +66,14 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 		expect(modal.textContent).toContain("hello there, please look at the project");
 	});
 
-	it("没有启动入口（不在会话里）就只展示内容，不给统计按钮", () => {
+	it("没有启动入口（不在会话里）就只展示内容，不给统计按钮", async () => {
 		render(meter(COLD));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
-		expect(screen.getByTestId("context-inspector-modal")).toBeTruthy();
+		expect(await screen.findByTestId("context-inspector-modal")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "现在统计" })).toBeNull();
 	});
 
-	it("压缩后未知真实用量时按字符/4估算圆环与估算说明，普通未知会话保持未知", () => {
+	it("压缩后未知真实用量时按字符/4估算圆环与估算说明，普通未知会话保持未知", async () => {
 		const COMPACTED: ContextBreakdown = { ...WARM, compacted: 800, characters: { ...WARM.characters!, compacted: 3200 } };
 		const postMessages = [
 			{ role: "user", content: [{ type: "text", text: "x".repeat(4000) }], timestamp: 1 },
@@ -84,7 +85,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 		const ringCircles = button.querySelectorAll("circle");
 		expect(Number.parseFloat((ringCircles[1]?.getAttribute("stroke-dasharray") ?? "0").split(" ")[0])).toBeGreaterThan(0);
 		fireEvent.click(button);
-		const modal = screen.getByTestId("context-inspector-modal");
+		const modal = await screen.findByTestId("context-inspector-modal");
 		expect(modal.textContent).toContain("10.01K");
 		expect(screen.getByText(/已压缩：真实 Token 用量将在下次对话回复后更新/)).toBeTruthy();
 
@@ -93,6 +94,7 @@ describe("上下文圆环直接打开 Magpie 检查器", () => {
 		render(<ContextMeter percent={null} tokens={null} contextWindow={200000} source={{ getMessages, breakdown: WARM }} />);
 		expect(getMessages).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByTitle("上下文用量未知"));
+		await screen.findByTestId("context-inspector-modal");
 		expect(screen.queryByText(/已压缩：真实 Token 用量将在下次对话回复后更新/)).toBeNull();
 	});
 });
@@ -112,9 +114,10 @@ describe("弹窗头部内联修改上下文窗口", () => {
 	}
 	const input = () => screen.getByRole("textbox", { name: "上下文窗口" }) as HTMLInputElement;
 
-	it("没有模型就不给修改入口", () => {
+	it("没有模型就不给修改入口", async () => {
 		render(meter(WARM));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		const heading = screen.getByRole("heading", { name: "上下文窗口" });
 		expect(heading.parentElement?.textContent).toContain("200K");
 		expect(screen.queryByRole("button", { name: /修改/ })).toBeNull();
@@ -124,6 +127,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		const fetchMock = stubModelsApi((body) => ({ payload: { success: true, data: { contextWindow: body.contextWindow, builtin: 200000 } } }));
 		const view = render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		const heading = screen.getByRole("heading", { name: "上下文窗口" });
 		expect(heading.parentElement?.textContent).toContain("200K");
 
@@ -156,6 +160,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		);
 		const view = render(renderMeter(200000));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		fireEvent.change(input(), { target: { value: "1M" } });
 		fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -176,6 +181,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		const outer = vi.fn();
 		render(<div onKeyDown={outer}><ContextMeter percent={12} tokens={24000} contextWindow={128000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} /></div>);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		await screen.findByText("pi 内置目录：200,000");
 
@@ -199,6 +205,7 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		stubModelsApi(() => ({ status: 409, payload: { success: false, error: "models.json 已被修改，请重新加载后再保存" } }));
 		render(<ContextMeter percent={12} tokens={24000} contextWindow={200000} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
+		await screen.findByTestId("context-inspector-modal");
 		fireEvent.click(screen.getByRole("button", { name: "修改" }));
 		fireEvent.keyDown(input(), { key: "Enter" });
 		expect((await screen.findByRole("alert")).textContent).toContain("models.json 已被修改");
@@ -211,10 +218,11 @@ describe("弹窗头部内联修改上下文窗口", () => {
 		render(<ContextMeter percent={null} tokens={88740} contextWindow={null} model={MODEL} source={{ messages: MESSAGES, breakdown: WARM }} />);
 		fireEvent.click(screen.getByTitle("上下文用量未知"));
 
+		const modal = await screen.findByTestId("context-inspector-modal");
 		const heading = screen.getByRole("heading", { name: "上下文窗口" });
 		expect(heading.parentElement?.textContent).toContain("—");
 		const editBtn = screen.getByRole("button", { name: "修改" });
-		const bigStat = screen.getByTestId("context-inspector-modal").querySelector(".pw-ctx-big");
+		const bigStat = modal.querySelector(".pw-ctx-big");
 		expect(bigStat?.textContent).toBe("88.74Ktoken");
 
 		fireEvent.click(editBtn);
@@ -233,11 +241,11 @@ describe("弹窗头部内联修改上下文窗口", () => {
 });
 
 describe("Magpie 上下文分布图、悬停定位与详情折叠", () => {
-	it("点击圆环直接以默认全部标签打开图模式查看器，悬停浮层不遮挡目标图块，两次 Esc 关闭", () => {
+	it("点击圆环直接以默认全部标签打开图模式查看器，悬停浮层不遮挡目标图块，两次 Esc 关闭", async () => {
 		render(meter(WARM));
 		fireEvent.click(screen.getByTitle(USAGE_LABEL));
 
-		const modal = screen.getByTestId("context-inspector-modal");
+		const modal = await screen.findByTestId("context-inspector-modal");
 		expect(screen.getByTestId("context-treemap")).toBeTruthy();
 		expect(modal.textContent).not.toContain("实时同步");
 		expect(modal.textContent).not.toContain("列表模式");

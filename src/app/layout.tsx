@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { cookies } from "next/headers";
 import { I18nProvider } from "@/i18n";
+import { loadLocaleDict } from "@/lib/i18n-loader";
 import { htmlLangOf, isLang } from "@/lib/lang";
 import { SmoothCaret } from "@/components/SmoothCaret";
 
@@ -23,12 +24,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	const preferences = await cookies();
 	const savedLanguage = preferences.get("piweb.lang")?.value;
 	const initialLang = isLang(savedLanguage) ? savedLanguage : undefined;
+	const initialDict = initialLang && initialLang !== "zh" && initialLang !== "en"
+		? await loadLocaleDict(initialLang)
+		: undefined;
 	const language = htmlLangOf(initialLang ?? "zh");
 	return (
 		<html lang={language} suppressHydrationWarning>
 			<head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var r=document.documentElement;var m=localStorage.getItem("piweb.theme");var d=true;if(m==="light")d=false;else if(m==="system")d=matchMedia("(prefers-color-scheme: dark)").matches;else if(m&&m!=="dark")localStorage.setItem("piweb.theme","dark");r.setAttribute(d?"data-ds-dark-theme":"data-ds-light-theme","");r.style.colorScheme=d?"dark":"light";var p=localStorage.getItem("piweb.pebrelTheme");if(p==="nord-paper"||p==="dusk-mist")r.setAttribute("data-pebrel-theme",p);else{if(p)localStorage.setItem("piweb.pebrelTheme","nord-paper");r.setAttribute("data-pebrel-theme","nord-paper");}}catch(e){}})();` }} /></head>
 			<body suppressHydrationWarning>
-				<I18nProvider initialLang={initialLang}>{children}</I18nProvider>
+				<I18nProvider initialLang={initialLang} initialDict={initialDict}>{children}</I18nProvider>
 				{/* 全局滑行光标：所有文本输入框共用这一个 */}
 				<SmoothCaret />
 			</body>

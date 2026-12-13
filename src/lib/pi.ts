@@ -386,7 +386,13 @@ function enforceLoaderCacheLimit(): void {
 	const max = piCacheMaxEntries();
 	for (const oldest of loaderCache.keys()) {
 		if (loaderCache.size <= max) break;
+		const entry = loaderCache.get(oldest);
 		loaderCache.delete(oldest);
+		try {
+			entry?.loader.getExtensions().runtime.invalidate();
+		} catch {
+			// Best effort: discovery loader may have failed before initializing extensions.
+		}
 	}
 }
 

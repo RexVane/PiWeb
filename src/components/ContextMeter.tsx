@@ -4,8 +4,11 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
 
 /** 上下文用量圆环：点击直接打开 Magpie 风格上下文分布与检查器；模型窗口编辑内嵌于弹窗头部。 */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ContextInspectorModal } from "@/components/ContextInspectorModal";
+import dynamic from "next/dynamic";
 import { useI18n } from "@/i18n";
+
+const loadContextInspectorModal = () => import("@/components/ContextInspectorModal").then((mod) => mod.ContextInspectorModal);
+const ContextInspectorModal = dynamic(loadContextInspectorModal, { ssr: false });
 import { inContextMessages, type ContextMessageLike } from "@/lib/effective-context";
 import { fmtPercent } from "@/lib/format";
 import { formatCapacity, parseCapacity } from "@/lib/model-draft";
@@ -110,30 +113,40 @@ export const ContextMeter = memo(function ContextMeter({ percent, tokens, contex
 
 	return (
 		<div className="relative">
-			<button className="icon-btn isx-ring-btn" style={{ width: 28, height: 28 }} title={usageLabel} aria-label={usageLabel} onClick={() => setOpen((o) => !o)}>
+			<button
+				className="icon-btn isx-ring-btn"
+				style={{ width: 28, height: 28 }}
+				title={usageLabel}
+				aria-label={usageLabel}
+				onMouseEnter={() => void loadContextInspectorModal()}
+				onFocus={() => void loadContextInspectorModal()}
+				onClick={() => setOpen((o) => !o)}
+			>
 				<svg width="14" height="14" viewBox="0 0 14 14">
 					<circle cx="7" cy="7" r={r} fill="none" stroke="var(--dsw-border-l3)" strokeWidth="2" />
 					<circle cx="7" cy="7" r={r} fill="none" stroke={ringPercent > 85 ? "var(--dsw-warn)" : "var(--dsw-label-primary)"} strokeWidth="2"
 						strokeDasharray={`${circumference * Math.max(0, Math.min(100, ringPercent)) / 100} ${circumference}`} transform="rotate(-90 7 7)" strokeLinecap="round" />
 				</svg>
 			</button>
-			<ContextInspectorModal
-				open={open}
-				initialCategory="all"
-				messages={messages}
-				model={model}
-				sessionId={source?.sessionId}
-				refreshKey={source?.breakdown}
-				cold={cold}
-				isPostCompaction={estimatedFromChars !== null}
-				usedTokens={barAnchor}
-				contextWindow={window_ > 0 ? window_ : null}
-				reservedTokens={reserved}
-				lastUsage={lastUsage}
-				onContextWindowSaved={(value) => setApplied({ key: modelKey, from: propWindow, value })}
-				onLoadFull={source?.loadFull}
-				onClose={() => setOpen(false)}
-			/>
+			{open && (
+				<ContextInspectorModal
+					open={open}
+					initialCategory="all"
+					messages={messages}
+					model={model}
+					sessionId={source?.sessionId}
+					refreshKey={source?.breakdown}
+					cold={cold}
+					isPostCompaction={estimatedFromChars !== null}
+					usedTokens={barAnchor}
+					contextWindow={window_ > 0 ? window_ : null}
+					reservedTokens={reserved}
+					lastUsage={lastUsage}
+					onContextWindowSaved={(value) => setApplied({ key: modelKey, from: propWindow, value })}
+					onLoadFull={source?.loadFull}
+					onClose={() => setOpen(false)}
+				/>
+			)}
 		</div>
 	);
 });
