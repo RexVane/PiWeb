@@ -841,18 +841,22 @@ const STRIPPED_SHELL_ENV_KEYS = new Set([
 
 const STRIPPED_SHELL_ENV_PREFIXES = ["npm_", "PIWEB_", "PI_WEB_", "NEXT_", "__NEXT_"];
 
-function sanitizePathForShell(rawPath: string | undefined, fromNpm: boolean): string | undefined {
+function sanitizePathForShell(rawPath: string | undefined, fromNpm: boolean, pathDelimiter = delimiter): string | undefined {
 	if (rawPath === undefined || !fromNpm) return rawPath;
-	const parts = rawPath.split(delimiter).filter((entry) => {
+	const parts = rawPath.split(pathDelimiter).filter((entry) => {
 		if (!entry) return false;
 		const norm = entry.replace(/\\/g, "/");
 		return !norm.endsWith("/node_modules/.bin") && !norm.includes("/node-gyp-bin");
 	});
-	return parts.join(delimiter);
+	return parts.join(pathDelimiter);
 }
 
 /** Build a clean user-shell environment free of PiWeb/Next/npm server overrides. */
-export function buildShellEnv(shellPath?: string, sourceEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function buildShellEnv(
+	shellPath?: string,
+	sourceEnv: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
 	const env: Record<string, string> = {};
 	const fromNpm = Boolean(sourceEnv.npm_execpath || sourceEnv.npm_lifecycle_event);
 	for (const [key, value] of Object.entries(sourceEnv)) {
@@ -861,9 +865,13 @@ export function buildShellEnv(shellPath?: string, sourceEnv: NodeJS.ProcessEnv =
 		if (STRIPPED_SHELL_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
 		env[key] = value;
 	}
-	const cleanedPath = sanitizePathForShell(env.PATH, fromNpm);
-	if (cleanedPath !== undefined) env.PATH = cleanedPath;
-	if (process.platform !== "win32" && shellPath) {
+	const pathDelimiter = platform === "win32" ? ";" : ":";
+	const pathKey = Object.keys(env).find((key) => key === "PATH" || (platform === "win32" && key.toUpperCase() === "PATH"));
+	if (pathKey) {
+		const cleanedPath = sanitizePathForShell(env[pathKey], fromNpm, pathDelimiter);
+		if (cleanedPath !== undefined) env[pathKey] = cleanedPath;
+	}
+	if (platform !== "win32" && shellPath) {
 		env.SHELL = shellPath;
 	}
 	if (!env.LANG || env.LANG === "C" || env.LANG === "POSIX") {

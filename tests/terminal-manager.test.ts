@@ -222,7 +222,7 @@ describe("TerminalManager", () => {
 			__NEXT_TEST: "1",
 			LANG: "C",
 			CUSTOM_USER_VAR: "keep-me",
-		} as unknown as NodeJS.ProcessEnv);
+		} as unknown as NodeJS.ProcessEnv, "darwin");
 
 		expect(env.NODE_ENV).toBeUndefined();
 		expect(env.PORT).toBeUndefined();
@@ -239,6 +239,15 @@ describe("TerminalManager", () => {
 		expect(env.TERM).toBe("xterm-256color");
 		expect(env.COLORTERM).toBe("truecolor");
 		expect(env.PATH).toBe("/opt/homebrew/bin:/usr/bin:/bin");
+
+		const winEnv = buildShellEnv("C:\\Windows\\System32\\cmd.exe", {
+			Path: "C:\\repo\\node_modules\\.bin;C:\\Windows\\System32",
+			npm_execpath: "C:\\Program Files\\nodejs\\npm.cmd",
+			PIWEB_TEST: "1",
+		} as unknown as NodeJS.ProcessEnv, "win32");
+		expect(winEnv.SHELL).toBeUndefined();
+		expect(winEnv.PIWEB_TEST).toBeUndefined();
+		expect(winEnv.Path).toBe("C:\\Windows\\System32");
 	});
 
 	it("keeps /api/terminal/events SSE stream open after sending retry frame", async () => {
