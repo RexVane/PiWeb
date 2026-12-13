@@ -171,6 +171,16 @@ describe("auto-archive scheduler", () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
 		const stats = vi.spyOn(fs, "stat");
 		const registryStats = () => stats.mock.calls.filter((call) => call[0] === registryPath).length;
+		// 假时钟只拦截 setTimeout/setInterval，fs.stat 仍是真实磁盘 I/O；
+		// 在推进下一轮间隔前等当前这轮扫描的 fs.stat 与 finally 收尾，避免高负载 CI 上落入重入合并分支。
+		const settleRegistryStats = async () => {
+			for (let i = 0; i < stats.mock.calls.length; i += 1) {
+				if (stats.mock.calls[i]?.[0] === registryPath) {
+					await Promise.resolve(stats.mock.results[i]?.value).catch(() => {});
+				}
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+		};
 
 		ensureAutoArchiveScheduler();
 		// 重复启动（开发模式热重载）不会叠加定时器。
@@ -181,6 +191,7 @@ describe("auto-archive scheduler", () => {
 		expect(registryStats()).toBe(0);
 
 		await vi.advanceTimersByTimeAsync(1);
+		await settleRegistryStats();
 		// 每轮扫描的第一步就是读注册表。
 		expect(registryStats()).toBe(1);
 		// 首扫之后由固定间隔接手；再次启动不会叠加定时器。
@@ -193,9 +204,8 @@ describe("auto-archive scheduler", () => {
 		await vi.advanceTimersByTimeAsync(AUTO_ARCHIVE_SCAN_INTERVAL_MS - 1);
 		expect(registryStats()).toBe(1);
 		await vi.advanceTimersByTimeAsync(1);
+		await settleRegistryStats();
 		expect(registryStats()).toBe(2);
-		// 让这一轮扫描的读操作收尾，避免临时目录回收后还有磁盘请求在跑。
-		await new Promise((resolve) => setImmediate(resolve));
 		expect(await fs.stat(registryPath).then(() => true, () => false)).toBe(false);
 	});
 });

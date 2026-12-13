@@ -82,10 +82,16 @@ describe("permanentlyDeleteSession", () => {
 		await fs.writeFile(target, "original");
 		const lstat = fs.lstat.bind(fs);
 		let looks = 0;
+		const targetResolved = path.resolve(target);
+		const targetBase = path.basename(target);
+		const isTargetStatPath = (input: string) =>
+			path.resolve(input) === targetResolved
+			|| (input.startsWith("/proc/self/fd/") && path.basename(input) === targetBase);
 		vi.spyOn(fs, "lstat").mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
 			const result = await lstat(...args);
 			// 第二次看这个文件（删除前的复核）时，它已经不是规划时的那一个了。
-			if (path.resolve(String(args[0])) === path.resolve(target) && ++looks === 2) {
+			// Linux 下 withProtectedRemovalSource 会通过 /proc/self/fd/<fd>/<basename> 复核目标文件。
+			if (isTargetStatPath(String(args[0])) && ++looks === 2) {
 				const swapped = Object.create(Object.getPrototypeOf(result), Object.getOwnPropertyDescriptors(result)) as typeof result;
 				Object.defineProperty(swapped, "ino", { value: Number(result.ino) + 1, enumerable: true });
 				return swapped;
