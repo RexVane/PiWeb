@@ -8,8 +8,13 @@
 	background: var(--dsw-bg-base);
 }
 
+.host :global(.xterm) {
+	height: 100%;
+}
+
 .host :global(.xterm-viewport) {
 	background-color: var(--dsw-bg-base) !important;
+	overflow-y: auto !important;
 }
 
 .host :global(.xterm-viewport::-webkit-scrollbar) {
@@ -21,12 +26,31 @@
 	border-radius: 999px;
 }
 
+/* Keep padding on the outer wrapper so FitAddon measures containerRef's exact content box. */
+.screenFrame {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	padding: 6px 6px 6px 8px;
+	overflow: hidden;
+}
+
 .screen {
 	flex: 1 1 auto;
 	min-height: 0;
 	min-width: 0;
-	padding: 6px 4px 6px 8px;
+	width: 100%;
+	height: 100%;
+	padding: 0;
 	overflow: hidden;
+}
+
+@media (max-width: 840px) {
+	.screenFrame {
+		padding: 4px 4px 4px 6px;
+	}
 }
 
 .overlay {

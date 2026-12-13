@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET as getTerminalEvents } from "../src/app/api/terminal/events/route";
 import {
 	buildShellEnv,
+	detectWindowsPty,
 	discoverShells,
 	TerminalError,
 	TerminalManager,
@@ -269,5 +270,28 @@ describe("TerminalManager", () => {
 		expect(race).toBe("still-open");
 		controller.abort();
 		await reader.cancel();
+	});
+
+	it("flushes pending PTY output before attach/snapshot/resize and reports Windows ConPTY build metadata", async () => {
+		expect(detectWindowsPty("win32", "10.0.26300")).toEqual({ backend: "conpty", buildNumber: 26300 });
+		expect(detectWindowsPty("linux", "6.8.0")).toBeUndefined();
+
+		const { manager, procs } = createFakeManager();
+		manager.create({ id: "t-flush", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		procs[0]!.emitData("pending-before-attach\r\n");
+		// Attach immediately without waiting for FLUSH_MS timer: pending bytes must be included in snapshot.
+		const snap = await manager.attach("t-flush", "att-1");
+		expect(snap.sequence).toBe(1);
+		expect(snap.screen).toContain("pending-before-attach");
+
+		// Resize while new data is buffered: pre-resize output flushes before headless screen resizes.
+		procs[0]!.emitData("line-at-80\r\n");
+		manager.resize("t-flush", "att-1", 40, 12);
+		expect(procs[0]!.cols).toBe(40);
+		expect(procs[0]!.rows).toBe(12);
+		const afterResize = await manager.snapshot("t-flush");
+		expect(afterResize.info.cols).toBe(40);
+		expect(afterResize.info.rows).toBe(12);
+		expect(afterResize.screen).toContain("line-at-80");
 	});
 });

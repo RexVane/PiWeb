@@ -21,6 +21,7 @@ import type { TerminalInfo } from "@/lib/terminal-types";
 import styles from "@/components/TerminalTab.module.css";
 
 const HEARTBEAT_MS = 30_000;
+const RESIZE_DEBOUNCE_MS = 90;
 
 const ANSI_LIGHT = {
 	black: "#24292f",
@@ -113,11 +114,14 @@ export function TerminalTab({
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const termRef = useRef<XTermType | null>(null);
 	const attachmentRef = useRef<string>("");
+	const syncSizeRef = useRef<(() => void) | null>(null);
 	const [phase, setPhase] = useState<AttachPhase>({ kind: "attaching" });
 	const [retryToken, setRetryToken] = useState(0);
 
 	const liveInfo = terminalsForScope(state, scopeKey).find((item) => item.id === terminalId)
 		?? (phase.kind === "ready" ? phase.info : null);
+	const initialWindowsPtyRef = useRef(liveInfo?.windowsPty);
+	initialWindowsPtyRef.current = liveInfo?.windowsPty;
 	const isWritable = Boolean(liveInfo && liveInfo.state === "running" && liveInfo.controllerId === attachmentRef.current);
 	const isReadOnly = Boolean(liveInfo && liveInfo.state === "running" && !isWritable);
 
@@ -149,16 +153,50 @@ export function TerminalTab({
 		let mediaQuery: MediaQueryList | null = null;
 		let mediaHandler: (() => void) | null = null;
 		let attachedServer = false;
+		let attachedWritable = false;
+		let lastCols = 0;
+		let lastRows = 0;
+		let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+		let queuedResize: { cols: number; rows: number } | null = null;
+		let resizePump: Promise<void> | null = null;
+		let scheduleSync = () => {};
 
-		const paintSnapshot = (screen: string, info: TerminalInfo) => {
+		const canControl = () => isWritableRef.current || attachedWritable;
+
+		const writeTermAsync = (data: string): Promise<void> => new Promise((resolve) => {
+			if (!term || data.length === 0) {
+				resolve();
+				return;
+			}
+			let settled = false;
+			let fallback: ReturnType<typeof setTimeout> | null = null;
+			const done = () => {
+				if (settled) return;
+				settled = true;
+				if (fallback !== null) clearTimeout(fallback);
+				resolve();
+			};
+			if (term.write.length < 2) {
+				term.write(data);
+				done();
+				return;
+			}
+			fallback = setTimeout(done, 150);
+			term.write(data, done);
+		});
+
+		const paintSnapshot = async (screen: string, info: TerminalInfo) => {
 			if (!term) return;
+			if (info.windowsPty) term.options.windowsPty = info.windowsPty;
 			term.reset();
 			try {
 				term.resize(info.cols, info.rows);
 			} catch {
 				// Keep readable even if container dimensions are still settling.
 			}
-			if (screen.length > 0) term.write(screen);
+			lastCols = info.cols;
+			lastRows = info.rows;
+			await writeTermAsync(screen);
 		};
 
 		const repairFromSnapshot = async () => {
@@ -168,7 +206,8 @@ export function TerminalTab({
 				const snapshot = await fetchTerminalSnapshot(terminalId);
 				if (cancelled) return;
 				expectedSeq = Math.max(expectedSeq ?? 0, snapshot.sequence);
-				paintSnapshot(snapshot.screen, snapshot.info);
+				await paintSnapshot(snapshot.screen, snapshot.info);
+				if (!cancelled) scheduleSync();
 			} catch {
 				// Leave active stream intact if a transient snapshot check fails.
 			} finally {
@@ -210,8 +249,10 @@ export function TerminalTab({
 					lineHeight: 1.25,
 					scrollback: 5000,
 					minimumContrastRatio: 4.5,
+					rescaleOverlappingGlyphs: true,
 					theme: buildXtermTheme(),
 					allowProposedApi: true,
+					...(initialWindowsPtyRef.current ? { windowsPty: initialWindowsPtyRef.current } : {}),
 				});
 				termRef.current = term;
 
@@ -249,19 +290,38 @@ export function TerminalTab({
 					return;
 				}
 				attachedServer = true;
+				attachedWritable = snapshot.info.state === "running" && snapshot.info.controllerId === attachmentId;
 				setPhase({ kind: "ready", info: snapshot.info });
-				term.options.disableStdin = snapshot.info.state !== "running" || snapshot.info.controllerId !== attachmentId;
+				term.options.disableStdin = !attachedWritable;
 
 				expectedSeq = snapshot.sequence;
-				paintSnapshot(snapshot.screen, snapshot.info);
+				await paintSnapshot(snapshot.screen, snapshot.info);
+				if (cancelled) return;
 				const pending = buffered;
 				buffered = [];
 				for (const frame of pending) applyFrame(frame);
 
-				let lastCols = snapshot.info.cols;
-				let lastRows = snapshot.info.rows;
-				const syncSize = () => {
-					if (!term || cancelled || !isWritableRef.current) return;
+				// Serialize resize HTTP calls so rapid drawer drags never arrive out-of-order at ConPTY.
+				const pumpResizes = () => {
+					if (resizePump) return;
+					resizePump = (async () => {
+						while (!cancelled && queuedResize) {
+							const next = queuedResize;
+							queuedResize = null;
+							await resizeTerminal(terminalId, attachmentId, next.cols, next.rows).catch(() => {});
+						}
+					})().finally(() => {
+						resizePump = null;
+						if (!cancelled && queuedResize) pumpResizes();
+					});
+				};
+				const enqueueResize = (cols: number, rows: number) => {
+					queuedResize = { cols, rows };
+					pumpResizes();
+				};
+
+				const syncSizeNow = () => {
+					if (!term || cancelled || !canControl()) return;
 					try {
 						fit.fit();
 					} catch {
@@ -270,20 +330,24 @@ export function TerminalTab({
 					if (term.cols === lastCols && term.rows === lastRows) return;
 					lastCols = term.cols;
 					lastRows = term.rows;
-					void resizeTerminal(terminalId, attachmentId, term.cols, term.rows).catch(() => {});
+					enqueueResize(term.cols, term.rows);
 				};
+				scheduleSync = () => {
+					if (resizeTimer !== null) clearTimeout(resizeTimer);
+					resizeTimer = setTimeout(() => {
+						resizeTimer = null;
+						syncSizeNow();
+					}, RESIZE_DEBOUNCE_MS);
+				};
+				syncSizeRef.current = syncSizeNow;
 
-				try {
-					fit.fit();
-				} catch {
-					// Safe ignore before layout.
-				}
-				if (term.cols !== lastCols || term.rows !== lastRows) {
-					lastCols = term.cols;
-					lastRows = term.rows;
-					void resizeTerminal(terminalId, attachmentId, term.cols, term.rows).catch(() => {});
-				}
+				syncSizeNow();
 				if (snapshot.info.controllerId === attachmentId) term.focus();
+				if (typeof document !== "undefined" && document.fonts?.ready) {
+					void document.fonts.ready.then(() => {
+						if (!cancelled) scheduleSync();
+					});
+				}
 
 				// Guard against @xterm/xterm CompositionHelper emitting the committed string twice
 				// (once on keydown finalize and again in compositionend's setTimeout / trailing insertText),
@@ -373,9 +437,10 @@ export function TerminalTab({
 				});
 
 				if (typeof ResizeObserver !== "undefined") {
-					resizeObserver = new ResizeObserver(syncSize);
+					resizeObserver = new ResizeObserver(scheduleSync);
 					resizeObserver.observe(container);
 				}
+				window.addEventListener("resize", scheduleSync);
 			} catch (err) {
 				if (!cancelled) {
 					const message = err instanceof Error ? err.message : failedTextRef.current;
@@ -387,7 +452,10 @@ export function TerminalTab({
 
 		return () => {
 			cancelled = true;
+			syncSizeRef.current = null;
+			if (resizeTimer !== null) clearTimeout(resizeTimer);
 			window.removeEventListener("pagehide", onPageHide);
+			window.removeEventListener("resize", scheduleSync);
 			unsubscribeOutput?.();
 			unsubscribeResync?.();
 			disposeInput?.dispose();
@@ -424,6 +492,7 @@ export function TerminalTab({
 			const snapshot = await attachTerminal(terminalId, attachmentRef.current);
 			const term = termRef.current;
 			if (term) {
+				if (snapshot.info.windowsPty) term.options.windowsPty = snapshot.info.windowsPty;
 				term.reset();
 				try {
 					term.resize(snapshot.info.cols, snapshot.info.rows);
@@ -431,6 +500,7 @@ export function TerminalTab({
 					// Readable fallback.
 				}
 				if (snapshot.screen) term.write(snapshot.screen);
+				syncSizeRef.current?.();
 				term.focus();
 			}
 		} catch {
@@ -440,12 +510,14 @@ export function TerminalTab({
 
 	return (
 		<div className={styles.host} data-testid={`terminal-viewport-${terminalId}`}>
-			<div
-				ref={containerRef}
-				className={styles.screen}
-				aria-label={t.terminalScreen}
-				onClick={() => termRef.current?.focus()}
-			/>
+			<div className={styles.screenFrame}>
+				<div
+					ref={containerRef}
+					className={styles.screen}
+					aria-label={t.terminalScreen}
+					onClick={() => termRef.current?.focus()}
+				/>
+			</div>
 			{phase.kind === "attaching" && (
 				<div className={styles.overlay} data-testid="terminal-loading">
 					<span className={styles.spinner} aria-hidden="true" />

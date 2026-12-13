@@ -8,6 +8,11 @@ export interface TerminalShell {
 
 export type TerminalLifecycle = "starting" | "running" | "exited" | "failed";
 
+export interface TerminalWindowsPty {
+	backend: "conpty" | "winpty";
+	buildNumber?: number;
+}
+
 export interface TerminalInfo {
 	id: string;
 	sessionPath: string;
@@ -25,6 +30,8 @@ export interface TerminalInfo {
 	pid?: number;
 	processName?: string;
 	startedAt?: number;
+	/** Host Windows PTY backend metadata so browser xterm matches server reflow semantics. */
+	windowsPty?: TerminalWindowsPty;
 }
 
 export interface TerminalEnvironment {

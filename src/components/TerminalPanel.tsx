@@ -23,8 +23,8 @@ function estimateDimensions(container: HTMLDivElement | null): { cols: number; r
 	const height = container.clientHeight;
 	if (!width || !height) return { cols: 80, rows: 24 };
 	return {
-		cols: Math.max(20, Math.min(240, Math.floor((width - 16) / 7.8))),
-		rows: Math.max(6, Math.min(120, Math.floor((height - 16) / 18))),
+		cols: Math.max(20, Math.min(240, Math.floor((width - 28) / 8))),
+		rows: Math.max(6, Math.min(120, Math.floor((height - 14) / 17))),
 	};
 }
 

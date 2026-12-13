@@ -7,6 +7,7 @@
  */
 import { accessSync, chmodSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { release as osRelease } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import type { SerializeAddon as SerializeAddonType } from "@xterm/addon-serialize";
 import type { Terminal as HeadlessTerminalType } from "@xterm/headless";
@@ -20,6 +21,7 @@ import type {
 	TerminalShell,
 	TerminalSnapshot,
 	TerminalSupport,
+	TerminalWindowsPty,
 } from "@/lib/terminal-types";
 
 export const MAX_TERMINALS = 8;
@@ -106,6 +108,7 @@ interface TerminalRecord {
 	readonly proc: PtyProcess;
 	readonly shell: TerminalShell;
 	readonly cwd: string;
+	readonly windowsPty?: TerminalWindowsPty;
 	readonly screen: HeadlessTerminalType;
 	readonly serialize: SerializeAddonType;
 	readonly attachments: Map<string, number>;
@@ -258,7 +261,8 @@ export class TerminalManager {
 				throw new TerminalError(503, `终端无法启动：${reason}`, "TERMINAL_SPAWN_FAILED");
 			}
 
-			const handle = (this.deps.createScreen ?? createScreen)(cols, rows);
+			const windowsPty = detectWindowsPty();
+			const handle = (this.deps.createScreen ?? createScreen)(cols, rows, windowsPty);
 			const now = this.now();
 			const record: TerminalRecord = {
 				id,
@@ -266,6 +270,7 @@ export class TerminalManager {
 				proc,
 				shell,
 				cwd: input.cwd,
+				...(windowsPty ? { windowsPty } : {}),
 				screen: handle.screen,
 				serialize: handle.serialize,
 				attachments: new Map(),
@@ -336,7 +341,7 @@ export class TerminalManager {
 		record.attachments.set(attachmentId, this.now());
 		record.controllerId = attachmentId;
 		this.touch(record);
-		await record.outputChain;
+		await this.flushPending(record);
 		const snapshot: TerminalSnapshot = {
 			info: infoOf(record),
 			screen: record.serialize.serialize(),
@@ -357,7 +362,7 @@ export class TerminalManager {
 
 	async snapshot(id: string): Promise<TerminalSnapshot> {
 		const record = this.require(id);
-		await record.outputChain;
+		await this.flushPending(record);
 		return { info: infoOf(record), screen: record.serialize.serialize(), sequence: record.sequence };
 	}
 
@@ -386,15 +391,21 @@ export class TerminalManager {
 		record.cols = nextCols;
 		record.rows = nextRows;
 		this.touch(record);
+		// Flush pre-resize PTY output and resize the headless mirror in outputChain order before
+		// post-resize ConPTY frames flush, while resizing the PTY synchronously for follow-up reads.
+		void this.flushPending(record);
+		record.outputChain = record.outputChain.then(() => {
+			if (record.closed) return;
+			try {
+				record.screen.resize(nextCols, nextRows);
+			} catch {
+				// Screen already disposed.
+			}
+		});
 		try {
 			record.proc.resize(nextCols, nextRows);
 		} catch {
 			// Process may have just exited.
-		}
-		try {
-			record.screen.resize(nextCols, nextRows);
-		} catch {
-			// Screen already disposed.
 		}
 		this.publishState(record);
 	}
@@ -516,6 +527,14 @@ export class TerminalManager {
 
 	private now(): number {
 		return this.deps.now?.() ?? Date.now();
+	}
+
+	private flushPending(record: TerminalRecord): Promise<void> {
+		if (record.flush !== null) {
+			clearTimeout(record.flush);
+			record.flush = null;
+		}
+		return this.flushOutput(record);
 	}
 
 	private flushOutput(record: TerminalRecord): Promise<void> {
@@ -694,6 +713,7 @@ function infoOf(record: TerminalRecord): TerminalInfo {
 	if (processName !== undefined) info.processName = processName;
 	if (record.error !== undefined) info.error = record.error;
 	if (record.controllerId !== undefined) info.controllerId = record.controllerId;
+	if (record.windowsPty !== undefined) info.windowsPty = record.windowsPty;
 	return info;
 }
 
@@ -888,11 +908,25 @@ function clampDimension(value: number, max: number, fallback: number): number {
 	return Math.min(max, Math.max(2, Math.round(value)));
 }
 
-function createScreen(cols: number, rows: number): ScreenHandle {
+export function detectWindowsPty(platform: NodeJS.Platform = process.platform, release = osRelease()): TerminalWindowsPty | undefined {
+	if (platform !== "win32") return undefined;
+	const build = Number(release.split(".")[2]);
+	return Number.isSafeInteger(build) && build > 0
+		? { backend: "conpty", buildNumber: build }
+		: { backend: "conpty" };
+}
+
+function createScreen(cols: number, rows: number, windowsPty?: TerminalWindowsPty): ScreenHandle {
 	const req = createRequire(import.meta.url);
 	const { Terminal } = req("@xterm/headless") as typeof import("@xterm/headless");
 	const { SerializeAddon } = req("@xterm/addon-serialize") as typeof import("@xterm/addon-serialize");
-	const screen = new Terminal({ cols, rows, scrollback: SCROLLBACK_ROWS, allowProposedApi: true });
+	const screen = new Terminal({
+		cols,
+		rows,
+		scrollback: SCROLLBACK_ROWS,
+		allowProposedApi: true,
+		...(windowsPty ? { windowsPty } : {}),
+	});
 	const serialize = new SerializeAddon();
 	screen.loadAddon(serialize);
 	return { screen, serialize };
