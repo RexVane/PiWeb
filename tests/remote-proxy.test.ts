@@ -1,6 +1,6 @@
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMobileProxy, injectAssets, isLoopbackHost, MOBILE_FIT_CSS } from "../src/lib/remote/mobile-proxy";
+import { createMobileProxy, injectAssets, isLoopbackHost, MOBILE_FIT_CSS, MOBILE_FIT_JS } from "../src/lib/remote/mobile-proxy";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
@@ -78,6 +78,8 @@ describe("injectAssets", () => {
 		// 它必须一直跟着 .popover.pw-context-popover，否则窄屏(≤360px)左缘又会被顶出屏幕。
 		expect(MOBILE_FIT_CSS).toContain(".popover.pw-context-popover");
 		expect(MOBILE_FIT_CSS).toMatch(/\.popover\.pw-context-popover\s*\{[^}]*max-width:\s*calc\(100vw\s*-\s*96px\)\s*!important/);
+		expect(MOBILE_FIT_CSS).toContain("button.pw-model-trigger > .pw-model-name");
+		expect(MOBILE_FIT_JS).toContain("button.pw-model-trigger > .pw-model-name");
 	});
 });
 

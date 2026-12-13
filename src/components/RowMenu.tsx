@@ -67,11 +67,13 @@ export function AnchoredRowMenu({
 	}, [anchor, menuRef, onClose]);
 
 	if (typeof document === "undefined") return null;
+	const dialogOwner = anchor?.closest<HTMLElement>("[data-dialog-root]")?.dataset.dialogRoot;
 	return createPortal(
 		<div
 			ref={menuRef}
-			data-dialog-owner={anchor?.closest<HTMLElement>("[data-dialog-root]")?.dataset.dialogRoot}
-			className="popover fixed z-[80] w-max min-w-[168px] py-1 shadow-xl"
+			data-dialog-owner={dialogOwner}
+			// 对话框遮罩是 z-[100]：开在对话框里的菜单要压过它（与 SelectOption 弹层同层），否则被弹窗盖住看不见。
+			className={`popover fixed ${dialogOwner ? "z-[130]" : "z-[80]"} w-max min-w-[168px] py-1 shadow-xl`}
 			style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999, opacity: 0 }}
 			onClick={(e) => e.stopPropagation()}
 		>
