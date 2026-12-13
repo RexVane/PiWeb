@@ -183,12 +183,19 @@ describe("FileViewer standalone zoom shortcuts and controls", () => {
 		const diffState: ViewerState = { open: true, active: "app.ts", tabs: [{ path: "app.ts", git: { mode: "worktree", label: "工作区差异" } }] };
 		const view = render(<FileViewer growth={stubGrowth()} cwd="/ws-zoom-modes" state={diffState} {...callbacks()} />);
 
-		const diffRoot = await screen.findByTestId("split-diff");
+		await waitFor(() => expect(view.container.querySelector('.pw-fdiff[data-layout="inline"]')).toBeTruthy());
+		const diffContainer = view.container.querySelector('.pw-fdiff[data-layout="inline"]') as HTMLElement;
+		expect(screen.getByRole("radio", { name: "行内" }).getAttribute("aria-checked")).toBe("true");
 		fireEvent.click(screen.getByTestId("viewer-zoom-in"));
 		fireEvent.click(screen.getByTestId("viewer-zoom-in"));
 		expect(screen.getByTestId("viewer-zoom-value").textContent).toBe("120%");
-		expect(diffRoot.style.getPropertyValue("--pw-fdiff-row-h")).toBe("24px");
-		expect(diffRoot.style.fontSize).toBe("14.4px");
+		expect(diffContainer.style.getPropertyValue("--pw-fdiff-row-h")).toBe("24px");
+		expect(diffContainer.style.fontSize).toBe("14.4px");
+
+		fireEvent.click(screen.getByRole("radio", { name: "并排" }));
+		const splitRoot = await screen.findByTestId("split-diff");
+		expect(splitRoot.style.getPropertyValue("--pw-fdiff-row-h")).toBe("24px");
+		expect(splitRoot.style.fontSize).toBe("14.4px");
 
 		// Switch to Markdown render tab
 		view.rerender(

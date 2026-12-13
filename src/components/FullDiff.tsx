@@ -364,7 +364,7 @@ export const FullDiff = memo(function FullDiff({
 	lines,
 	language,
 	folded,
-	layout = "split",
+	layout = "inline",
 	leftLabel,
 	rightLabel,
 	hunkAction,

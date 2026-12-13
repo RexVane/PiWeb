@@ -325,7 +325,7 @@ export function FileViewer({
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState<number>(() => readStoredViewerZoom());
 	const [mode, setMode] = useState<Mode>("diff");
-	const [diffLayout, setDiffLayout] = useState<DiffLayout>("split");
+	const [diffLayout, setDiffLayout] = useState<DiffLayout>("inline");
 	const [modeTouched, setModeTouched] = useState(false);
 	const [folded, setFolded] = useState(true);
 	const [busyHunk, setBusyHunk] = useState<number | null>(null);
@@ -1190,7 +1190,7 @@ export function FileViewer({
 							{isDiffMode && !isDir && (
 								<>
 									<span className="pw-seg" role="radiogroup" aria-label="Diff layout">
-										{(["split", "inline"] as DiffLayout[]).map((layoutOption) => (
+										{(["inline", "split"] as DiffLayout[]).map((layoutOption) => (
 											<button
 												key={layoutOption}
 												type="button"
