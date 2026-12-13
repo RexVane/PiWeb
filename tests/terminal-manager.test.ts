@@ -186,14 +186,21 @@ describe("TerminalManager", () => {
 		});
 		const expectedCwd = realpathSync(process.cwd());
 		const snap = await manager.attach(created.id, "real-att");
-		manager.write(created.id, "real-att", "pwd && printf 'PIWEB_REAL_%s\\n' 'PTY_CHECK'\r");
+		const shellName = created.shell.name.toLowerCase();
+		const command = shellName === "cmd"
+			? "cd && echo PIWEB_REAL_^P^T^Y_CHECK\r"
+			: shellName === "powershell" || shellName === "pwsh"
+				? "(Get-Location).Path; \"PIWEB_REAL_\" + \"PTY_CHECK\"\r"
+				: "pwd && printf 'PIWEB_REAL_%s\\n' 'PTY_CHECK'\r";
+		manager.write(created.id, "real-att", command);
 
 		let screen = snap.screen;
-		for (let i = 0; i < 80 && (!screen.includes("PIWEB_REAL_PTY_CHECK") || !screen.includes(expectedCwd)); i += 1) {
+		const cwdLower = expectedCwd.toLowerCase();
+		for (let i = 0; i < 80 && (!screen.includes("PIWEB_REAL_PTY_CHECK") || !screen.toLowerCase().includes(cwdLower)); i += 1) {
 			await new Promise((resolve) => setTimeout(resolve, 100));
 			screen = (await manager.snapshot(created.id)).screen;
 		}
-		expect(screen).toContain(expectedCwd);
+		expect(screen.toLowerCase()).toContain(cwdLower);
 		expect(screen).toContain("PIWEB_REAL_PTY_CHECK");
 
 		expect(manager.close(created.id)).toBe(true);
