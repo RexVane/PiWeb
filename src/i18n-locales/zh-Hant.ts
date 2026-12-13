@@ -288,7 +288,6 @@ export const zhHant: Dict = {
 	archiveSortCreated: "建立時間",
 	archiveAllProjects: "所有專案",
 	archiveUngrouped: "未歸類",
-	archiveRemoved: "已移除",
 	archiveMoreActions: "更多操作",
 	archiveUnarchiveAll: "全部取消封存",
 	archiveDeleteGroup: "全部永久刪除",

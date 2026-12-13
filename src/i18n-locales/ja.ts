@@ -288,7 +288,6 @@ export const ja: Dict = {
 	archiveSortCreated: "作成日時",
 	archiveAllProjects: "すべてのプロジェクト",
 	archiveUngrouped: "未分類",
-	archiveRemoved: "削除済み",
 	archiveMoreActions: "その他の操作",
 	archiveUnarchiveAll: "すべてアーカイブ解除",
 	archiveDeleteGroup: "すべて完全削除",

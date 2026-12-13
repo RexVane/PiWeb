@@ -26,15 +26,14 @@ const sessions = [
 const options = { aliases: { [PIWEB]: "PiWeb Dev" }, removedWorkspaces: [GONE] };
 
 describe("buildArchiveGroups", () => {
-	it("groups sessions by project, preferring aliases and marking removed workspaces", () => {
+	it("groups sessions by project, preferring aliases and hiding removed workspaces", () => {
 		const groups = buildArchiveGroups(sessions, options);
-		expect(groups.map((group) => [group.name, group.removed, group.sessions.length])).toEqual([
-			["PiWeb Dev", false, 2],
-			["gone", true, 1],
-			["", false, 1],
+		expect(groups.map((group) => [group.name, group.sessions.length])).toEqual([
+			["PiWeb Dev", 2],
+			["", 1],
 		]);
-		expect(groups[2].key).toBe(UNGROUPED_ARCHIVE_KEY);
-		expect(groups[2].cwd).toBe("");
+		expect(groups[1].key).toBe(UNGROUPED_ARCHIVE_KEY);
+		expect(groups[1].cwd).toBe("");
 	});
 
 	it("sorts groups by their newest session and sessions by the chosen time", () => {
@@ -44,8 +43,7 @@ describe("buildArchiveGroups", () => {
 
 		const byCreated = buildArchiveGroups(sessions, { ...options, sort: "created" });
 		expect(byCreated[0].sessions.map((row) => row.title)).toEqual(["Alpha", "Beta"]);
-		// 组间也按同一种时间排：按创建时间看，最早创建的 Gamma 所在的 gone 组排到最后。
-		expect(byCreated.map((group) => group.name)).toEqual(["PiWeb Dev", "", "gone"]);
+		expect(byCreated.map((group) => group.name)).toEqual(["PiWeb Dev", ""]);
 	});
 
 	it("matches titles case-insensitively and hides groups without a match", () => {
@@ -71,13 +69,11 @@ describe("buildArchiveGroups", () => {
 		expect(buildArchiveGroups(sessions, { ...options, project: "/srv/vanished" })).toEqual([]);
 	});
 
-	it("treats Windows paths case-insensitively when matching aliases and removed workspaces", () => {
+	it("treats Windows paths case-insensitively when matching aliases and hiding removed workspaces", () => {
 		expect(archiveWorkspaceName("d:\\PROJ\\piweb", options.aliases)).toBe("PiWeb Dev");
-		const [group] = buildArchiveGroups([session("/s/x.jsonl", "X", "D:\\proj\\PiWeb", "2026-12-01T00:00:00.000Z")], {
+		expect(buildArchiveGroups([session("/s/x.jsonl", "X", "D:\\proj\\PiWeb", "2026-12-01T00:00:00.000Z")], {
 			aliases: { [PIWEB]: "PiWeb Dev" }, removedWorkspaces: ["D:\\PROJ\\PIWEB"],
-		});
-		expect(group.name).toBe("PiWeb Dev");
-		expect(group.removed).toBe(true);
+		})).toEqual([]);
 	});
 
 	it("breaks ties on identical times by path so the list does not jump between renders", () => {

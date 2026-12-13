@@ -161,6 +161,10 @@ export function ArchiveSection({ onOpenSession }: { onOpenSession?: (path: strin
 		() => buildArchiveGroups(sessions, { sort, aliases, removedWorkspaces }),
 		[sessions, sort, aliases, removedWorkspaces],
 	);
+	const totalCount = useMemo(
+		() => allGroups.reduce((sum, group) => sum + group.sessions.length, 0),
+		[allGroups],
+	);
 	// 被筛选的项目已经没有已归档会话时，退回「所有项目」。
 	const activeProject = project && allGroups.some((group) => group.key === project) ? project : "";
 	const groups = useMemo(
@@ -172,7 +176,7 @@ export function ArchiveSection({ onOpenSession }: { onOpenSession?: (path: strin
 	const groupName = (group: ArchiveGroup) => (group.key === UNGROUPED_ARCHIVE_KEY ? t.archiveUngrouped : group.name);
 	const projectOptions = [
 		{ value: "", label: t.archiveAllProjects },
-		...allGroups.map((group) => ({ value: group.key, label: group.removed ? `${groupName(group)} · ${t.archiveRemoved}` : groupName(group) })),
+		...allGroups.map((group) => ({ value: group.key, label: groupName(group) })),
 	];
 	const dayOptions = AUTO_ARCHIVE_OPTIONS_DAYS.map((days) => ({ value: String(days), label: fill(t.archiveAfterDays, { days }) }));
 	if (policy && !dayOptions.some((option) => option.value === String(policy.olderThanDays))) {
@@ -225,7 +229,7 @@ export function ArchiveSection({ onOpenSession }: { onOpenSession?: (path: strin
 			<div className={styles.sectionHead}>
 				<h3 className={styles.sectionTitle}>
 					{t.archiveListTitle}
-					<span className={styles.sectionCount}>{countText(sessions.length, t.archiveSessionCount, t.archiveSessionCount1)}</span>
+					<span className={styles.sectionCount}>{countText(totalCount, t.archiveSessionCount, t.archiveSessionCount1)}</span>
 				</h3>
 				{/* 有搜索或项目筛选时，「全部永久删除」只作用于筛出来的会话 */}
 				<button
@@ -265,7 +269,7 @@ export function ArchiveSection({ onOpenSession }: { onOpenSession?: (path: strin
 					<button type="button" className="pw-chip" onClick={() => void load()}>{t.retry}</button>
 				</p>
 			) : groups.length === 0 ? (
-				<p className={styles.empty}>{sessions.length === 0 ? t.archiveEmpty : t.archiveEmptyFiltered}</p>
+				<p className={styles.empty}>{totalCount === 0 ? t.archiveEmpty : t.archiveEmptyFiltered}</p>
 			) : (
 				groups.map((group) => (
 					<ArchiveGroupCard

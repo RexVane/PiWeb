@@ -24,8 +24,6 @@ export interface ArchiveGroup {
 	cwd: string;
 	/** 别名，没有就取目录名；未归类分组为空串，由界面按语言显示。 */
 	name: string;
-	/** 工作区已从侧栏移除（文件夹与会话记录都还在）。 */
-	removed: boolean;
 	sessions: ArchiveSessionRow[];
 	/** 组内按当前排序方式最新的时间，用于组间排序。 */
 	latest: string;
@@ -64,13 +62,14 @@ export function buildArchiveGroups(sessions: readonly SessionSummary[], options:
 	const groups = new Map<string, ArchiveGroup>();
 	for (const session of sessions) {
 		const key = session.cwd ? archivedSessionPathKey(session.cwd) : UNGROUPED_ARCHIVE_KEY;
+		// 已从侧栏移除的工作区不在归档管理与项目筛选中显示。
+		if (session.cwd && removed.has(key)) continue;
 		let group = groups.get(key);
 		if (!group) {
 			group = {
 				key,
 				cwd: session.cwd,
 				name: session.cwd ? archiveWorkspaceName(session.cwd, options.aliases) : "",
-				removed: session.cwd ? removed.has(key) : false,
 				sessions: [],
 				latest: "",
 			};

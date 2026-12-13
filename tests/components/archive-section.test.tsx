@@ -117,7 +117,7 @@ describe("ArchiveSection policy card", () => {
 });
 
 describe("ArchiveSection groups", () => {
-	it("lists projects collapsed by default, with counts and the removed marker", async () => {
+	it("lists active projects collapsed by default and hides removed workspaces from list and filter", async () => {
 		renderSection();
 		const piweb = await screen.findByRole("button", { name: /PiWeb Dev/ });
 		expect(piweb.getAttribute("aria-expanded")).toBe("false");
@@ -125,10 +125,14 @@ describe("ArchiveSection groups", () => {
 		// 折叠时不渲染任何会话行。
 		expect(screen.queryByText("Alpha task")).toBeNull();
 
-		const gone = screen.getByRole("button", { name: /gone/ });
-		expect(gone.textContent).toContain("Removed");
+		// 已移除工作区不出现在分组列表与项目筛选下拉中，也不计入可见归档总数。
+		expect(screen.queryByRole("button", { name: /gone/ })).toBeNull();
 		expect(screen.getByRole("button", { name: /Ungrouped/ }).textContent).toContain("1 session");
-		expect(screen.getByRole("heading", { name: /Archived sessions/ }).textContent).toContain("4 sessions");
+		expect(screen.getByRole("heading", { name: /Archived sessions/ }).textContent).toContain("3 sessions");
+
+		fireEvent.click(screen.getByRole("button", { name: "All projects" }));
+		expect(await screen.findByRole("option", { name: "PiWeb Dev" })).toBeTruthy();
+		expect(screen.queryByRole("option", { name: /gone/i })).toBeNull();
 	});
 
 	it("expands a group in place and sorts its rows by the chosen time", async () => {
@@ -149,16 +153,20 @@ describe("ArchiveSection groups", () => {
 		renderSection();
 		const search = screen.getByRole("searchbox", { name: "Search archived sessions" });
 		await screen.findByRole("button", { name: /PiWeb Dev/ });
+		// 已移除工作区的会话不会被搜出来。
 		fireEvent.change(search, { target: { value: "  gAmMa " } });
+		expect(screen.getByText("No matching sessions")).toBeTruthy();
+
+		fireEvent.change(search, { target: { value: "  lOoSe " } });
 		expect(screen.queryByRole("button", { name: /PiWeb Dev/ })).toBeNull();
-		expect(screen.getByRole("button", { name: /gone/ }).textContent).toContain("1 session");
+		expect(screen.getByRole("button", { name: /Ungrouped/ }).textContent).toContain("1 session");
 
 		fireEvent.change(search, { target: { value: "nothing like this" } });
 		expect(screen.getByText("No matching sessions")).toBeTruthy();
 
 		fireEvent.change(search, { target: { value: "" } });
 		await choose("All projects", "PiWeb Dev");
-		expect(screen.queryByRole("button", { name: /gone/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: /Ungrouped/ })).toBeNull();
 		expect(screen.getByRole("button", { name: /PiWeb Dev/ })).toBeTruthy();
 	});
 
@@ -216,11 +224,11 @@ describe("ArchiveSection actions", () => {
 		fireEvent.click(filtered);
 
 		const dialog = await screen.findByRole("alertdialog");
-		// Loose end 不含 "task"，所以是 3 个而不是 4 个。
-		expect(dialog.textContent).toContain("Permanently delete 3 archived sessions?");
+		// Loose end 不含 "task"，gone 已移除被隐藏，所以是 2 个而不是 4 个。
+		expect(dialog.textContent).toContain("Permanently delete 2 archived sessions?");
 		fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
-		await screen.findByText("Permanently deleted 3 sessions");
-		expect(posts.map((post) => post.body.path).sort()).toEqual(["/s/a.jsonl", "/s/b.jsonl", "/s/g.jsonl"]);
+		await screen.findByText("Permanently deleted 2 sessions");
+		expect(posts.map((post) => post.body.path).sort()).toEqual(["/s/a.jsonl", "/s/b.jsonl"]);
 		// 没被搜到的 Loose end 没有被删：清掉搜索后它还留在未归类里（搜索期间不显示没有匹配的分组）。
 		fireEvent.change(screen.getByRole("searchbox", { name: "Search archived sessions" }), { target: { value: "" } });
 		expect((await screen.findByRole("button", { name: /Ungrouped/ })).textContent).toContain("1 session");
@@ -233,12 +241,12 @@ describe("ArchiveSection actions", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Delete all permanently" }));
 		fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete permanently" }));
 
-		// g 与 l 成功，a 与 b 被服务端拒绝。
-		const summary = await screen.findByText("2 succeeded, 2 failed");
+		// l 成功，a 与 b 被服务端拒绝（gone 已隐藏，不参与删除）。
+		const summary = await screen.findByText("1 succeeded, 2 failed");
 		expect(summary.getAttribute("role")).toBe("alert");
 		// 失败的两条还留在列表里，成功的分组已经消失。
 		expect(screen.getByRole("button", { name: /PiWeb Dev/ }).textContent).toContain("2 sessions");
-		expect(screen.queryByRole("button", { name: /gone/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: /Ungrouped/ })).toBeNull();
 	});
 
 	it("runs one batch at a time: other actions wait until it finishes", async () => {

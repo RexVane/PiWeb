@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 归档管理里的一个项目分组：标题行（名称 / 已移除 / 会话数 / 「…」菜单）+ 可展开的会话列表。
+ * 归档管理里的一个项目分组：标题行（名称 / 会话数 / 「…」菜单）+ 可展开的会话列表。
  * 默认折叠；每组先显示 50 条，点「显示更多」再追加。确认框与批量执行都由 ArchiveSection 负责。
  */
 import { useEffect, useRef, useState } from "react";
@@ -65,14 +65,13 @@ export function ArchiveGroupCard({
 	const visible = group.sessions.slice(0, limit);
 
 	return (
-		<div className={styles.group} data-group={group.key} data-removed={group.removed ? "true" : undefined}>
+		<div className={styles.group} data-group={group.key}>
 			<div className={styles.groupHead}>
 				<button type="button" className={styles.groupToggle} aria-expanded={open} title={group.cwd || undefined} onClick={toggle}>
 					<span className={`${styles.chevron} ${open ? styles.chevronOpen : ""}`} aria-hidden="true">
 						<IconTriangleRightFill14 size={11} />
 					</span>
 					<span className={styles.groupName}>{name}</span>
-					{group.removed && <span className={styles.groupMeta}>· {t.archiveRemoved}</span>}
 					<span className={styles.groupMeta}>{countLabel}</span>
 				</button>
 				<button

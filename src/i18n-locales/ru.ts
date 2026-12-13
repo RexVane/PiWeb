@@ -288,7 +288,6 @@ export const ru: Dict = {
 	archiveSortCreated: "По созданию",
 	archiveAllProjects: "Все проекты",
 	archiveUngrouped: "Без проекта",
-	archiveRemoved: "Удалён",
 	archiveMoreActions: "Ещё действия",
 	archiveUnarchiveAll: "Разархивировать все",
 	archiveDeleteGroup: "Удалить все безвозвратно",
