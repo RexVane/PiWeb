@@ -3775,4 +3775,15 @@ export async function exportSession(
 	}
 }
 
-registerActiveSessionRuntime({ activeStatus, syncSessionsFromDisk });
+registerActiveSessionRuntime({
+	activeStatus,
+	syncSessionsFromDisk,
+	// 自动归档用：有人开着就不归档（返回 false），否则让它收工并回收。
+	releaseForArchive: async (sessionPath) => {
+		const managed = sessions.get(sessionPath);
+		if (!managed) return true;
+		if (hasViewers(managed)) return false;
+		await disposeSessionPath(sessionPath);
+		return true;
+	},
+});

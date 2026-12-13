@@ -14,6 +14,7 @@ import { promptTitleText } from "./chat/skill-expansion";
 import { canonicalWorkspacePath } from "./workspace-store";
 import { listUploadsReferencedBySession, removeUnreferencedUploads } from "./files-service";
 import { moveToTrash } from "./recycle-bin";
+import { assertNoRemovalMounts, withProtectedRemovalSource } from "./removal-boundary";
 
 function toSummary(info: {
 	path: string;
@@ -408,6 +409,55 @@ export async function deleteSession(sessionPath: string): Promise<void | { warni
 	if (uploads.length) {
 		try { await removeUnreferencedUploads(uploads); }
 		catch { return { warning: "会话已移到系统回收站，但部分附件未能回收，已保留原文件。" }; }
+	}
+}
+
+/**
+ * 永久删除会话记录：不进系统回收站，删除后无法恢复。
+ *
+ * 这是代码库里唯一的永久删除路径，只供归档管理在用户明确确认后调用；调用方必须先确认该会话
+ * 处于归档状态（见 /api/session-archive）。deleteSession 仍然只进回收站，行为不变。
+ * 边界校验与 deleteSession 相同，并且只接受会话库里的真实文件：符号链接一律拒绝。
+ */
+export async function permanentlyDeleteSession(sessionPath: string): Promise<void | { warning: string }> {
+	const root = path.join(getAgentDir(), "sessions");
+	const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+	const target = path.resolve(sessionPath);
+	if (path.extname(target).toLowerCase() !== ".jsonl" || (!isPathInside(root, target) && !isPathInside(realRoot, target))) {
+		throw new BoundaryError("session path is outside the Pi session store");
+	}
+	const realTarget = await fs.realpath(target).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return target;
+		throw error;
+	});
+	if (realTarget !== target && !isPathInside(realRoot, realTarget)) throw new BoundaryError("session path escapes the Pi session store");
+	const uploads = await listUploadsReferencedBySession(target).catch(() => []);
+	const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return undefined;
+		throw error;
+	});
+	// Pending sessions have no file.
+	if (!stat) return;
+	if (!stat.isFile() || stat.isSymbolicLink()) throw new BoundaryError("session path escapes the Pi session store");
+	const removed = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
+	if (!isPathInside(realRoot, removed)) throw new BoundaryError("session path escapes the Pi session store");
+	await assertNoRemovalMounts(removed, realRoot);
+	await withProtectedRemovalSource(removed, async (source) => {
+		const current = await fs.lstat(source).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (!current) return;
+		// 规划之后文件被换掉就不删：永久删除没有回头路，身份必须和规划时一致。
+		if (!current.isFile() || current.isSymbolicLink() || current.dev !== stat.dev || current.ino !== stat.ino) {
+			throw new BoundaryError("Session file changed during deletion; nothing was deleted.");
+		}
+		await fs.unlink(source);
+	});
+	if (uploads.length) {
+		// 附件可能是用户贴图 / 上传的唯一副本：会话记录永久删除后，仅被它引用的附件仍进系统回收站。
+		try { await removeUnreferencedUploads(uploads); }
+		catch { return { warning: "会话已永久删除，但部分附件未能回收，已保留原文件。" }; }
 	}
 }
 

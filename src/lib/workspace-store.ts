@@ -14,6 +14,7 @@ import { withExternalSettingsLock, withSettingsWriteLock } from "./settings-writ
 import { createRecoverableCopy } from "./recoverable-remove";
 import { apiError } from "./api-error";
 import { replaceFileAtomically } from "./atomic-file";
+import { AUTO_ARCHIVE_DEFAULT_DAYS, AUTO_ARCHIVE_MAX_DAYS, type AutoArchivePolicy } from "./archive-policy";
 
 interface WorkspaceFile {
 	workspaces: string[];
@@ -26,6 +27,14 @@ interface WorkspaceFile {
 	/** 生长记录工作区开关（沿用旧字段兼容已有选择）：未设置默认开启，false 保持停用。 */
 	growthInit?: Record<string, boolean>;
 	recovery?: WorkspaceRegistryRecovery;
+	/** 自动归档策略；未设置 = 关闭、30 天。 */
+	autoArchive?: AutoArchivePolicy;
+	/** 手动恢复时间（毫秒）：pathKey → 时间戳。恢复算一次活动，保留期内不会被再次自动归档。 */
+	restoredAt?: Record<string, number>;
+}
+
+function isValidAutoArchiveDays(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= AUTO_ARCHIVE_MAX_DAYS;
 }
 
 export interface WorkspaceRegistryRecovery {
@@ -44,6 +53,8 @@ export interface WorkspaceRegistrySnapshot {
 	archivedAt: Record<string, number>;
 	pinnedSessions: string[];
 	removedWorkspaces: string[];
+	/** 未设置过策略时返回关闭 + 默认天数，界面据此回显。 */
+	autoArchive: AutoArchivePolicy;
 	error?: string;
 	errorCode?: string;
 	warning?: string;
@@ -89,6 +100,15 @@ async function readFile(target = file()): Promise<WorkspaceFile> {
 			|| !record(parsed.growthInit, (entry) => typeof entry === "boolean")
 			|| !record(parsed.archivedAt, (entry) => typeof entry === "number" && Number.isFinite(entry))
 			|| (parsed.recovery !== undefined && !readRecovery(parsed.recovery))) throw new RegistryFormatError("invalid workspace registry fields");
+		// 自动归档的策略与恢复时间是后加的字段：值不合规矩当没设置过，不能把整份注册表判成损坏。
+		const policy: Partial<AutoArchivePolicy> | undefined = parsed.autoArchive && typeof parsed.autoArchive === "object" ? parsed.autoArchive : undefined;
+		const autoArchive = policy && typeof policy.enabled === "boolean" && isValidAutoArchiveDays(policy.olderThanDays)
+			? { enabled: policy.enabled, olderThanDays: policy.olderThanDays }
+			: undefined;
+		const restoredAt = Object.fromEntries(
+			Object.entries(parsed.restoredAt && typeof parsed.restoredAt === "object" ? parsed.restoredAt : {})
+				.filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])),
+		);
 		const aliases = Object.fromEntries(
 			Object.entries(typeof parsed.aliases === "object" && parsed.aliases !== null ? parsed.aliases : {})
 				.filter((entry): entry is [string, string] => typeof entry[1] === "string"),
@@ -111,6 +131,8 @@ async function readFile(target = file()): Promise<WorkspaceFile> {
 			removedWorkspaces: Array.isArray(parsed.removedWorkspaces) ? parsed.removedWorkspaces.filter((s) => typeof s === "string") : [],
 			...(Object.keys(growthInit).length ? { growthInit } : {}),
 			...(recovery ? { recovery } : {}),
+			...(autoArchive ? { autoArchive } : {}),
+			...(Object.keys(restoredAt).length ? { restoredAt } : {}),
 		};
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -374,6 +396,7 @@ export async function getWorkspaceRegistry(): Promise<WorkspaceRegistrySnapshot>
 		archivedAt: await effectiveArchiveTimes(data),
 		pinnedSessions: data.pinnedSessions ?? [],
 		removedWorkspaces: data.removedWorkspaces ?? [],
+		autoArchive: data.autoArchive ?? { enabled: false, olderThanDays: AUTO_ARCHIVE_DEFAULT_DAYS },
 		...(error ? { error } : {}),
 		...(errorCode ? { errorCode } : {}),
 		...recoveryNotice(data),
@@ -424,6 +447,8 @@ export async function archiveSession(sessionPath: string, agentDir?: string): Pr
 		if (!data.archivedSessions.some((p) => pathKey(p) === key)) {
 			data.archivedSessions.push(norm);
 			data.archivedAt = { ...data.archivedAt, [key]: Date.now() };
+			// 再次归档后，上次的手动恢复不再为它提供保留期保护。
+			if (data.restoredAt) delete data.restoredAt[key];
 			changed = true;
 		}
 		if (data.pinnedSessions?.some((p) => pathKey(p) === key)) {
@@ -435,25 +460,132 @@ export async function archiveSession(sessionPath: string, agentDir?: string): Pr
 	}, agentDir);
 }
 
-export async function forgetSession(sessionPath: string, agentDir?: string): Promise<string[]> {
+async function forgetArchivedSession(sessionPath: string, agentDir: string | undefined, restored: boolean): Promise<string[]> {
 	const norm = path.resolve(sessionPath);
 	const key = pathKey(norm);
 	return mutate(async (data, target) => {
 		const previous = data.archivedSessions ?? [];
 		const next = previous.filter((p) => pathKey(p) !== key);
 		const hadTime = !!data.archivedAt && key in data.archivedAt;
+		const hadRestore = !!data.restoredAt && key in data.restoredAt;
 		let pinnedChanged = false;
 		if (data.pinnedSessions?.some((p) => pathKey(p) === key)) {
 			data.pinnedSessions = data.pinnedSessions.filter((p) => pathKey(p) !== key);
 			pinnedChanged = true;
 		}
-		if (next.length !== previous.length || hadTime || pinnedChanged) {
+		const wasArchived = next.length !== previous.length;
+		if (wasArchived || hadTime || hadRestore || pinnedChanged) {
 			data.archivedSessions = next;
 			if (data.archivedAt) delete data.archivedAt[key];
+			// 只有「原本已归档 → 恢复」才记恢复时间；删除会话后的清理不算一次恢复。
+			if (data.restoredAt) delete data.restoredAt[key];
+			if (restored && wasArchived) data.restoredAt = { ...data.restoredAt, [key]: Date.now() };
 			await write(data, target);
 		}
 		return next;
 	}, agentDir);
+}
+
+export async function forgetSession(sessionPath: string, agentDir?: string): Promise<string[]> {
+	return forgetArchivedSession(sessionPath, agentDir, false);
+}
+
+/**
+ * 取消归档。恢复算一次活动：记下时间后，自动归档在保留期内不会再把这个会话收走。
+ * 删除会话后的登记清理仍走 forgetSession（不记录）。
+ */
+export async function unarchiveSession(sessionPath: string, agentDir?: string): Promise<string[]> {
+	return forgetArchivedSession(sessionPath, agentDir, true);
+}
+
+export async function setAutoArchivePolicy(policy: AutoArchivePolicy): Promise<AutoArchivePolicy> {
+	if (!policy || typeof policy.enabled !== "boolean" || !isValidAutoArchiveDays(policy.olderThanDays)) throw new RangeError("invalid auto-archive policy");
+	return mutate(async (data, target) => {
+		data.autoArchive = { enabled: policy.enabled, olderThanDays: policy.olderThanDays };
+		await write(data, target);
+		return data.autoArchive;
+	});
+}
+
+/** 只读当前策略（未设置 = 关闭 + 默认天数）。定时扫描每轮先看它，关闭时不碰会话列表也不取写锁。 */
+export async function getAutoArchivePolicy(): Promise<AutoArchivePolicy> {
+	return (await read()).autoArchive ?? { enabled: false, olderThanDays: AUTO_ARCHIVE_DEFAULT_DAYS };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface AutoArchiveCandidate {
+	path: string;
+	modified: string;
+}
+
+/** 自动归档的裁定规则：未归档、未置顶、最后活动早于截止线、保留期内没有手动恢复。 */
+function isAutoArchiveCandidate(
+	data: WorkspaceFile,
+	session: AutoArchiveCandidate,
+	archivedKeys: Set<string>,
+	pinnedKeys: Set<string>,
+	cutoff: number,
+): boolean {
+	const modified = Date.parse(session.modified);
+	// 时间读不出来就不动它：自动归档只在证据确凿时生效。
+	if (!Number.isFinite(modified) || modified >= cutoff) return false;
+	const key = pathKey(session.path);
+	if (archivedKeys.has(key) || pinnedKeys.has(key)) return false;
+	const restoredAt = data.restoredAt?.[key];
+	return restoredAt === undefined || restoredAt < cutoff;
+}
+
+/**
+ * 只读预筛，不加锁、不写盘：让调用方只对真正的候选做收工等有副作用的准备
+ * （已置顶 / 已归档的会话不该被白白回收）。落盘前 archiveInactiveSessions 会在写锁内用同一条规则再判一次。
+ */
+export async function selectAutoArchiveCandidates(
+	candidates: readonly AutoArchiveCandidate[],
+	{ olderThanDays, now = Date.now() }: { olderThanDays: number; now?: number },
+): Promise<AutoArchiveCandidate[]> {
+	if (!(await getAutoArchivePolicy()).enabled) return [];
+	const data = await read();
+	const archivedKeys = new Set((data.archivedSessions ?? []).map(pathKey));
+	const pinnedKeys = new Set((data.pinnedSessions ?? []).map(pathKey));
+	const cutoff = now - olderThanDays * DAY_MS;
+	return candidates.filter((session) => isAutoArchiveCandidate(data, session, archivedKeys, pinnedKeys, cutoff));
+}
+
+/**
+ * 自动归档一轮的落盘。候选由调用方按时间预筛，这里在写锁内做最终裁定（规则同
+ * selectAutoArchiveCandidates，另加调用方标记为不活跃的除外）。只写一次盘。
+ * 策略已被关闭时什么都不做，返回空数组。
+ */
+export async function archiveInactiveSessions(
+	candidates: readonly AutoArchiveCandidate[],
+	{ olderThanDays, now = Date.now(), isActive = () => false }: {
+		olderThanDays: number;
+		now?: number;
+		isActive?: (sessionPath: string) => boolean;
+	},
+): Promise<string[]> {
+	const cutoff = now - olderThanDays * DAY_MS;
+	return mutate(async (data, target) => {
+		if (!data.autoArchive?.enabled) return [];
+		const archivedKeys = new Set((data.archivedSessions ?? []).map(pathKey));
+		const pinnedKeys = new Set((data.pinnedSessions ?? []).map(pathKey));
+		const archived: string[] = [];
+		for (const session of candidates) {
+			if (!isAutoArchiveCandidate(data, session, archivedKeys, pinnedKeys, cutoff)) continue;
+			if (isActive(session.path)) continue;
+			const norm = path.resolve(session.path);
+			const key = pathKey(norm);
+			if (!data.archivedSessions) data.archivedSessions = [];
+			data.archivedSessions.push(norm);
+			data.archivedAt = { ...data.archivedAt, [key]: now };
+			if (data.restoredAt) delete data.restoredAt[key];
+			archivedKeys.add(key);
+			archived.push(norm);
+		}
+		if (archived.length) await write(data, target);
+		return archived;
+	});
 }
 
 export async function addWorkspace(dir: string): Promise<{ workspaces: string[]; removedWorkspaces: string[] }> {

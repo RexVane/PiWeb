@@ -1,0 +1,215 @@
+/* 归档管理（设置弹窗里的一节）：自动归档卡片、筛选行、按项目分组的已归档列表 */
+.card {
+	border-radius: 16px;
+	padding: 0 16px;
+	background: var(--dsw-bg-elevated);
+}
+.cardRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+	padding: 12px 0;
+}
+.cardRow + .cardRow {
+	border-top: 0.5px solid var(--dsw-border-l2);
+}
+.cardText {
+	min-width: 0;
+}
+.cardTitle {
+	font-size: var(--dsh-content-font-size);
+	font-weight: 400;
+}
+.cardDesc {
+	margin-top: 2px;
+	font-size: var(--dsh-ui-font-xs);
+	line-height: 1.5;
+	color: var(--dsw-label-caption);
+}
+
+.sectionHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 22px 0 12px;
+}
+.sectionTitle {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	font-size: var(--dsh-content-font-size);
+	font-weight: 500;
+}
+.sectionCount {
+	flex: none;
+	font-size: var(--dsh-ui-font-xs);
+	font-weight: 400;
+	color: var(--dsw-label-caption);
+}
+/* 与 .pw-chip 同高的小号危险按钮 */
+.deleteAll {
+	flex: none;
+	min-height: 28px;
+	height: 28px;
+	padding: 0 12px;
+	font-size: var(--dsh-ui-font-xs);
+}
+
+.filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+.search {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+.search input {
+	height: 32px;
+	font-size: var(--dsh-ui-font-sm);
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l2);
+	color: var(--dsw-label-primary);
+}
+.filterLabel {
+	flex: none;
+	margin-left: 4px;
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-caption);
+}
+
+.status {
+	margin-top: 8px;
+	font-size: var(--dsh-ui-font-xs);
+	line-height: 1.5;
+	color: var(--dsw-label-secondary);
+}
+.statusError {
+	color: var(--dsw-danger);
+}
+.empty {
+	padding: 32px 0;
+	text-align: center;
+	font-size: var(--dsh-ui-font-sm);
+	color: var(--dsw-label-caption);
+}
+
+.group {
+	margin-bottom: 8px;
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 12px;
+}
+.groupHead {
+	display: flex;
+	align-items: center;
+	padding-right: 4px;
+}
+.groupToggle {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 6px 8px 10px;
+	border-radius: 11px;
+	text-align: left;
+	color: var(--dsw-label-primary);
+	transition: background 0.22s var(--isx-ease);
+}
+.groupToggle:hover {
+	background: var(--dsw-hover);
+}
+.chevron {
+	display: inline-flex;
+	flex: none;
+	color: var(--dsw-label-tertiary);
+	transition: transform 180ms var(--isx-ease);
+}
+.chevronOpen {
+	transform: rotate(90deg);
+}
+.groupName {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--dsh-content-font-size);
+}
+.groupMeta {
+	flex: none;
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-caption);
+}
+.groupMore {
+	flex: none;
+	width: 26px;
+	height: 26px;
+}
+
+.rows {
+	padding: 2px 4px 4px;
+	border-top: 0.5px solid var(--dsw-border-l2);
+}
+.row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 34px;
+	padding: 3px 6px 3px 14px;
+	border-radius: 8px;
+	font-size: var(--dsh-ui-font-sm);
+	transition: background 0.22s var(--isx-ease);
+}
+.row:hover {
+	background: var(--dsw-hover);
+}
+.rowTitle {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-label-primary);
+}
+.rowTime {
+	flex: none;
+	font-size: var(--dsh-ui-font-2xs);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--dsw-label-caption);
+}
+.action {
+	flex: none;
+	padding: 3px 8px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background 0.2s var(--isx-ease), color 0.2s var(--isx-ease);
+}
+.action:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--dsw-label-primary) 10%, transparent);
+	color: var(--dsw-label-primary);
+}
+.actionDanger {
+	color: var(--dsw-danger);
+}
+.actionDanger:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--dsw-danger) 12%, transparent);
+	color: var(--dsw-danger);
+}
+.action:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.showMore {
+	margin: 6px 0 4px 14px;
+}

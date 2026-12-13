@@ -5,6 +5,11 @@
 export interface ActiveSessionRuntimeHooks {
 	activeStatus: () => Record<string, { streaming: boolean; lastStep?: string }>;
 	syncSessionsFromDisk: () => void;
+	/**
+	 * 归档前让已加载的会话收工并回收。有人正开着时返回 false（调用方应跳过这次归档）；
+	 * 回收完成返回 true。SDK 尚未加载时没有东西需要回收，视为 true。
+	 */
+	releaseForArchive?: (sessionPath: string) => Promise<boolean>;
 }
 
 const RUNTIME_KEY = Symbol.for("piweb.activeSessionRuntime");
@@ -26,4 +31,9 @@ export function getLoadedActiveStatus(): Record<string, { streaming: boolean; la
 /** Trigger disk-sync on already-loaded sessions without eagerly loading the Pi runtime. */
 export function syncLoadedSessionsFromDisk(): void {
 	currentHooks()?.syncSessionsFromDisk();
+}
+
+/** Let a loaded session finish before archiving it, without eagerly loading the Pi runtime. */
+export async function releaseLoadedSessionForArchive(sessionPath: string): Promise<boolean> {
+	return (await currentHooks()?.releaseForArchive?.(sessionPath)) ?? true;
 }

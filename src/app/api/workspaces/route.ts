@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import {
 	addWorkspace,
 	archiveSession,
-	forgetSession,
 	getRemovedWorkspaces,
 	getWorkspaceRegistry,
 	getWorkspaceRecoveryNotice,
@@ -11,6 +10,7 @@ import {
 	registerCwds,
 	removeWorkspace,
 	setAlias,
+	unarchiveSession,
 	unpinSession,
 } from "@/lib/workspace-store";
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
@@ -130,7 +130,8 @@ export async function POST(req: Request) {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 			const { encodeSessionId } = await import("@/lib/agent-paths");
 			const sessionPath = await resolveSessionPath(encodeSessionId(body.path), { allowPending: true });
-			await forgetSession(sessionPath);
+			// 取消归档 = 一次活动：记下恢复时间，自动归档在保留期内不会再把它收走。
+			await unarchiveSession(sessionPath);
 			return await archiveMutationResponse();
 		}
 		if (body.action === "pinSession") {

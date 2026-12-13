@@ -40,6 +40,14 @@ export async function registerNode() {
 		modelWarmTimer.unref?.();
 	}
 
+	// 会话自动归档：首屏就绪后才开始第一轮扫描，之后定时进行；没开启时每轮只读一次注册表。
+	if (!process.env.VITEST) {
+		const autoArchiveTimer = setTimeout(() => {
+			void import("./lib/session-auto-archive").then(({ ensureAutoArchiveScheduler }) => ensureAutoArchiveScheduler()).catch(() => {});
+		}, 2500);
+		autoArchiveTimer.unref?.();
+	}
+
 	const { remoteBlocked, remoteLanEnabled, ensureRemoteAccess } = await import("./lib/remote/supervisor");
 	if (!remoteLanEnabled()) return;
 

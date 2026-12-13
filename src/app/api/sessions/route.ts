@@ -71,7 +71,8 @@ export async function GET(req: Request) {
 		if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, no-cache" } });
 		// Resource discovery can load extensions and read many source files. Start
 		// it after a fresh 200 sidebar response is sent, not on repeated 304 checks.
-		after(() => import("@/lib/agent-manager").then(({ warmSessionResources }) => warmSessionResources(recentCwds)));
+		// The archived list (archive management) never needs resources warmed.
+		if (scope !== "only") after(() => import("@/lib/agent-manager").then(({ warmSessionResources }) => warmSessionResources(recentCwds)));
 		return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", ETag: etag, "Cache-Control": "private, no-cache" } });
 	} catch (err: any) {
 		return NextResponse.json({ success: false, ...apiError(err, "会话列表读取失败，请重试。") }, { status: 500, headers: { "Cache-Control": "no-store" } });

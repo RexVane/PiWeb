@@ -8,7 +8,7 @@ describe("localizeApiError", () => {
 		const codes = [
 			"INVALID_JSON", "VALIDATION_ERROR", "OUT_OF_WORKSPACE", "NOT_FOUND", "NOT_A_FILE",
 			"FILE_NOT_FOUND", "IS_DIRECTORY", "QUEUE_CHANGED", "QUEUE_EDIT_UNSUPPORTED", "ENOENT",
-			"EACCES", "EPERM", "ELOCKED", "EBUSY", "ENOSPC", "ETIMEDOUT", "REQUEST_FAILED", "TRASH_UNAVAILABLE",
+			"EACCES", "EPERM", "ELOCKED", "EBUSY", "ENOSPC", "ETIMEDOUT", "REQUEST_FAILED", "TRASH_UNAVAILABLE", "SESSION_NOT_ARCHIVED",
 		];
 		for (const { value: lang } of LANGUAGES) {
 			for (const code of codes) {

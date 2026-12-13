@@ -23,7 +23,7 @@ import { antigravitySource, antigravityCliSource } from "./antigravity";
 import { qwenSource } from "./qwen";
 import { cursorSource } from "./cursor";
 import { importedKey, listImportedSessions, writeImportedSession } from "./writer";
-import { getArchivedSessions, forgetSession } from "../workspace-store";
+import { getArchivedSessions, unarchiveSession } from "../workspace-store";
 import { readHead } from "./files";
 import { INITIAL_SCAN_LIMIT } from "./limits";
 import { withSettingsWriteLock, withExternalSettingsLock } from "../settings-write-lock";
@@ -229,7 +229,8 @@ async function importSessionsLocked(items: ImportSelection[], options: ImportOpt
 				seen.add(identity);
 				if (archived.has(pathKey(existing))) {
 					// 恢复既有文件，保留导入后在 Pi 中追加的内容；不依赖源会话仍然存在。
-					await forgetSession(existing, options.agentDir);
+					// 重新导入算一次活动：自动归档不会在保留期内把刚恢复的会话再次收走。
+					await unarchiveSession(existing, options.agentDir);
 					archived.delete(pathKey(existing));
 					outcome.status = "restored";
 				} else {

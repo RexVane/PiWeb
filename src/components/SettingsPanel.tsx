@@ -2,19 +2,20 @@
 
 /**
  * 设置弹窗（对齐 dsh SettingsRoot）：居中模态、左导航 + 右侧行式内容。
- * 三节：General / Models / 远程连接。
+ * 四节：General / Models / 远程连接 / 归档管理。
  */
 import { useCallback, useId, useRef, useState } from "react";
-import { IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
+import { IconArchiveOutline20, IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
 import { RemoteSection } from "@/components/RemoteSection";
 import { useI18n } from "@/i18n";
 import { useDialog } from "@/hooks/useDialog";
+import { ArchiveSection } from "./settings/ArchiveSection";
 import { GeneralSection } from "./settings/GeneralSection";
 import { ModelsSection } from "./settings/ModelsSection";
 
 export { SelectOption } from "./settings/SharedControls";
 
-type Section = "general" | "models" | "remote";
+type Section = "general" | "models" | "remote" | "archive";
 
 export function SettingsPanel({
 	open,
@@ -50,6 +51,7 @@ export function SettingsPanel({
 		{ id: "general", label: t.setGeneral, icon: <IconSettingsOutline16 size={15} /> },
 		{ id: "models", label: t.setModels, icon: <IconModelOutline16 size={15} /> },
 		{ id: "remote", label: t.setRemote, icon: <IconShieldOutline16 size={15} /> },
+		{ id: "archive", label: t.setArchive, icon: <IconArchiveOutline20 size={15} /> },
 	];
 
 	return (
@@ -115,6 +117,7 @@ export function SettingsPanel({
 						{section === "general" && <GeneralSection lang={lang} setLang={setLang} />}
 						{section === "models" && <ModelsSection onChanged={modelsChanged} />}
 						{section === "remote" && <RemoteSection />}
+						{section === "archive" && <ArchiveSection />}
 					</div>
 				</div>
 			</div>

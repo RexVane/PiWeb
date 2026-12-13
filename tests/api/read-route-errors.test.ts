@@ -6,7 +6,7 @@ vi.mock("@/lib/git-service", () => ({ gitInfo: deps.info, gitDiff: deps.diff, gi
 vi.mock("@/lib/session-reader", () => ({ listSessions: deps.sessions, readSession: deps.cold, deleteSession: vi.fn() }));
 vi.mock("@/lib/agent-manager", () => ({ activeStatus: () => ({}), warmSessionResources: vi.fn(), disposeSessionPath: vi.fn() }));
 vi.mock("@/lib/workspace-store", () => ({ canonicalWorkspacePath: async (cwd: string) => cwd, getWorkspaceRegistry: deps.registry, getWorkspaceRecoveryNotice: deps.recovery, addWorkspace: deps.add,
-	forgetSession: vi.fn(), archiveSession: vi.fn(), getPinnedSessions: vi.fn(), getRemovedWorkspaces: vi.fn(), pickFolderNative: vi.fn(), pinSession: vi.fn(), registerCwds: vi.fn(), removeWorkspace: vi.fn(), setAlias: vi.fn(), unpinSession: vi.fn() }));
+	forgetSession: vi.fn(), archiveSession: vi.fn(), unarchiveSession: vi.fn(), getPinnedSessions: vi.fn(), getRemovedWorkspaces: vi.fn(), pickFolderNative: vi.fn(), pinSession: vi.fn(), registerCwds: vi.fn(), removeWorkspace: vi.fn(), setAlias: vi.fn(), unpinSession: vi.fn() }));
 vi.mock("@/lib/path-security", () => ({ BoundaryError: class BoundaryError extends Error {}, resolveSessionPath: deps.resolve, resolveWorkspacePath: async (cwd: string) => cwd }));
 import { BoundaryError } from "@/lib/path-security";
 import { GET as files, POST as filePost } from "@/app/api/files/route";
