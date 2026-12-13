@@ -4602,57 +4602,6 @@ mark.pw-diff-word[data-kind="del"] {
 	margin-left: auto;
 }
 
-/* Git 抽屉控台（360px 紧凑列表 + 提交框） */
-.pw-git-commit-box {
-	border: 1px solid var(--dsw-border-l2);
-	background: var(--dsw-hover);
-	transition: border-color 160ms ease;
-}
-.pw-git-commit-box:focus-within {
-	border-color: var(--dsw-accent);
-}
-.pw-git-commit-btn {
-	font-size: 12px;
-	background: var(--dsw-accent);
-	color: #fff;
-	cursor: pointer;
-}
-.pw-git-commit-btn:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
-}
-.pw-git-row-op {
-	width: 22px;
-	height: 22px;
-	border-radius: 6px;
-	display: inline-grid;
-	place-items: center;
-	font-size: 14px;
-	font-weight: 600;
-	line-height: 1;
-	color: var(--dsw-label-caption);
-	cursor: pointer;
-	transition: background 140ms ease, color 140ms ease;
-}
-.pw-git-row-op:hover:not(:disabled) {
-	background: var(--dsw-active);
-	color: var(--dsw-label-primary);
-}
-.pw-git-row-op:disabled {
-	opacity: 0.4;
-	cursor: wait;
-}
-.pw-git-file-row,
-.pw-git-commit-item,
-.pw-git-commit-file {
-	transition: background 140ms ease;
-}
-.pw-git-file-row:hover,
-.pw-git-commit-item:hover,
-.pw-git-commit-file:hover {
-	background: var(--dsw-hover);
-}
-
 /* 回合懒渲染的纯文本占位：尽量贴近正式渲染的排版，升级前的过渡形态 */
 .pw-turn-lite > div {
 	white-space: pre-wrap;
