@@ -63,7 +63,7 @@ Before removing generated directories, identify the active selection, previous/l
 
 ## Credentials
 
-Publishing uses the repository secret `NPM_TOKEN`. Refresh an expired token through `gh secret set NPM_TOKEN`; never put credentials in source or release notes.
+Publishing uses npm Trusted Publishing (GitHub Actions OIDC via `id-token: write`) bound to repository `RexVane/PiWeb` and workflow `publish.yml` on npmjs.com; no long-lived `NPM_TOKEN` secret is needed. Never put credentials in source or release notes.
 
 Production authentication stays enabled by default (`PI_WEB_AUTH=1`), though direct loopback connections without proxy forwarding headers bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1` is set. Installed auth verification probes testing loopback endpoints MUST set `PI_WEB_REQUIRE_LOCAL_AUTH=1` (or test via proxy headers / non-loopback) and acquire their own local launch credential and cookie. The launcher does not print token-bearing login URLs, so do not scrape logs for credentials or disable authentication to make a release probe pass.
 
