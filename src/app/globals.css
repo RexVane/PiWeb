@@ -415,7 +415,8 @@ html[data-pw-background] *::after {
 	div.relative:has(> button.chip[aria-haspopup="menu"]) {
 		position: static !important;
 	}
-	button.chip[aria-haspopup="menu"] > span.truncate {
+	button.chip[aria-haspopup="menu"] > span.truncate,
+	button.pw-model-trigger > .pw-model-name {
 		min-width: 0;
 		max-width: 28vw;
 	}
@@ -2331,6 +2332,8 @@ body[data-ds-dark-theme] {
 	display: inline-flex;
 	align-items: center;
 	gap: 7px;
+	max-width: 100%;
+	min-width: 0;
 	padding: 2px 8px 2px 2px;
 	border: 0;
 	border-radius: 6px;
@@ -2355,6 +2358,27 @@ body[data-ds-dark-theme] {
 }
 .pw-turn-dot[data-tone="fail"] {
 	background: var(--dsw-danger);
+}
+/* 回合标题前是整轮的活动图标（修改 > 执行 > 查阅，同 ZCode）；没有可统计的活动时退回状态点 */
+.pw-turn-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--dsw-label-caption);
+	transition: color 180ms ease;
+}
+.pw-turn-toggle:hover .pw-turn-icon {
+	color: var(--dsw-label-secondary);
+}
+/* 活动统计始终单行，超长省略；完整内容在 title 里 */
+.pw-turn-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pw-turn-label strong {
+	font-weight: 600;
+	color: var(--dsw-label-primary);
 }
 .pw-turn-toggle:hover {
 	background: var(--dsw-hover);
@@ -2594,12 +2618,28 @@ button.pw-line:hover {
 	color: var(--dsw-label-tertiary);
 	opacity: 0.72;
 }
+/* 文件行 = 文件类型图标 + 文件名（同 ZCode）：父目录不占行宽，完整路径放在 title 里 */
 .pw-arg-file {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+.pw-file-icon {
+	flex: none;
+	width: 14px;
+	height: 14px;
+}
+.pw-file-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--dsw-label-secondary);
 	text-decoration: underline dotted;
 	text-underline-offset: 4px;
 	text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
 }
-.pw-line-interactive:hover .pw-arg-file {
+.pw-line-interactive:hover .pw-file-name {
+	color: var(--dsw-label-primary);
 	text-decoration-color: currentColor;
 }
 .pw-step[data-tone="dim"] .pw-arg {
@@ -2736,6 +2776,10 @@ button.pw-line.pw-phase-head:hover {
 	height: 15px;
 	margin-top: 4px;
 	background: transparent;
+}
+/* 组内的思考行不画图标，但保留同样的图标槽：文字起点与其他子行齐平（同 ZCode） */
+.pw-phase-body .pw-step[data-kind="think"] > .pw-icon {
+	visibility: hidden;
 }
 .pw-step-think-prose {
 	min-height: 23px;
@@ -5865,15 +5909,4 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 }
 .pw-overview-item:hover {
 	background: var(--dsw-hover);
-}
-.pw-overview-progress-track {
-	height: 3px;
-	border-radius: 999px;
-	background: var(--dsw-hover);
-	overflow: hidden;
-}
-.pw-overview-progress-bar {
-	height: 100%;
-	border-radius: 999px;
-	transition: width 220ms var(--isx-ease), background-color 220ms ease;
 }

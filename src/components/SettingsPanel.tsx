@@ -4,7 +4,7 @@
  * 设置弹窗（对齐 dsh SettingsRoot）：居中模态、左导航 + 右侧行式内容。
  * 四节：General / Models / 远程连接 / 归档管理。
  */
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconArchiveOutline20, IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
 import { RemoteSection } from "@/components/RemoteSection";
 import { useI18n } from "@/i18n";
@@ -16,18 +16,31 @@ import { ModelsSection } from "./settings/ModelsSection";
 export { SelectOption } from "./settings/SharedControls";
 
 type Section = "general" | "models" | "remote" | "archive";
+export type SettingsSection = Section;
 
 export function SettingsPanel({
 	open,
 	onClose,
 	onModelsChanged,
+	initialSection,
+	activeProviderId,
+	onOpenSession,
 }: {
 	open: boolean;
 	onClose: () => void;
 	onModelsChanged?: () => void | Promise<void>;
+	/** 从别处直达某一节（如模型菜单的「管理模型」）；每次打开时应用。 */
+	initialSection?: Section;
+	/** 当前会话或首页正在使用的提供方 ID，用于高亮订阅看板里的「当前使用」徽标。 */
+	activeProviderId?: string;
+	/** 从归档管理直接点开历史会话查看。 */
+	onOpenSession?: (path: string) => void;
 }) {
 	const { t, lang, setLang } = useI18n();
-	const [section, setSection] = useState<Section>("general");
+	const [section, setSection] = useState<Section>(initialSection ?? "general");
+	useEffect(() => {
+		if (open && initialSection) setSection(initialSection);
+	}, [open, initialSection]);
 	const [catalogError, setCatalogError] = useState<string | null>(null);
 	const modelChangeGeneration = useRef(0);
 	const modelsChanged = useCallback(async () => {
@@ -115,9 +128,9 @@ export function SettingsPanel({
 							</p>
 						)}
 						{section === "general" && <GeneralSection lang={lang} setLang={setLang} />}
-						{section === "models" && <ModelsSection onChanged={modelsChanged} />}
+						{section === "models" && <ModelsSection onChanged={modelsChanged} activeProviderId={activeProviderId} />}
 						{section === "remote" && <RemoteSection />}
-						{section === "archive" && <ArchiveSection />}
+						{section === "archive" && <ArchiveSection onOpenSession={onOpenSession} />}
 					</div>
 				</div>
 			</div>

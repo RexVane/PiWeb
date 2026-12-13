@@ -5,7 +5,8 @@ import { safeLocalStorage } from "@/lib/browser-storage";
 /**
  * 对话视图 —— 过程步骤。
  * 每个回合 = 用户消息 → 过程（叙述句是阶段标题，其下是带图标的步骤列表）→ 最终回答。
- * 进行中的思考 / 命令用闪光渐变的英文状态词；回合结束后思考与命令折成一行摘要，编辑保留 diff。
+ * 进行中的思考 / 命令用闪光渐变的状态词；回合结束后过程折成一行活动统计
+ * 「已查阅 N 项，已执行 N 命令，已修改 N 文件」（同 ZCode，零计数不显示），展开后各行保持原有时序、编辑保留 diff。
  */
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -13,12 +14,10 @@ import dynamic from "next/dynamic";
 import {
 	IconAlertCircle14,
 	IconBranchOutline16,
-	IconBrowseOutline14,
 	IconCheckOutline14,
 	IconChevronRight14,
 	IconClockOutline16,
 	IconCloseOutline14,
-	IconCmdPrompt14,
 	IconCompactionOutline16,
 	IconCopyOutline16,
 	IconCubeOutline16,
@@ -34,9 +33,8 @@ import {
 	IconRefreshOutline14,
 	IconSearchOutline16,
 	IconSkillOutline16,
-	IconSparkOutline14,
+	IconTerminalOutline16,
 	IconThinkBrain14,
-	IconThinkBulb14,
 	IconWarningOutline16,
 } from "@/components/icons";
 import { DiffView, type DiffLine, parseUnifiedDiff } from "@/components/DiffView";
@@ -56,6 +54,7 @@ import { imageToolsFromMessages, toolImagePreviews } from "@/lib/chat/tool-image
 import { useChatReadingAnchor } from "@/components/chat/reading-anchor";
 import { useI18n } from "@/i18n";
 import { fmtDuration, fmtPercent, fmtThroughput, fmtTokens } from "@/lib/format";
+import { fileIconSrc } from "@/lib/file-icons";
 import type { ToolCardState } from "@/hooks/usePiWeb";
 import type { ContextResource, TrajTokens, WebMessage, WebStats } from "@/lib/types";
 import {
@@ -87,9 +86,11 @@ import {
 import {
 	buildProcessBlocks,
 	collectToolWebData,
+	countActivity,
 	EMPTY_WEB_SOURCES,
 	itemWebInfo,
 	nestedNodes,
+	type ActivityCounts,
 	type ProcessBlock,
 	type ProcessItem,
 	type ProcessRun,
@@ -454,22 +455,20 @@ function KindIcon({ kind }: { kind: StepKind }) {
 	const p = { size: 13, style: { flex: "none" as const } };
 	switch (kind) {
 		case "cmd":
-			return <IconCmdPrompt14 {...p} />;
+			return <IconTerminalOutline16 {...p} />;
 		case "read":
-			return <IconBrowseOutline14 {...p} />;
-		case "image":
-			return <IconImageOutline16 {...p} />;
 		case "search":
 			return <IconSearchOutline16 {...p} />;
+		case "image":
+			return <IconImageOutline16 {...p} />;
 		case "web_search":
 		case "web_fetch":
 			return <IconGlobeOutline14 {...p} />;
 		case "write":
 			return <IconEditPencil14 {...p} />;
 		case "think":
-			return <IconThinkBulb14 {...p} />;
 		case "summary":
-			return <IconSparkOutline14 {...p} />;
+			return <IconThinkBrain14 {...p} />;
 		case "context":
 			return <IconFileOutline16 {...p} />;
 		case "error":
@@ -518,7 +517,8 @@ function toolSummary(name: string, args: unknown, cwd?: string): { text: string;
 		const c = cleanCommand(str(a.command) ?? str(a.cmd) ?? str(a.script) ?? "", cwd);
 		return { text: c.text, scriptLines: c.lines };
 	}
-	if (n === "grep" || n === "glob" || n === "find") return { text: [str(a.pattern), rel(a.path)].filter(Boolean).join("  "), scriptLines: 0 };
+	// pattern 与搜索范围用「 · 」分隔：SplitArgText 只按它切段，连成一片会被当成一条路径拆错
+	if (n === "grep" || n === "glob" || n === "find") return { text: [str(a.pattern), rel(a.path)].filter(Boolean).join(" · "), scriptLines: 0 };
 	if (kind === "read" || kind === "write" || n === "ls") return { text: rel(a.path ?? a.file_path), scriptLines: 0 };
 	const first = Object.values(a).find((v) => typeof v === "string") as string | undefined;
 	return { text: (first ?? "").replace(/\s+/g, " ").slice(0, 160), scriptLines: 0 };
@@ -797,6 +797,15 @@ const ToolStep = memo(function ToolStep({
 	) : (
 		<span className="pw-verb" data-failed={failed || undefined}>{webRole === "fetch" ? t.stepWebFetched : t.stepWebSearched}</span>
 	);
+	// 文件行只放文件类型图标和文件名（同 ZCode）：父目录不占行宽，完整路径放在悬停提示里
+	const fileName = (kind === "read" || kind === "write") && summary.text ? ((argPath || summary.text).split(/[\\/]/).pop() ?? "") : "";
+	const fileChip = fileName ? (
+		<span className="pw-arg pw-arg-file" title={argPath || summary.text}>
+			{/* eslint-disable-next-line @next/next/no-img-element -- 静态 SVG 文件图标，同 FileViewer */}
+			<img className="pw-file-icon" src={fileIconSrc(fileName)} alt="" draggable={false} />
+			<span className="pw-file-name">{fileName}</span>
+		</span>
+	) : null;
 	const regularSummaryNode = readSkillName ? (
 		<>
 			{running ? <span className="pw-shimmer">{t.stepRunning}</span> : failed ? <span className="pw-verb" data-failed>{stepVerb(tt, kind, name)}</span> : null}
@@ -831,23 +840,23 @@ const ToolStep = memo(function ToolStep({
 					{stepVerb(tt, kind, name)}
 				</span>
 			)}
-			{badge && <span className="pw-badge">{badge}</span>}
-			{summary.text ? (
-				<span className={kind === "read" || kind === "write" ? "pw-arg pw-arg-file" : kind === "search" ? "pw-arg pw-arg-search" : "pw-arg"} title={summary.text || argsTitle}>
-					{kind === "read" || kind === "write" || kind === "search" ? (
-						<SplitArgText
-							value={kind === "read" || kind === "write" || name.toLowerCase() === "ls" ? compactDisplayPath(argPath || summary.text, cwd) : compactPathsInText(summary.text, cwd)}
-							splitPath
-						/>
-					) : (
-						summary.text
-					)}
-				</span>
-			) : (
-				<span className="pw-arg" style={{ color: "var(--dsw-label-caption)" }}>{displayToolName(name)}</span>
-			)}
-		</>
-	);
+				{badge && <span className="pw-badge">{badge}</span>}
+				{fileChip ?? (summary.text ? (
+					<span className={kind === "search" ? "pw-arg pw-arg-search" : "pw-arg"} title={summary.text || argsTitle}>
+						{kind === "search" ? (
+							<SplitArgText
+								value={name.toLowerCase() === "ls" ? compactDisplayPath(argPath || summary.text, cwd) : compactPathsInText(summary.text, cwd)}
+								splitPath
+							/>
+						) : (
+							summary.text
+						)}
+					</span>
+				) : (
+					<span className="pw-arg" style={{ color: "var(--dsw-label-caption)" }}>{displayToolName(name)}</span>
+				))}
+			</>
+		);
 	const renderMainSlot = (content: ReactNode) =>
 		canExpand ? (
 			<button
@@ -1006,9 +1015,9 @@ const ToolStep = memo(function ToolStep({
 	);
 });
 
-// ---------- 思考步骤：进行中闪光「Thinking…」+ 流动的两行尾巴；完成后收成首句 ----------
+// ---------- 思考步骤：进行中闪光「Thinking…」+ 流动的两行尾巴；完成后收成「思考 持续 Ns」 ----------
 
-const ThinkStep = memo(function ThinkStep({ text, live, startedAt }: { text: string; live?: boolean; startedAt?: number }) {
+const ThinkStep = memo(function ThinkStep({ text, live, startedAt, durationMs }: { text: string; live?: boolean; startedAt?: number; durationMs?: number }) {
 	const [open, setOpen] = useState(false);
 	const { t } = useI18n();
 	const elapsed = useElapsed(startedAt, Boolean(live));
@@ -1030,11 +1039,13 @@ const ThinkStep = memo(function ThinkStep({ text, live, startedAt }: { text: str
 			</Step>
 		);
 	}
+	// 完成后只留「思考」和持续时长（同 ZCode）；时长算不准或不足 1 秒时退回首句，正文点开或悬停再看
+	const lasted = durationMs !== undefined && durationMs >= 1000 ? t.thinkLasted.replace("{d}", fmtSpan(durationMs)) : "";
 	return (
-		<Step kind="think" className="pw-step-think-prose">
-			<button type="button" className="pw-line pw-clickable pw-think-prose-line" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={t.thinkLabel}>
-				<span className="pw-verb" data-tone="think">{t.thinkLabel}</span>
-				<span className="pw-gist">{firstSentence(text, 180)}</span>
+		<Step kind="think" className="pw-step-think-prose" icon={<IconThinkBrain14 size={13} style={{ flex: "none" }} />}>
+			<button type="button" className="pw-line pw-clickable pw-think-prose-line" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={firstSentence(text, 400)}>
+				<span className="pw-verb" data-tone="think">{t.thinkLabel}</span>{" "}
+				{lasted ? <span className="pw-meta">{lasted}</span> : <span className="pw-gist">{firstSentence(text, 180)}</span>}
 				<IconChevronRight14 size={11} className="pw-chev pw-hover-chev" />
 			</button>
 			{open && <pre className="pw-output pw-think-full">{text}</pre>}
@@ -1254,10 +1265,22 @@ function bashToolItem(message: WebMessage, k: number): Extract<ProcessItem, { ki
 	};
 }
 
+/** 模型生成这条消息的耗时；消息上没有记录时返回 undefined */
+function modelDurationOf(message: WebMessage): number | undefined {
+	if (typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0) return message.durationMs;
+	if (typeof message.timestamp === "number" && typeof message.endedAt === "number" && message.endedAt >= message.timestamp) return message.endedAt - message.timestamp;
+	return undefined;
+}
+
 function buildItems(messages: WebMessage[], k: number, tools: Record<string, ToolCardState>, live: boolean, omitText: boolean, errorCount: number | undefined): ProcessItem[] {
 	const message = messages[k];
 	const lastIndex = message.content.length - 1;
 	const isError = message.stopReason === "error";
+	// 思考时长：整条消息只有这一个思考块、且没有正文时，这条消息的生成耗时就是它（工具调用参数的生成时间很短，忽略）。
+	// 多个思考块或带正文时拆不准，留空，行上退回显示首句。
+	const thinkBlocks = message.content.filter((c) => c.type === "thinking" && c.thinking.trim()).length;
+	const hasProse = message.content.some((c) => (c.type === "text" && c.text.trim()) || c.type === "image");
+	const thinkDuration = thinkBlocks === 1 && !hasProse ? modelDurationOf(message) : undefined;
 	const items: ProcessItem[] = [];
 	if (message.role === "custom") {
 		items.push({ kind: "custom", key: `${k}-custom`, msgIndex: k, customType: message.customType ?? "", text: messageText(message) });
@@ -1270,7 +1293,7 @@ function buildItems(messages: WebMessage[], k: number, tools: Record<string, Too
 	}
 	message.content.forEach((c, i) => {
 		const key = `${k}-${i}`;
-		if (c.type === "thinking" && c.thinking.trim()) items.push({ kind: "think", key, msgIndex: k, text: c.thinking, live: live && i === lastIndex, startedAt: message.timestamp });
+		if (c.type === "thinking" && c.thinking.trim()) items.push({ kind: "think", key, msgIndex: k, text: c.thinking, live: live && i === lastIndex, startedAt: message.timestamp, durationMs: thinkDuration });
 		else if (c.type === "toolCall") items.push({ kind: "tool", key: `${key}-${c.id}`, msgIndex: k, call: c, state: tools[c.id], nested: nestedNodes(tools, c.id) });
 		else if (c.type === "text" && !omitText && c.text.trim()) items.push({ kind: "narr", key, msgIndex: k, text: c.text, live: live && i === lastIndex, error: isError });
 		else if (c.type === "image" && !omitText) items.push({ kind: "image", key, msgIndex: k, data: c.data, mimeType: c.mimeType, url: (c as { url?: string }).url });
@@ -1308,8 +1331,44 @@ function fillBold(template: string, vars: Record<string, string>): ReactNode[] {
 	});
 }
 
+/** 活动统计的三段（已查阅 / 已执行 / 已修改）；零计数不显示，未闭合的组用进行时（同 ZCode） */
+function activitySegments(activity: ActivityCounts, closed: boolean, t: Dict): Array<{ template: string; n: number }> {
+	const seg = (n: number, done: string, doing: string) => {
+		if (!n) return null;
+		return { template: t[n === 1 ? `${closed ? done : doing}1` : closed ? done : doing], n };
+	};
+	return [
+		seg(activity.inspected, "sumInspected", "sumInspect"),
+		seg(activity.executed, "sumExecuted", "sumExecute"),
+		seg(activity.modified, "sumModified", "sumModify"),
+	].filter((s): s is { template: string; n: number } => s !== null);
+}
+
+function activityNode(segments: Array<{ template: string; n: number }>, t: Dict): ReactNode {
+	return segments.map((s, idx) => (
+		<Fragment key={idx}>
+			{idx > 0 && t.sumCommaJoin}
+			{fillBold(s.template, { n: String(s.n) })}
+		</Fragment>
+	));
+}
+
+/** 统计的纯文本，给悬停提示用（行上超长会省略） */
+function activityText(segments: Array<{ template: string; n: number }>, t: Dict): string {
+	return segments.map((s) => s.template.replace("{n}", String(s.n))).join(t.sumCommaJoin);
+}
+
+/** 活动统计前面的图标，优先级同 ZCode：修改 > 执行 > 查阅 */
+function ActivityIcon({ activity }: { activity: ActivityCounts }) {
+	const p = { size: 13, style: { flex: "none" as const } };
+	if (activity.modified) return <IconEditPencil14 {...p} />;
+	if (activity.executed) return <IconTerminalOutline16 {...p} />;
+	return <IconSearchOutline16 {...p} />;
+}
+
 function SummaryStep({ run, expanded, onToggle }: { run: ProcessRun; expanded: boolean; onToggle: () => void }) {
 	const { t } = useI18n();
+	const tt = t as unknown as Dict;
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const isPureWeb = run.cmds === 0 && run.reads === 0 && run.searches === 0 && run.writes === 0 && (run.webSearches > 0 || run.webFetches > 0);
 	if (isPureWeb) {
@@ -1334,53 +1393,44 @@ function SummaryStep({ run, expanded, onToggle }: { run: ProcessRun; expanded: b
 			</Step>
 		);
 	}
-	const parts: ReactNode[][] = [];
-	if (run.hasThink) {
-		if (run.durationMs !== undefined) parts.push(fillBold(t.sumThought, { d: fmtSpan(run.durationMs) }));
-		else parts.push([t.thinkLabel]);
-	}
-	if (run.cmds) parts.push(fillBold(run.cmds === 1 ? t.sumRan1 : t.sumRan, { n: String(run.cmds) }));
-	if (run.reads) parts.push(fillBold(run.reads === 1 ? t.sumRead1 : t.sumRead, { n: String(run.reads) }));
-	if (run.searches) parts.push(fillBold(run.searches === 1 ? t.sumSearched1 : t.sumSearched, { n: String(run.searches) }));
-	if (run.writes) parts.push([run.writes === 1 ? (run.editedOnly ? t.sumActionEdited1 : t.sumActionWrote1) : t.sumActionEditedMany]);
-	if (run.webSearches) parts.push(fillBold(t.sumWebSearchedN, { n: String(run.webSearches) }));
-	if (run.webFetches) parts.push(fillBold(t.sumWebFetchedN, { n: String(run.webFetches) }));
-	if (typeof parts[0]?.[0] === "string") {
-		parts[0][0] = parts[0][0].replace(/^[a-z]/, (ch) => ch.toUpperCase());
-	}
-	const summaryContent = parts.map((nodes, idx) => (
-		<Fragment key={idx}>
-			{idx > 0 && t.sumDotJoin}
-			{nodes}
-		</Fragment>
-	));
-	const stepKind: StepKind = run.hasThink
+	// 组头是活动统计；纯思考的组没有可统计的工具，退回思考时长
+	const segments = activitySegments(run.activity, run.closed, tt);
+	const head = segments.length > 0
+		? activityNode(segments, tt)
+		: run.durationMs !== undefined
+			? fillBold(t.sumThought, { d: fmtSpan(run.durationMs) })
+			: t.thinkLabel;
+	const headKind: StepKind = segments.length === 0
 		? "summary"
-		: run.webSearches > 0
-			? "web_search"
-			: run.webFetches > 0
-				? "web_fetch"
-				: run.cmds > 0
-					? "cmd"
-					: run.searches > 0
-						? "search"
-						: "read";
-	const phaseBadgeTone: StepBadgeTone = run.hasThink
-		? "think"
-		: stepKind === "cmd"
-			? "exec"
-			: "inspect";
-	const summaryIcon = run.hasThink
-		? <IconSparkOutline14 size={13} style={{ flex: "none" }} />
-		: undefined;
+		: run.activity.modified
+			? "write"
+			: run.activity.executed
+				? "cmd"
+				: run.webSearches > 0
+					? "web_search"
+					: run.webFetches > 0
+						? "web_fetch"
+						: run.reads > 0
+							? "read"
+							: "search";
 	const toggleButton = (
-		<button type="button" className="pw-line pw-clickable pw-summary pw-phase-head" aria-expanded={expanded} onClick={onToggle}>
-			<span className="pw-gist">{summaryContent}</span>
+		<button
+			type="button"
+			className="pw-line pw-clickable pw-summary pw-phase-head"
+			aria-expanded={expanded}
+			onClick={onToggle}
+			title={segments.length > 0 ? activityText(segments, tt) : undefined}
+		>
+			<span className="pw-gist">{head}</span>
 			<IconChevronRight14 size={12} className="pw-chev" />
 		</button>
 	);
 	return (
-		<Step kind={stepKind} badgeTone={phaseBadgeTone} icon={summaryIcon} className="pw-step-summary">
+		<Step
+			kind={headKind}
+			icon={segments.length > 0 ? <ActivityIcon activity={run.activity} /> : <IconThinkBrain14 size={13} style={{ flex: "none" }} />}
+			className="pw-step-summary"
+		>
 			{run.webSources.length > 0 ? (
 				<>
 					<div className="pw-summary-row">
@@ -1403,7 +1453,7 @@ function SummaryStep({ run, expanded, onToggle }: { run: ProcessRun; expanded: b
 function ItemView({ item, cwd, onInspectTool, onOpenFile }: { item: ProcessItem; cwd?: string; onInspectTool?: (toolCallId: string) => void; onOpenFile?: (path: string) => void }) {
 	switch (item.kind) {
 		case "think":
-			return <ThinkStep text={item.text} live={item.live} startedAt={item.startedAt} />;
+			return <ThinkStep text={item.text} live={item.live} startedAt={item.startedAt} durationMs={item.durationMs} />;
 		case "narr":
 			return <NarrationBlock text={item.text} live={item.live} error={item.error} />;
 		case "image":
@@ -1793,6 +1843,7 @@ function TurnBlockView({
 	onOpenFile?: (path: string) => void;
 }) {
 	const { t } = useI18n();
+	const tt = t as unknown as Dict;
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processOpen, setProcessOpen] = useState(false);
 	const [turnSourcesOpen, setTurnSourcesOpen] = useState(false);
@@ -1859,6 +1910,13 @@ function TurnBlockView({
 	const visibleErrors = trailingErrorStart < items.length ? items.slice(trailingErrorStart) : [];
 	const canCollapseProcess = !turnLive && (finalIdx >= 0 || lastStop === "aborted" || (lastStop === "error" && processItems.length > 0));
 	const blocks: ProcessBlock[] = buildProcessBlocks(processItems, spanOf, { turnLive, cwd });
+	// 回合标题是整轮的活动统计（同 ZCode）。中止的回合仍写「已中止」；出错的回合保留红色状态点，
+	// 否则折叠时只剩一个中性的活动图标，看不出这一轮没跑完。
+	const turnActivity = countActivity(processItems);
+	const activityLabel = lastStop !== "aborted" ? activitySegments(turnActivity, true, tt) : [];
+	const showActivityIcon = activityLabel.length > 0 && lastStop !== "error";
+	// 整轮只有一组时不再套一层相同的统计：回合标题就是组头，展开直接是各行
+	const flatRun = canCollapseProcess && blocks.length === 1 && blocks[0].kind === "run" ? blocks[0] : null;
 	const turnWeb = (() => {
 		let hasWeb = false;
 		let hasSearch = false;
@@ -1914,27 +1972,37 @@ function TurnBlockView({
 								type="button"
 								className="pw-turn-toggle"
 								aria-expanded={processOpen}
+								title={activityLabel.length > 0 ? activityText(activityLabel, tt) : undefined}
 								onClick={() => setProcessOpen((v) => !v)}
 							>
-								<span
-									className="pw-turn-dot"
-									data-tone={lastStop === "aborted" ? "warn" : lastStop === "error" ? "fail" : "done"}
-									aria-hidden="true"
-								/>
-								<span>
+								{showActivityIcon ? (
+									<span className="pw-turn-icon" aria-hidden="true">
+										<ActivityIcon activity={turnActivity} />
+									</span>
+								) : (
+									<span
+										className="pw-turn-dot"
+										data-tone={lastStop === "aborted" ? "warn" : lastStop === "error" ? "fail" : "done"}
+										aria-hidden="true"
+									/>
+								)}
+								<span className="pw-turn-label">
 									{lastStop === "aborted"
 										? (turnDurationMs !== undefined && turnDurationMs > 0
 											? `${t.turnAborted} · ${t.turnWorkedFor.replace("{duration}", fmtSpan(turnDurationMs))}`
 											: t.turnAborted)
-										: turnDurationMs !== undefined && turnDurationMs > 0
-											? t.turnWorkedFor.replace("{duration}", fmtSpan(turnDurationMs))
-											: lastStop === "error"
-												? t.modelError
-												: t.turnProcessToggle}
+										: activityLabel.length > 0
+											? activityNode(activityLabel, tt)
+											: turnDurationMs !== undefined && turnDurationMs > 0
+												? t.turnWorkedFor.replace("{duration}", fmtSpan(turnDurationMs))
+												: lastStop === "error"
+													? t.modelError
+													: t.turnProcessToggle}
 								</span>
 								<IconChevronRight14 size={12} className="pw-turn-chev" />
 							</button>
-							{processCollapsed && turnWeb.hasWeb && (
+							{/* 整轮只有一组时组头的来源入口并到了这里：展开后也要留着去重后的总数 */}
+							{(processCollapsed || flatRun !== null) && turnWeb.hasWeb && (
 								<span className="pw-turn-web">
 									<IconGlobeOutline14 size={13} aria-hidden="true" />
 									{turnWeb.sources.length > 0 ? (
@@ -1959,7 +2027,7 @@ function TurnBlockView({
 							)}
 						</div>
 					)}
-					{hasCollapsibleSteps && processCollapsed && turnSourcesOpen && turnWeb.sources.length > 0 && (
+					{hasCollapsibleSteps && (processCollapsed || flatRun !== null) && turnSourcesOpen && turnWeb.sources.length > 0 && (
 						<WebSourcesPanel sources={turnWeb.sources} />
 					)}
 					{hasCollapsibleSteps && (
@@ -1970,10 +2038,12 @@ function TurnBlockView({
 								<ContextStep key={`ctx-${typeof resource === "string" ? resource : `${resource.source}-${resource.path}`}-${i}`} resource={resource} cwd={cwd} />
 							))}
 							{blocks.map((b) => {
-								if (b.kind === "item") return <ItemView key={b.item.key} item={b.item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />;
-								const open = expanded.has(b.key);
-								return (
-									<div key={b.key} className="pw-run" data-open={open || undefined}>
+							if (b.kind === "item") return <ItemView key={b.item.key} item={b.item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />;
+							const open = b === flatRun || expanded.has(b.key);
+							return (
+								<div key={b.key} className="pw-run" data-open={open || undefined}>
+									{/* 整轮只有一组时回合标题就是组头，这里不再重复一行统计 */}
+									{b !== flatRun && (
 										<SummaryStep
 											run={b}
 											expanded={open}
@@ -1984,15 +2054,16 @@ function TurnBlockView({
 												return next;
 											})}
 										/>
-										{open && (
-											<div className="pw-phase-body">
-												{b.items.map((item) => (
-													<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
-												))}
-											</div>
-										)}
-									</div>
-								);
+									)}
+									{open && (
+										<div className="pw-phase-body">
+											{b.items.map((item) => (
+												<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
+											))}
+										</div>
+									)}
+								</div>
+							);
 							})}
 							{isLast && retryNotice && <RetryStep text={retryNotice} />}
 							{turnLive && streamStartedAt && <WorkingStep startedAt={streamStartedAt} outputTokens={outputTokens} workingMessage={workingMessage} />}

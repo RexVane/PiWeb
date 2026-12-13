@@ -343,29 +343,23 @@ describe("AppShell overview popover integration", () => {
 		expect(drawerBtn.getAttribute("aria-expanded")).toBe("true");
 	});
 
-	it("navigates from Overview steps, outputs, and Git quick jump while dismissing the popover cleanly", async () => {
+	it("navigates from Overview outputs cleanly while omitting progress steps and preserving Git identity", async () => {
 		render(<AppShell />);
 		const overviewBtn = screen.getByTestId("overview-toggle");
 		const drawerBtn = screen.getByTestId("drawer-toggle");
 
-		// 1) Click step -> opens TrajInspector & closes popover
+		// 1) Overview popover omits progress section and opens output items directly in FileViewer
 		fireEvent.click(overviewBtn);
-		const stepBtn = await screen.findByTestId("overview-step-item");
-		fireEvent.click(stepBtn);
-		await waitFor(() => expect(screen.queryByTestId("overview-popover")).toBeNull());
-		expect(await screen.findByText("会话 · edit")).toBeTruthy();
-		const trajCloseBtn = screen.getByText("会话 · edit").parentElement?.querySelector('button[aria-label="关闭"]');
-		fireEvent.click(trajCloseBtn!);
-
-		// 2) Click output item -> opens FileViewer & closes popover
-		fireEvent.click(overviewBtn);
+		expect(await screen.findByTestId("overview-panel")).toBeTruthy();
+		expect(screen.queryByTestId("overview-section-progress")).toBeNull();
+		expect(screen.queryByTestId("overview-step-item")).toBeNull();
 		const outputItem = await screen.findByTestId("overview-output-item");
 		fireEvent.click(outputItem);
 		await screen.findByTestId("file-viewer");
 		await waitFor(() => expect(screen.queryByTestId("overview-popover")).toBeNull());
 		fireEvent.click(screen.getByTestId("viewer-close"));
 
-		// 3) Environment displays GitHub identity without model, branch, upstream, or Git drawer button
+		// 2) Environment displays GitHub identity without model, branch, upstream, or Git drawer button
 		fireEvent.click(overviewBtn);
 		expect((await screen.findByTestId("overview-env-github")).textContent).toContain("@RexVane");
 		expect(screen.queryByTestId("overview-env-branch")).toBeNull();

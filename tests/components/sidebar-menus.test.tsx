@@ -111,31 +111,30 @@ describe("sidebar row menus", () => {
 		expect(screen.queryByText("删除工作区")).toBeNull();
 	});
 
-	it("omits the inline archive retention hint while keeping archive tooltips free of auto-expiry wording", () => {
-		const archived: SessionListItem = { ...session, path: "/sessions/old.jsonl", firstMessage: "old" };
+	it("omits the sidebar archived folder and keeps archive tooltips free of auto-expiry wording", () => {
+		const archived: SessionListItem = { ...session, path: "/sessions/old.jsonl", firstMessage: "old archive" };
 		renderSidebar("flat", [archived]);
 		const hint = "归档后一直保留，可随时恢复或手动删除";
 		expect(screen.getByRole("button", { name: "归档会话" }).getAttribute("title")).toBe("归档会话");
+		expect(screen.queryByRole("button", { name: /^已归档/ })).toBeNull();
 
-		const group = screen.getByRole("button", { name: /已归档/ });
-		expect(group.getAttribute("title")).toContain(hint);
-		expect(group.getAttribute("title")).not.toMatch(/30|自动删除/);
+		fireEvent.click(screen.getByTitle("搜索"));
+		fireEvent.change(screen.getByPlaceholderText("搜索会话..."), { target: { value: "old archive" } });
+		expect(screen.getByText("old archive")).toBeTruthy();
 		expect(screen.queryByText(hint)).toBeNull();
-		fireEvent.click(group);
-		expect(screen.queryByText(hint)).toBeNull();
-		expect(screen.getByText("old")).toBeTruthy();
 		expect(screen.queryByText(/30 天|自动删除/)).toBeNull();
 	});
 
-	it("omits the inline archive retention hint in English", () => {
-		const archived: SessionListItem = { ...session, path: "/sessions/old.jsonl", firstMessage: "old" };
+	it("omits the sidebar archived folder and expiry wording in English", () => {
+		const archived: SessionListItem = { ...session, path: "/sessions/old.jsonl", firstMessage: "old archive" };
 		renderSidebar("flat", [archived], {}, [], [], "en");
-		const group = screen.getByRole("button", { name: /^Archived/ });
-		expect(group.title).toContain("kept indefinitely");
-		expect(group.title).not.toMatch(/30 days|automatically delet/i);
-		fireEvent.click(group);
+		expect(screen.queryByRole("button", { name: /^Archived/ })).toBeNull();
+
+		fireEvent.click(screen.getByTitle("Search"));
+		fireEvent.change(screen.getByPlaceholderText("Search sessions..."), { target: { value: "old archive" } });
+		expect(screen.getByText("old archive")).toBeTruthy();
 		expect(screen.queryByText("Kept indefinitely; restore or manually delete at any time")).toBeNull();
-		expect(screen.getByText("old")).toBeTruthy();
+		expect(screen.queryByText(/30 days|automatically delet/i)).toBeNull();
 	});
 
 	it("archives directly from the row without a confirmation, and keeps archive out of the ⋮ menu", async () => {
@@ -172,12 +171,13 @@ describe("sidebar row menus", () => {
 		expect(onArchive).toHaveBeenCalledTimes(2);
 	});
 
-	it("still asks before manually deleting an archived session", async () => {
+	it("still asks before manually deleting an archived session found via search", async () => {
 		const archived: SessionListItem = { ...session, path: "/sessions/old.jsonl", firstMessage: "old archive" };
 		const onDelete = vi.fn(async () => {});
 		renderSidebar("flat", [archived], { onDelete });
-		fireEvent.click(screen.getByRole("button", { name: /^已归档/ }));
-		press(screen.getAllByRole("button", { name: "session-actions" })[1]);
+		fireEvent.click(screen.getByTitle("搜索"));
+		fireEvent.change(screen.getByPlaceholderText("搜索会话..."), { target: { value: "old archive" } });
+		press(screen.getByRole("button", { name: "session-actions" }));
 		fireEvent.click(screen.getByText("删除会话"));
 		expect(onDelete).not.toHaveBeenCalled();
 		const dialog = screen.getByRole("dialog");

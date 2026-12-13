@@ -150,13 +150,13 @@ describe("web search & fetch steps in ChatWindow", () => {
 		expect(screen.getByRole("link", { name: /Repo One/ }).getAttribute("href")).toBe("https://github.com/a/piweb");
 		expect(screen.getByRole("link", { name: /Brave Blog/ }).getAttribute("href")).toBe("https://brave.com/piweb");
 
-		// 点开过程详情后，折叠分组展示「已搜索网络 + 3 个来源」，继续点开可见每条具体搜索词
-		fireEvent.click(screen.getByRole("button", { name: /用时/ }));
-		const runSummaryBtn = container.querySelector(".pw-summary")!;
-		expect(runSummaryBtn.textContent).toContain("已搜索网络");
-		fireEvent.click(runSummaryBtn);
+		// 点开过程详情直接是各行（整轮只有一组，回合标题就是组头，不再套第二层汇总）：两次搜索各占一行
+		fireEvent.click(screen.getByRole("button", { name: "已查阅 2 项" }));
+		expect(container.querySelectorAll(".pw-summary")).toHaveLength(0);
 		expect(container.textContent).toContain("“piweb”");
 		expect(container.textContent).toContain("“pi-web agent”");
+		// 去重后的「3 个来源」挂在回合标题旁，展开后依然可用
+		expect(screen.getByRole("button", { name: /3 个来源/ })).toBeTruthy();
 	});
 
 	it("surfaces nested codemode web search steps and their returned links", () => {

@@ -43,4 +43,14 @@ describe("Settings dialog keyboard", () => {
 		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
+
+	it("opens on initialSection when provided on reopen", () => {
+		const view = render(<SettingsPanel {...props} open initialSection="models" onClose={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "模型" }).getAttribute("data-active")).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "通用设置" }));
+		expect(screen.getByRole("button", { name: "通用设置" }).getAttribute("data-active")).toBe("true");
+		view.rerender(<SettingsPanel {...props} open={false} initialSection="models" onClose={vi.fn()} />);
+		view.rerender(<SettingsPanel {...props} open initialSection="models" onClose={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "模型" }).getAttribute("data-active")).toBe("true");
+	});
 });

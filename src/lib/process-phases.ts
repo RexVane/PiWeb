@@ -15,7 +15,7 @@ export type ToolCallContent = Extract<WebContent, { type: "toolCall" }>;
 export type ToolNode = { id: string; state: ToolCardState; children: ToolNode[] };
 
 export type ProcessItem =
-	| { kind: "think"; key: string; msgIndex: number; text: string; live: boolean; startedAt?: number }
+	| { kind: "think"; key: string; msgIndex: number; text: string; live: boolean; startedAt?: number; durationMs?: number }
 	| { kind: "narr"; key: string; msgIndex: number; text: string; live: boolean; error: boolean }
 	| { kind: "image"; key: string; msgIndex: number; data: string; mimeType: string; url?: string }
 	| { kind: "viewedImages"; key: string; msgIndex: number; images: ViewedImagePreview[] }
@@ -24,10 +24,16 @@ export type ProcessItem =
 	| { kind: "error"; key: string; msgIndex: number; message: string; count: number }
 	| { kind: "abort"; key: string; msgIndex: number };
 
+/** 一轮 / 一个阶段的活动统计：查阅（读取、搜索、联网）的项数、执行的命令数、修改的文件数（按完整路径去重） */
+export type ActivityCounts = { inspected: number; executed: number; modified: number };
+
 export type ProcessRun = {
 	kind: "run";
 	key: string;
 	items: ProcessItem[];
+	/** 结构上已经闭合（后面出现了叙述等边界，或整轮已结束）；未闭合的组统计用进行时 */
+	closed: boolean;
+	activity: ActivityCounts;
 	hasThink: boolean;
 	thinks: number;
 	cmds: number;
@@ -107,21 +113,52 @@ export function itemWebInfo(item: ProcessItem): { hasWeb: boolean; role: WebTool
 	return collectToolWebData(item.call.name, item.call.arguments, item.state, item.nested);
 }
 
-/** 可折进阶段摘要的步骤：已完成的思考，以及成功结束的命令 / 读取 / 搜索 / 联网（编辑、失败与已中止步外露展示） */
+/** 成功结束的工具调用；失败与已中止的步骤要外露展示，既不进分组也不计活动 */
+function isSettledTool(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
+	const s = item.state;
+	if (!s || s.state !== "done" || s.isError) return false;
+	return !isCancelledTool(s.name, s.isError, s.result ?? s.partialResult ?? "");
+}
+
+/** 可折进阶段摘要的步骤：已完成的思考，以及成功结束的命令 / 读取 / 搜索 / 联网 / 编辑（失败与已中止步外露展示） */
 export function isCollapsibleProcessItem(item: ProcessItem): boolean {
 	if (item.kind === "think") return !item.live;
-	if (item.kind === "tool") {
-		if (item.badge) return false;
-		const s = item.state;
-		if (!s || s.state !== "done" || s.isError || s.images?.length) return false;
-		const raw = s.result ?? s.partialResult ?? "";
-		if (isCancelledTool(s.name, s.isError, raw)) return false;
-		const k = toolKind(item.call.name);
-		if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return false;
-		if (k === "cmd" || k === "read" || k === "search") return true;
-		return classifyWebTool(item.call.name, item.call.arguments, raw) !== null || nestedHasWebTool(item.nested);
+	if (item.kind !== "tool") return false;
+	const s = item.state;
+	if (item.badge || !s || !isSettledTool(item) || s.images?.length) return false;
+	const k = toolKind(item.call.name);
+	if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return false;
+	if (k === "cmd" || k === "read" || k === "search" || k === "write") return true;
+	const raw = s.result ?? s.partialResult ?? "";
+	return classifyWebTool(item.call.name, item.call.arguments, raw) !== null || nestedHasWebTool(item.nested);
+}
+
+/**
+ * 一条成功结束的工具调用计入哪类活动：查阅 = 读取 / 搜索 / 联网，执行 = 命令，修改 = 编辑或写入。
+ * 用户 `!` 命令、技能读取和未开始 / 失败 / 已中止的调用不计——它们不是模型这一轮做成的事。
+ */
+function activityBucket(item: Extract<ProcessItem, { kind: "tool" }>): keyof ActivityCounts | null {
+	if (item.badge || !isSettledTool(item)) return null;
+	if (itemWebInfo(item).hasWeb) return "inspected";
+	const k = toolKind(item.call.name);
+	if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return null;
+	if (k === "write") return "modified";
+	if (k === "cmd") return "executed";
+	return k === "read" || k === "search" ? "inspected" : null;
+}
+
+/** 回合或阶段的活动统计；修改数按完整路径去重，同一路径改多次只算一个文件 */
+export function countActivity(items: ProcessItem[]): ActivityCounts {
+	const out: ActivityCounts = { inspected: 0, executed: 0, modified: 0 };
+	const modified = new Set<string>();
+	for (const item of items) {
+		if (item.kind !== "tool") continue;
+		const bucket = activityBucket(item);
+		if (bucket === "modified") modified.add(writePathOf(item.call.arguments) || item.key);
+		else if (bucket) out[bucket] += 1;
 	}
-	return false;
+	out.modified = modified.size;
+	return out;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -131,9 +168,13 @@ function rawCommandOf(args: unknown): string {
 	return str(a.command) ?? str(a.cmd) ?? str(a.script) ?? "";
 }
 
-function writeTargetOf(args: unknown): string {
+function writePathOf(args: unknown): string {
 	const a = (args ?? {}) as Record<string, unknown>;
-	const raw = str(a.path) ?? str(a.file_path) ?? "";
+	return str(a.path) ?? str(a.file_path) ?? "";
+}
+
+function writeTargetOf(args: unknown): string {
+	const raw = writePathOf(args);
 	return raw ? basename(raw) : "";
 }
 
@@ -189,6 +230,7 @@ function summarizeTargetToken(category: CommandIntentCategory, rawTarget: string
 function buildRun(
 	slice: ProcessItem[],
 	spanOf: (a: number, b: number) => number | undefined,
+	closed: boolean,
 	cwd?: string,
 ): ProcessBlock[] {
 	let cmds = 0;
@@ -262,8 +304,8 @@ function buildRun(
 	const webSources = sourceBatches.length > 0 ? mergeWebSources(sourceBatches) : EMPTY_WEB_SOURCES;
 	const totalTools = cmds + reads + searches + writes + webSearches + webFetches;
 
-	// 单条独立的联网步骤直接原位展示，避免多包一层折叠
-	if (slice.length === 1 && !hasThink && cmds + reads + searches + writes === 0 && webSearches + webFetches === 1) {
+	// 只有一条步骤的组不再包一层折叠，直接原位展示：耗时与增删行数行上本来就有
+	if (slice.length === 1) {
 		return [{ kind: "item", item: slice[0] }];
 	}
 	if (totalTools === 0 && durationMs === undefined) {
@@ -274,6 +316,8 @@ function buildRun(
 			kind: "run",
 			key: `run-${slice[0].key}`,
 			items: slice,
+			closed,
+			activity: countActivity(slice),
 			hasThink,
 			thinks,
 			cmds,
@@ -315,10 +359,10 @@ function hasPhaseBoundaryAfter(items: ProcessItem[], fromIndex: number): boolean
 
 /**
  * 构建过程渲染块：
- * - 回合结束后（turnLive=false）：叙述或特殊边界之间所有连续可折叠步骤合并为 1 条摘要行，展开后保持原有时序；
+ * - 回合结束后（turnLive=false）：叙述或特殊边界之间所有连续可折叠步骤合并为 1 条统计行，展开后保持原有时序；
  * - 流式运行中（turnLive=true）：遵循「运行中展开，完成一组立即收回，继续下一组」接力模型；
  *   当前进行中的阶段保持展开；一旦出现后续阶段边界，前面这组自动收回；
- *   若当前无分段连续超过 LIVE_FRONTIER_MAX_ITEMS，则把更早步数折入 1 条摘要前缀，保留尾部展开。
+ *   若当前无分段连续超过 LIVE_FRONTIER_MAX_ITEMS，则把更早步数折入 1 条统计前缀，保留尾部展开。
  */
 export function buildProcessBlocks(
 	items: ProcessItem[],
@@ -339,12 +383,12 @@ export function buildProcessBlocks(
 		const isActivePhase = !hasPhaseBoundaryAfter(items, j);
 
 		if (!options.turnLive || !isActivePhase) {
-			blocks.push(...buildRun(slice, spanOf, options.cwd));
+			blocks.push(...buildRun(slice, spanOf, true, options.cwd));
 		} else if (slice.length <= LIVE_FRONTIER_MAX_ITEMS) {
 			for (const item of slice) blocks.push({ kind: "item", item });
 		} else {
 			const splitAt = slice.length - LIVE_FRONTIER_KEEP_TAIL;
-			blocks.push(...buildRun(slice.slice(0, splitAt), spanOf, options.cwd));
+			blocks.push(...buildRun(slice.slice(0, splitAt), spanOf, false, options.cwd));
 			for (const item of slice.slice(splitAt)) blocks.push({ kind: "item", item });
 		}
 		i = j;

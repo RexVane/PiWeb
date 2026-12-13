@@ -4,7 +4,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@
 import { OverviewPanel } from "@/components/OverviewPanel";
 import { I18nProvider } from "@/i18n";
 import { resetTerminalClientState } from "@/lib/terminal-client";
-import type { TrajEntry, WebMessage } from "@/lib/types";
+import type { WebMessage } from "@/lib/types";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -70,7 +70,7 @@ describe("OverviewPanel", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("renders environment without model, branch or upstream, and omits any context section", async () => {
+	it("renders environment without model, branch or upstream, and omits any progress or context section", async () => {
 		render(
 			<I18nProvider initialLang="zh">
 				<OverviewPanel
@@ -82,7 +82,7 @@ describe("OverviewPanel", () => {
 			</I18nProvider>,
 		);
 
-		expect(sectionIdsInDom()).toEqual(["environment", "progress", "outputs"]);
+		expect(sectionIdsInDom()).toEqual(["environment", "outputs"]);
 		expect(screen.getByTestId("overview-env-host").textContent).toContain("本机");
 		expect(screen.getByTestId("overview-env-workspace").textContent).toContain("Demo");
 		expect(screen.getByTestId("overview-workspace-path").textContent).toBe("/repo/demo");
@@ -90,12 +90,15 @@ describe("OverviewPanel", () => {
 		expect(screen.queryByTestId("overview-thinking-badge")).toBeNull();
 		expect(screen.queryByTestId("overview-env-branch")).toBeNull();
 		expect(screen.queryByTestId("overview-env-upstream")).toBeNull();
-		expect(screen.getByTestId("overview-progress-idle").textContent).toContain("没有进行中的目标、任务或步骤");
+		expect(screen.queryByTestId("overview-section-progress")).toBeNull();
+		expect(screen.queryByTestId("overview-progress-idle")).toBeNull();
 		expect(screen.getByTestId("overview-outputs-empty").textContent).toContain("暂无文件改动或产出");
 
-		// Explicitly ensure no Context section exists
+		// Explicitly ensure no Context or Progress section exists
 		expect(screen.queryByText("上下文")).toBeNull();
 		expect(screen.queryByText("Context")).toBeNull();
+		expect(screen.queryByText("进度")).toBeNull();
+		expect(screen.queryByText("Progress")).toBeNull();
 	});
 
 	it("renders empty workspace placeholder cleanly and hides GitHub identity outside git repo", async () => {
@@ -169,7 +172,6 @@ describe("OverviewPanel", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("overview-env-compact").textContent).toBe("Demo");
 		});
-		expect(screen.getByTestId("overview-progress-idle")).toBeTruthy();
 
 		// Expanding again hides compact summary and restores full environment section
 		fireEvent.click(screen.getByTestId("overview-toggle-environment"));
@@ -194,7 +196,7 @@ describe("OverviewPanel", () => {
 		fireEvent.drop(outputsSection);
 		fireEvent.dragEnd(envHeader);
 
-		expect(sectionIdsInDom()).toEqual(["progress", "outputs", "environment"]);
+		expect(sectionIdsInDom()).toEqual(["outputs", "environment"]);
 		expect(screen.getByTestId("overview-reset-order")).toBeTruthy();
 
 		// Remount and confirm persisted order
@@ -204,80 +206,19 @@ describe("OverviewPanel", () => {
 				<OverviewPanel cwd="/repo/demo" workspaceName="Demo" hasSession={true} onClose={() => {}} />
 			</I18nProvider>,
 		);
-		expect(sectionIdsInDom()).toEqual(["progress", "outputs", "environment"]);
+		expect(sectionIdsInDom()).toEqual(["outputs", "environment"]);
 
 		// Keyboard move "environment" up
 		fireEvent.keyDown(screen.getByTestId("overview-drag-environment"), { key: "ArrowUp" });
-		expect(sectionIdsInDom()).toEqual(["progress", "environment", "outputs"]);
-
-		// Reset to default order
-		fireEvent.click(screen.getByTestId("overview-reset-order"));
-		expect(sectionIdsInDom()).toEqual(["environment", "progress", "outputs"]);
+		expect(sectionIdsInDom()).toEqual(["environment", "outputs"]);
 		expect(screen.queryByTestId("overview-reset-order")).toBeNull();
-	});
 
-	it("shows live turn progress, step counts, collapse for >5 steps, and opens trajectory", async () => {
-		const messages = [
-			{ role: "user", id: "u1", content: [{ type: "text", text: "run steps" }] },
-			{
-				role: "assistant",
-				id: "a1",
-				content: [
-					{ type: "toolCall", id: "s1", name: "read", arguments: { path: "1.ts" } },
-					{ type: "toolCall", id: "s2", name: "read", arguments: { path: "2.ts" } },
-					{ type: "toolCall", id: "s3", name: "read", arguments: { path: "3.ts" } },
-					{ type: "toolCall", id: "s4", name: "read", arguments: { path: "4.ts" } },
-					{ type: "toolCall", id: "s5", name: "bash", arguments: { command: "npm test" } },
-					{ type: "toolCall", id: "s6", name: "edit", arguments: { path: "src/app.ts" } },
-				],
-			},
-			{
-				role: "toolResult",
-				id: "r1",
-				content: [
-					{ type: "toolResult", toolCallId: "s1", text: "ok" },
-					{ type: "toolResult", toolCallId: "s2", text: "ok" },
-					{ type: "toolResult", toolCallId: "s3", text: "ok" },
-					{ type: "toolResult", toolCallId: "s4", text: "ok" },
-					{ type: "toolResult", toolCallId: "s5", text: "err", isError: true },
-				],
-			},
-		] as unknown as WebMessage[];
-		const trajectory = [
-			{ seq: 1, kind: "tool", ts: 100, toolCallId: "s6", argSummary: "src/app.ts" },
-		] as unknown as TrajEntry[];
-		const onOpenTrajectory = vi.fn();
-
-		render(
-			<I18nProvider initialLang="zh">
-				<OverviewPanel
-					cwd="/repo/demo"
-					workspaceName="Demo"
-					hasSession={true}
-					messages={messages}
-					tools={{ s6: { name: "edit", args: { path: "src/app.ts" }, state: "running" } }}
-					trajectory={trajectory}
-					isStreaming={true}
-					workingMessage="正在应用修改"
-					onOpenTrajectory={onOpenTrajectory}
-					onClose={() => {}}
-				/>
-			</I18nProvider>,
-		);
-
-		expect(screen.getByTestId("overview-progress-active").textContent).toContain("正在应用修改");
-		expect(screen.getByTestId("overview-progress-count").textContent).toBe("5/6 步");
-
-		// Latest 5 steps shown by default with expand toggle for earlier 1 step
-		expect(screen.getAllByTestId("overview-step-item")).toHaveLength(5);
-		const toggle = screen.getByTestId("overview-steps-toggle");
-		expect(toggle.textContent).toContain("还有 1 个步骤");
-		fireEvent.click(toggle);
-		expect(screen.getAllByTestId("overview-step-item")).toHaveLength(6);
-
-		// Click the step that has trajectory
-		fireEvent.click(screen.getAllByTestId("overview-step-item")[5]!);
-		expect(onOpenTrajectory).toHaveBeenCalledWith("s6");
+		// Move "outputs" up and reset with button
+		fireEvent.keyDown(screen.getByTestId("overview-drag-outputs"), { key: "ArrowUp" });
+		expect(sectionIdsInDom()).toEqual(["outputs", "environment"]);
+		fireEvent.click(screen.getByTestId("overview-reset-order"));
+		expect(sectionIdsInDom()).toEqual(["environment", "outputs"]);
+		expect(screen.queryByTestId("overview-reset-order")).toBeNull();
 	});
 
 	it("lists merged Git + session write/edit outputs, collapses >5 files, and opens FileViewer or Git diff", async () => {
@@ -439,8 +380,8 @@ describe("OverviewPanel", () => {
 		);
 
 		const envHeader = screen.getByTestId("overview-section-header-environment");
-		const progressSection = screen.getByTestId("overview-section-progress");
-		vi.spyOn(progressSection, "getBoundingClientRect").mockReturnValue({
+		const outputsSection = screen.getByTestId("overview-section-outputs");
+		vi.spyOn(outputsSection, "getBoundingClientRect").mockReturnValue({
 			x: 0,
 			y: 0,
 			top: 0,
@@ -459,22 +400,22 @@ describe("OverviewPanel", () => {
 		};
 
 		fireEvent.dragStart(envHeader);
-		// Top half of the immediately following section ("progress") is a no-op drop for "environment"
-		dispatchDrag(progressSection, "dragOver", 15);
-		expect(progressSection.dataset.dropPosition).toBeUndefined();
+		// Top half of the immediately following section ("outputs") is a no-op drop for "environment"
+		dispatchDrag(outputsSection, "dragOver", 15);
+		expect(outputsSection.dataset.dropPosition).toBeUndefined();
 
-		// Bottom half moves "environment" after "progress"
-		dispatchDrag(progressSection, "dragOver", 85);
-		expect(progressSection.dataset.dropPosition).toBe("after");
+		// Bottom half moves "environment" after "outputs"
+		dispatchDrag(outputsSection, "dragOver", 85);
+		expect(outputsSection.dataset.dropPosition).toBe("after");
 
-		dispatchDrag(progressSection, "drop", 85);
+		dispatchDrag(outputsSection, "drop", 85);
 		fireEvent.dragEnd(envHeader);
-		expect(sectionIdsInDom()).toEqual(["progress", "environment", "outputs"]);
+		expect(sectionIdsInDom()).toEqual(["outputs", "environment"]);
 
 		const dragHandle = screen.getByTestId("overview-drag-environment");
 		dragHandle.focus();
 		fireEvent.keyDown(dragHandle, { key: "ArrowUp" });
-		expect(sectionIdsInDom()).toEqual(["environment", "progress", "outputs"]);
+		expect(sectionIdsInDom()).toEqual(["environment", "outputs"]);
 		await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("overview-drag-environment")));
 	});
 
@@ -496,35 +437,6 @@ describe("OverviewPanel", () => {
 			const gitCallsAfter = fetchMock.mock.calls.filter(([input]) => String(input).includes("/api/git?")).length;
 			expect(gitCallsAfter).toBeGreaterThan(gitCallsBefore);
 		});
-	});
-
-	it("renders aborted turn outcome instead of streaming or completed when stopReason is aborted", () => {
-		const messages = [
-			{
-				role: "assistant",
-				id: "a-aborted",
-				stopReason: "aborted",
-				content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "npm test" } }],
-			},
-		] as unknown as WebMessage[];
-
-		render(
-			<I18nProvider initialLang="zh">
-				<OverviewPanel
-					cwd="/repo/demo"
-					workspaceName="Demo"
-					hasSession={true}
-					isStreaming={false}
-					messages={messages}
-					onClose={() => {}}
-				/>
-			</I18nProvider>,
-		);
-
-		const body = screen.getByTestId("overview-progress-active").textContent ?? "";
-		expect(body).toContain("已中止");
-		expect(body).not.toContain("当前回合进行中");
-		expect(body).not.toContain("本轮已完成");
 	});
 
 	it("renders GitHub identity in Environment without model, branch, upstream, or Git drawer button", async () => {
@@ -633,7 +545,7 @@ describe("OverviewPanel", () => {
 		expect(screen.queryByTestId("overview-open-git")).toBeNull();
 	});
 
-	it("resets expanded step and output lists when switching sessions in the same workspace and suppresses empty message on git error", async () => {
+	it("resets expanded output lists when switching sessions in the same workspace and suppresses empty message on git error", async () => {
 		const manyMessages = [
 			{ role: "user", id: "u1", content: [{ type: "text", text: "go" }] },
 			{
@@ -661,12 +573,10 @@ describe("OverviewPanel", () => {
 			</I18nProvider>,
 		);
 
-		fireEvent.click(screen.getByTestId("overview-steps-toggle"));
 		fireEvent.click(screen.getByTestId("overview-outputs-toggle"));
-		expect(screen.getAllByTestId("overview-step-item")).toHaveLength(6);
 		expect(screen.getAllByTestId("overview-output-item")).toHaveLength(6);
 
-		// Switching to another session in the same cwd resets both expansions
+		// Switching to another session in the same cwd resets outputs expansion
 		view.rerender(
 			<I18nProvider initialLang="zh">
 				<OverviewPanel
@@ -680,7 +590,6 @@ describe("OverviewPanel", () => {
 			</I18nProvider>,
 		);
 
-		expect(screen.getAllByTestId("overview-step-item")).toHaveLength(5);
 		expect(screen.getAllByTestId("overview-output-item")).toHaveLength(5);
 
 		// When git fails with 0 session outputs, show the error notice without claiming no outputs exist

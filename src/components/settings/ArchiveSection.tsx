@@ -34,7 +34,7 @@ interface ArchiveRegistry {
 	autoArchive?: AutoArchivePolicy;
 }
 
-export function ArchiveSection() {
+export function ArchiveSection({ onOpenSession }: { onOpenSession?: (path: string) => void } = {}) {
 	const { t, lang } = useI18n();
 	const { confirm, confirmDialog } = useConfirmDialog();
 	const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -277,6 +277,7 @@ export function ArchiveSection() {
 						locale={htmlLangOf(lang)}
 						busy={busy}
 						t={t}
+						onOpenSession={onOpenSession}
 						onUnarchive={(rows) => void unarchive(rows)}
 						onDelete={(rows) => void deleteForever(rows)}
 					/>

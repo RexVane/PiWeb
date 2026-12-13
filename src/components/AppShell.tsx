@@ -79,6 +79,8 @@ import { requestAttentionPermissionOnce } from "@/lib/attention-notify";
 import type { TreeNode } from "@/lib/growth-tree";
 import { syncPebrelTheme } from "@/lib/theme";
 import type { ModelChoice } from "@/components/ModelSelector";
+import { OPEN_SETTINGS_EVENT } from "@/components/ModelSelector";
+import type { SettingsSection } from "@/components/SettingsPanel";
 import type { NewSessionDefaults } from "@/lib/model-defaults";
 import { readRememberedHeroModel, writeRememberedHeroModel } from "@/lib/hero-model-memory";
 import { newSessionThinkingLevel } from "@/lib/thinking-level";
@@ -109,8 +111,6 @@ const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steeri
 const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
 const EMPTY_OVERVIEW_MESSAGES: WebMessage[] = [];
 const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
-const EMPTY_OVERVIEW_TRAJECTORY: TrajEntry[] = [];
-const EMPTY_OVERVIEW_STATUSES: Record<string, string> = {};
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 
@@ -322,6 +322,8 @@ export function AppShell() {
 	const sessionUploadProgress = useCallback((delta: 1 | -1) => trackUpload(draftKey, delta), [draftKey, trackUpload]);
 	const sessionSendPending = useCallback((pending: boolean) => trackSend(draftKey, pending), [draftKey, trackSend]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	/** 从别处直达的设置分区（模型菜单「管理模型」）；从侧栏打开时为空，保留上次的分区。 */
+	const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
 
 	/** 第一次打开后才加载设置分块；关闭时保持挂载，设置页的当前分区不会每次重置。 */
 	const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -652,13 +654,6 @@ export function AppShell() {
 		// 最右一列与抽屉互斥:选中轨迹详情即接管这一列,关掉后回落回抽屉
 		setSelected(entry);
 	}, []);
-	const openOverviewTrajectory = useCallback((toolCallId: string) => {
-		const entry = trajectoryRef.current.find((item) => item.toolCallId === toolCallId);
-		if (!entry) return;
-		setOverviewOpen(false);
-		preserveChatReadingPosition();
-		setSelected(entry);
-	}, []);
 
 	// 轨迹 context 条目的全文回查：快照只在轨迹里带资源头部（全文在 contextResources 一处）
 	const contextResourcesRef = useRef(snapshot?.contextResources ?? []);
@@ -820,9 +815,22 @@ export function AppShell() {
 		window.open(`/api/sessions/${encodeURIComponent(b64url(path))}/export?format=jsonl`, "_blank");
 	}, []);
 	const openSettingsFromSidebar = useCallback(() => {
+		setSettingsSection(undefined);
 		setSettingsLoaded(true);
 		setSettingsOpen(true);
 		setMobileSidebarOpen(false);
+	}, []);
+	// 输入框模型菜单里的「管理模型」：用窗口事件通知，免得把回调一层层传进各个输入框。
+	useEffect(() => {
+		const onOpenSettings = (event: Event) => {
+			const section = (event as CustomEvent<{ section?: SettingsSection }>).detail?.section;
+			setSettingsSection(section);
+			setSettingsLoaded(true);
+			setSettingsOpen(true);
+			setMobileSidebarOpen(false);
+		};
+		window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
+		return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
 	}, []);
 	const addWorkspaceFromSidebar = useCallback(() => void addWorkspaceByPicker(), [addWorkspaceByPicker]);
 
@@ -1354,16 +1362,9 @@ export function AppShell() {
 				sessionKey={currentPath ?? ""}
 				messages={currentId ? state.messages : EMPTY_OVERVIEW_MESSAGES}
 				tools={currentId ? state.tools : EMPTY_OVERVIEW_TOOLS}
-				trajectory={currentId ? (snapshot?.trajectory ?? EMPTY_OVERVIEW_TRAJECTORY) : EMPTY_OVERVIEW_TRAJECTORY}
-				isStreaming={currentId ? isStreaming : false}
-				workingMessage={currentId ? state.workingMessage : null}
-				retryNotice={currentId ? state.retryNotice : null}
-				compacting={currentId ? state.compaction?.phase === "start" : false}
-				extensionStatuses={currentId ? state.extensionStatuses : EMPTY_OVERVIEW_STATUSES}
 				gitRefreshKey={panelRefreshKey}
 				onOpenFile={openOverviewFile}
 				onOpenGitDiff={openOverviewDiffInViewer}
-				onOpenTrajectory={openOverviewTrajectory}
 				onOpenTerminal={openOverviewTerminal}
 				onClose={closeOverviewPopover}
 			/>
@@ -1760,7 +1761,13 @@ export function AppShell() {
 			{settingsLoaded && (
 				<SettingsPanel
 					open={settingsOpen}
+					initialSection={settingsSection}
+					activeProviderId={(currentPath ? snapshot?.model?.provider : undefined) ?? heroChoice?.provider}
 					onModelsChanged={refreshModelConfiguration}
+					onOpenSession={(path) => {
+						closeSettings();
+						openSessionAndCloseMobileNav(path);
+					}}
 					onClose={closeSettings}
 				/>
 			)}

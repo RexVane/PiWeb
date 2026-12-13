@@ -74,7 +74,10 @@ describe("viewed image process steps", () => {
 		]);
 		const { container } = render(<ChatWindow messages={[calls]} tools={{ r1: done("first.png"), r2: { name: "read", args: { path: "notes.txt" }, state: "done", result: "notes" } }} />);
 		expect(screen.getByRole("button", { name: "已查看 1 张图像" })).toBeTruthy();
-		expect(container.querySelector(".pw-summary")?.textContent).toContain("读了 1 个文件");
+		// 单独一条普通读取不包折叠，直接成行，不并进图像行
+		const readStep = container.querySelector('.pw-step[data-kind="read"]');
+		expect(readStep?.textContent).toContain("notes.txt");
+		expect(container.querySelector(".pw-summary")).toBeNull();
 		expect(container.querySelectorAll('.pw-step[data-kind="image"]')).toHaveLength(1);
 	});
 

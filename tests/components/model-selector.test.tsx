@@ -2,7 +2,7 @@
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ModelSelector, type ModelChoice } from "@/components/ModelSelector";
+import { ModelSelector, OPEN_SETTINGS_EVENT, type ModelChoice } from "@/components/ModelSelector";
 
 afterEach(() => {
 	cleanup();
@@ -10,9 +10,9 @@ afterEach(() => {
 });
 
 const models: ModelChoice[] = [
-	{ provider: "anthropic", id: "claude-work", name: "Claude Work", reasoning: true, contextWindow: 200_000 },
-	{ provider: "openai", id: "gpt-mini", name: "GPT Mini", reasoning: true, contextWindow: 128_000 },
-	{ provider: "openai", id: "gpt-code", name: "GPT Code", reasoning: true, contextWindow: 200_000 },
+	{ provider: "anthropic", id: "claude-work", name: "Claude Work", reasoning: true, contextWindow: 200_000, input: ["text", "image"] },
+	{ provider: "openai", id: "gpt-mini", name: "GPT Mini", reasoning: true, contextWindow: 128_000, input: ["text"] },
+	{ provider: "openai", id: "gpt-code", name: "GPT Code", reasoning: true, contextWindow: 200_000, input: ["text", "image"] },
 	{ provider: "private", id: "secret-code", name: "Private Model", reasoning: false, contextWindow: 32_000 },
 	{ provider: "local-lab", id: "local-24", name: "Local Coder", reasoning: false, contextWindow: 32_000 },
 ];
@@ -56,26 +56,132 @@ describe("searchable model selector", () => {
 		expect(document.activeElement).toBe(screen.getByRole("combobox"));
 	});
 
-	it("groups authorized models with only the selected model's provider expanded by default", () => {
+	it("shows only the active provider's models by default, marks vision support, and excludes blocked providers", () => {
 		const { container } = render(<ModelSelector {...props()} />);
 		const search = open();
 		expect(document.activeElement).toBe(search);
 		expect(options()).toHaveLength(2);
+		expect(screen.queryByRole("option", { name: /Claude Work/ })).toBeNull();
 		expect(screen.queryByRole("option", { name: /Private Model/ })).toBeNull();
-		expect(screen.getAllByRole("group")[0].getAttribute("aria-labelledby")).toBeTruthy();
-		expect(screen.getByRole("group", { name: "OpenAI" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "OpenAI" }).getAttribute("aria-expanded")).toBe("true");
-		expect(screen.getByRole("button", { name: "Anthropic" }).getAttribute("aria-expanded")).toBe("false");
-		expect(screen.getByRole("button", { name: "Local Lab" }).getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByRole("button", { name: "选择提供方: OpenAI" })).toBeTruthy();
 		expect(container.querySelector('img[src="/provider-icons/openai.svg"]')).toBeTruthy();
-		expect(within(screen.getByRole("group", { name: "Local Lab" })).getByText("LL")).toBeTruthy();
-		expect(screen.getByRole("option", { name: /^GPT Code/ }).getAttribute("aria-selected")).toBe("true");
-		fireEvent.click(screen.getByRole("button", { name: "Anthropic" }));
-		fireEvent.click(screen.getByRole("button", { name: "Local Lab" }));
-		expect(options()).toHaveLength(4);
+		const gptCode = screen.getByRole("option", { name: /^GPT Code/ });
+		const gptMini = screen.getByRole("option", { name: /^GPT Mini/ });
+		expect(gptCode.getAttribute("aria-selected")).toBe("true");
+		expect(within(gptCode).getByText("视觉")).toBeTruthy();
+		expect(within(gptMini).queryByText("视觉")).toBeNull();
 	});
 
-	it("matches all search words across names, IDs and provider names without exposing blocked providers", () => {
+	it("switches the viewed provider via the flyout without changing the active model, and resets on reopen", () => {
+		const noModel = render(<ModelSelector {...props({ model: undefined })} />);
+		fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
+		expect(screen.getByRole("button", { name: "选择提供方: Anthropic" })).toBeTruthy();
+		expect(options()).toHaveLength(1);
+		expect(options()[0].textContent).toContain("Claude Work");
+		noModel.unmount();
+
+		const config = props();
+		render(<ModelSelector {...config} />);
+		open();
+		fireEvent.click(screen.getByRole("button", { name: "选择提供方: OpenAI" }));
+		const flyout = screen.getByRole("menu", { name: "选择提供方" });
+		const items = within(flyout).getAllByRole("menuitemradio");
+		expect(items.map((item) => item.textContent)).toEqual(["OpenAI2", "Anthropic1", "LLLocal Lab1"]);
+		expect(within(flyout).getByRole("menuitemradio", { name: /OpenAI/ }).getAttribute("aria-checked")).toBe("true");
+		expect(within(flyout).queryByRole("menuitemradio", { name: /Private/ })).toBeNull();
+
+		fireEvent.click(within(flyout).getByRole("menuitemradio", { name: /Anthropic/ }));
+		expect(screen.queryByRole("menu", { name: "选择提供方" })).toBeNull();
+		expect(config.onSelectModel).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "选择提供方: Anthropic" })).toBeTruthy();
+		expect(options()).toHaveLength(1);
+		expect(options()[0].textContent).toContain("Claude Work");
+		expect(options()[0].getAttribute("aria-selected")).toBe("false");
+		expect(document.activeElement).toBe(screen.getByRole("combobox"));
+
+		fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+		open();
+		expect(screen.getByRole("button", { name: "选择提供方: OpenAI" })).toBeTruthy();
+		expect(options()).toHaveLength(2);
+	});
+
+	it("places the provider flyout on the right, left, or inside depending on viewport space", () => {
+		let menuLeft = 200;
+		let clientWidth = 1000;
+		vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => clientWidth);
+		const getRect = HTMLElement.prototype.getBoundingClientRect;
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.getAttribute("role") !== "dialog") return getRect.call(this);
+			return { x: menuLeft, y: 200, left: menuLeft, right: menuLeft + 340,
+				top: 200, bottom: 600, width: 340, height: 400, toJSON: () => ({}) };
+		});
+
+		render(<ModelSelector {...props()} />);
+		open();
+		fireEvent.click(screen.getByRole("button", { name: "选择提供方: OpenAI" }));
+		expect(screen.getByRole("menu", { name: "选择提供方" }).getAttribute("data-side")).toBe("right");
+
+		menuLeft = 640;
+		fireEvent(window, new Event("resize"));
+		expect(screen.getByRole("menu", { name: "选择提供方" }).getAttribute("data-side")).toBe("left");
+
+		clientWidth = 390;
+		menuLeft = 25;
+		fireEvent(window, new Event("resize"));
+		const insideMenu = screen.getByRole("menu", { name: "选择提供方" });
+		expect(insideMenu.getAttribute("data-side")).toBe("inside");
+		expect(insideMenu.className).not.toContain("popover");
+		expect(screen.queryByRole("combobox")).toBeNull();
+		fireEvent.click(within(insideMenu).getByRole("menuitemradio", { name: /Anthropic/ }));
+		expect(screen.queryByRole("menu", { name: "选择提供方" })).toBeNull();
+		expect(screen.getByRole("combobox")).toBeTruthy();
+		expect(options()[0].textContent).toContain("Claude Work");
+	});
+
+	it("navigates the provider flyout with keyboard and restores focus on Escape or ArrowLeft", () => {
+		render(<ModelSelector {...props()} />);
+		open();
+		const providerBtn = screen.getByRole("button", { name: "选择提供方: OpenAI" });
+		providerBtn.focus();
+		fireEvent.keyDown(providerBtn, { key: "ArrowRight" });
+		const flyout = screen.getByRole("menu", { name: "选择提供方" });
+		const items = within(flyout).getAllByRole("menuitemradio");
+		const manageItem = within(flyout).getByRole("menuitem", { name: "管理模型" });
+		fireEvent.keyDown(items[0], { key: "ArrowDown" });
+		expect(document.activeElement).toBe(items[1]);
+		fireEvent.keyDown(items[1], { key: "End" });
+		expect(document.activeElement).toBe(manageItem);
+		fireEvent.keyDown(manageItem, { key: "Home" });
+		expect(document.activeElement).toBe(items[0]);
+		fireEvent.keyDown(items[0], { key: "ArrowLeft" });
+		expect(screen.queryByRole("menu", { name: "选择提供方" })).toBeNull();
+		expect(document.activeElement).toBe(providerBtn);
+	});
+
+	it("dispatches open-settings for Manage models in the flyout and in the empty state", () => {
+		const listener = vi.fn();
+		window.addEventListener(OPEN_SETTINGS_EVENT, listener);
+		try {
+			const view = render(<ModelSelector {...props()} />);
+			open();
+			fireEvent.click(screen.getByRole("button", { name: "选择提供方: OpenAI" }));
+			fireEvent.click(screen.getByRole("menuitem", { name: "管理模型" }));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(listener).toHaveBeenCalledTimes(1);
+			expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ section: "models" });
+
+			view.rerender(<ModelSelector {...props({ model: undefined, models: [] })} />);
+			fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
+			expect(screen.getByRole("status").textContent).toContain("没有可用的模型");
+			fireEvent.click(screen.getByRole("button", { name: "管理模型" }));
+			expect(listener).toHaveBeenCalledTimes(2);
+			expect((listener.mock.calls[1][0] as CustomEvent).detail).toEqual({ section: "models" });
+		} finally {
+			window.removeEventListener(OPEN_SETTINGS_EVENT, listener);
+		}
+	});
+
+	it("matches all search words across all authorized providers without exposing blocked providers", () => {
 		render(<ModelSelector {...props()} />);
 		const search = open();
 		fireEvent.change(search, { target: { value: "  OPENAI  mini " } });
@@ -83,6 +189,7 @@ describe("searchable model selector", () => {
 		expect(options()[0].textContent).toContain("GPT Mini");
 		fireEvent.change(search, { target: { value: "claude-work" } });
 		expect(options()).toHaveLength(1);
+		expect(screen.getByRole("group", { name: "Anthropic" })).toBeTruthy();
 		expect(options()[0].textContent).toContain("Claude Work");
 		fireEvent.change(search, { target: { value: "lab local-24" } });
 		expect(options()).toHaveLength(1);
@@ -92,70 +199,7 @@ describe("searchable model selector", () => {
 		expect(screen.getByRole("status").textContent).toContain("没有匹配的模型");
 		fireEvent.change(search, { target: { value: "" } });
 		expect(options()).toHaveLength(2);
-		expect(screen.getByRole("button", { name: "Anthropic" }).getAttribute("aria-expanded")).toBe("false");
-	});
-
-	it("collapses all providers when no model is selected, toggles individually, and resets on reopen", () => {
-		const noModel = render(<ModelSelector {...props({ model: undefined })} />);
-		fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-		expect(options()).toHaveLength(0);
-		expect(screen.getByRole("button", { name: "OpenAI" }).getAttribute("aria-expanded")).toBe("false");
-		expect(screen.getByRole("button", { name: "Anthropic" }).getAttribute("aria-expanded")).toBe("false");
-		expect(screen.getByRole("button", { name: "Local Lab" }).getAttribute("aria-expanded")).toBe("false");
-		noModel.unmount();
-
-		const config = props();
-		render(<ModelSelector {...config} />);
-		open();
-		const openaiBtn = screen.getByRole("button", { name: "OpenAI" });
-		const anthropicBtn = screen.getByRole("button", { name: "Anthropic" });
-		expect(openaiBtn.getAttribute("aria-expanded")).toBe("true");
-		expect(anthropicBtn.getAttribute("aria-expanded")).toBe("false");
-		fireEvent.click(anthropicBtn);
-		expect(anthropicBtn.getAttribute("aria-expanded")).toBe("true");
-		expect(screen.getByRole("option", { name: /^Claude Work/ })).toBeTruthy();
-		fireEvent.click(openaiBtn);
-		expect(openaiBtn.getAttribute("aria-expanded")).toBe("false");
-		expect(screen.queryByRole("option", { name: /^GPT/ })).toBeNull();
-		expect(screen.getByRole("option", { name: /^Claude Work/ })).toBeTruthy();
-		expect(config.onSelectModel).not.toHaveBeenCalled();
-		expect(screen.getByRole("dialog")).toBeTruthy();
-		fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
-		open();
-		expect(screen.getByRole("button", { name: "OpenAI" }).getAttribute("aria-expanded")).toBe("true");
-		expect(screen.getByRole("button", { name: "Anthropic" }).getAttribute("aria-expanded")).toBe("false");
-	});
-
-	it("skips collapsed models in keyboard selection and expands matching groups for a new search", () => {
-		const config = props();
-		render(<ModelSelector {...config} />);
-		const search = open();
-		fireEvent.click(screen.getByRole("button", { name: "Anthropic" }));
-		fireEvent.click(screen.getByRole("button", { name: "OpenAI" }));
-		for (let i = 0; i < 4; i += 1) {
-			fireEvent.keyDown(search, { key: "ArrowDown" });
-			const option = document.getElementById(search.getAttribute("aria-activedescendant")!);
-			expect(option).toBeTruthy();
-			expect(option?.textContent).not.toMatch(/GPT/);
-		}
-		fireEvent.change(search, { target: { value: "gpt mini" } });
-		expect(screen.getByRole("button", { name: "OpenAI" }).getAttribute("aria-expanded")).toBe("true");
-		expect(options()).toHaveLength(1);
-		fireEvent.keyDown(search, { key: "Enter" });
-		expect(config.onSelectModel).toHaveBeenCalledExactlyOnceWith("openai", "gpt-mini");
-	});
-
-	it("keeps provider headings available when every group is collapsed", () => {
-		const config = props();
-		render(<ModelSelector {...config} />);
-		const search = open();
-		fireEvent.click(screen.getByRole("button", { name: "OpenAI" }));
-		expect(options()).toHaveLength(0);
-		expect(screen.queryByRole("status")).toBeNull();
-		expect(search.getAttribute("aria-activedescendant")).toBeNull();
-		fireEvent.keyDown(search, { key: "Enter" });
-		expect(config.onSelectModel).not.toHaveBeenCalled();
-		expect(screen.getByRole("dialog")).toBeTruthy();
+		expect(screen.queryByRole("group")).toBeNull();
 	});
 
 	it("keeps search focused while arrows move the candidate and Enter selects it, then restores the trigger", () => {

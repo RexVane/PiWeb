@@ -136,12 +136,14 @@ describe("error turn visibility for OAuth / provider failures", () => {
 		expect(errorText.closest(".pw-turn-body")).toBeNull();
 		expect(errorText.closest('[aria-hidden="true"]')).toBeNull();
 
+		// The header is still the turn's activity stats, but a failed turn keeps its red status dot instead of a neutral icon.
+		expect(toggle.textContent).toBe("已查阅 1 项");
+		expect(toggle.querySelector(".pw-turn-dot")?.getAttribute("data-tone")).toBe("fail");
+
 		// Expanding the toggle still reveals the prior read/context steps without duplicating the terminal error.
 		fireEvent.click(toggle);
 		expect(collapsedBody.getAttribute("data-collapsed")).toBeNull();
 		expect(collapsedBody.textContent).toContain("AGENTS.md");
-		expect(collapsedBody.textContent).toContain("读了 1 个文件");
-		fireEvent.click(screen.getByRole("button", { name: /读了 1 个文件/ }));
 		expect(collapsedBody.textContent).toContain("README.md");
 		expect(screen.getAllByText((text) => text.includes(oauthError))).toHaveLength(1);
 	});

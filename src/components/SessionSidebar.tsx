@@ -1,7 +1,7 @@
 "use client";
 
 import { safeLocalStorage } from "@/lib/browser-storage";
-import { archivedSessionPathKey as normPath, sortArchivedSessions } from "@/lib/archived-sessions-sort";
+import { archivedSessionPathKey as normPath } from "@/lib/archived-sessions-sort";
 import { htmlLangOf, type Lang } from "@/lib/lang";
 
 /**
@@ -92,7 +92,6 @@ function SessionSidebarImpl({
 	loadingMore = false,
 	archivedSessions = [],
 	archivedPaths = [],
-	archivedAt = {},
 	pinnedPaths = [],
 	addedWorkspaces,
 	removedWorkspaces = [],
@@ -180,16 +179,11 @@ function SessionSidebarImpl({
 	const [viewMenu, setViewMenu] = useState(false);
 	const [rowMenu, setRowMenu] = useState<string | null>(null); // 展开工作区行菜单的 cwd
 	const [sessionMenu, setSessionMenu] = useState<string | null>(null); // 展开会话行菜单的 session path
-	const [archiveOpen, setArchiveOpen] = useState(false);
 	const [timeNow, setTimeNow] = useState(() => Date.now());
 	useEffect(() => {
 		const timer = setInterval(() => setTimeNow(Date.now()), 60_000);
 		return () => clearInterval(timer);
 	}, []);
-	const sortedArchivedSessions = useMemo(
-		() => sortArchivedSessions(archivedSessions, archivedAt, archivedPaths),
-		[archivedSessions, archivedAt, archivedPaths],
-	);
 	useEffect(() => {
 		if (!searchOpen || !q.trim()) { onSearchQuery?.(""); return; }
 		const timer = setTimeout(() => onSearchQuery?.(q.trim()), 300);
@@ -441,11 +435,11 @@ function SessionSidebarImpl({
 	}, [sessions, orderBy, pinnedPaths]);
 	const searchSessions = useMemo(() => {
 		if (onSearchQuery) return flatSessions;
-		const unique = new Map([...flatSessions, ...sortedArchivedSessions].map((session) => [normPath(session.path), session]));
+		const unique = new Map([...flatSessions, ...archivedSessions].map((session) => [normPath(session.path), session]));
 		const query = deferredQ.trim().toLowerCase();
 		return [...unique.values()].filter((session) => session.name?.toLowerCase().includes(query)
 			|| session.firstMessage.toLowerCase().includes(query) || session.cwd.toLowerCase().includes(query));
-	}, [flatSessions, sortedArchivedSessions, deferredQ, onSearchQuery]);
+	}, [flatSessions, archivedSessions, deferredQ, onSearchQuery]);
 
 	const toggleOpen = (cwd: string) => {
 		setOpenSet((prev) => {
@@ -1049,36 +1043,6 @@ function SessionSidebarImpl({
 						: flatSessions.map((s) => sessionRow(s, false)))}
 							</>
 					)}
-				{!searchOpen && archivedSessions.length > 0 && (
-					<div className="mt-2 border-t pt-2" style={{ borderColor: "var(--dsw-border-l2)" }}>
-						<button
-							type="button"
-							className="isx-menu-item flex w-full items-center gap-2 rounded-lg text-left"
-							style={{ padding: "8px 10px" }}
-							aria-expanded={archiveOpen}
-							title={t.archiveDetail}
-							onClick={() => setArchiveOpen((open) => !open)}
-						>
-							<span
-								className="isx-menu-sub"
-								style={{
-									display: "inline-flex",
-									transform: archiveOpen ? "rotate(90deg)" : "none",
-									transition: "transform 180ms var(--isx-ease)",
-									color: "var(--dsw-label-tertiary)",
-								}}
-							>
-								<IconTriangleRightFill14 size={11} />
-							</span>
-							<span className="isx-menu-icon" style={{ display: "inline-flex", color: "var(--dsw-label-tertiary)" }}>
-								<IconArchiveOutline20 size={15} />
-							</span>
-							<span className="isx-menu-shift min-w-0 flex-1 truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>{t.archivedSessions}</span>
-							<span className="isx-menu-sub pr-2" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>{archivedSessions.length}</span>
-						</button>
-						{archiveOpen && sortedArchivedSessions.map((session) => sessionRow(session, true, true))}
-					</div>
-				)}
 				{hasMore && onLoadMore && (
 					<button type="button" className="pw-chip mx-2 my-2" disabled={loadingMore} onClick={onLoadMore}>
 						{loadingMore ? t.panelLoading : t.viewerDirMore}

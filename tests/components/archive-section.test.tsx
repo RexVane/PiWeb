@@ -76,7 +76,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const renderSection = () => render(<I18nProvider initialLang="en"><ArchiveSection /></I18nProvider>);
+const renderSection = (onOpenSession?: (path: string) => void) => render(
+	<I18nProvider initialLang="en"><ArchiveSection onOpenSession={onOpenSession} /></I18nProvider>,
+);
 
 describe("ArchiveSection policy card", () => {
 	it("shows the saved policy and saves the switch with the retention that is already stored", async () => {
@@ -272,5 +274,13 @@ describe("ArchiveSection actions", () => {
 			["/api/workspaces", "forgetSession", "/s/a.jsonl"],
 		]);
 		await waitFor(() => expect(screen.queryByText("Alpha task")).toBeNull());
+	});
+
+	it("opens an archived session directly when clicking its row title", async () => {
+		const onOpenSession = vi.fn();
+		renderSection(onOpenSession);
+		fireEvent.click(await screen.findByRole("button", { name: /PiWeb Dev/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Beta task" }));
+		expect(onOpenSession).toHaveBeenCalledExactlyOnceWith("/s/b.jsonl");
 	});
 });

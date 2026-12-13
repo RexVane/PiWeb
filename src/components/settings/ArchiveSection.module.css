@@ -176,6 +176,19 @@
 	white-space: nowrap;
 	color: var(--dsw-label-primary);
 }
+.rowTitleBtn {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+	font: inherit;
+}
+.rowTitleBtn:hover:not(:disabled) {
+	color: var(--dsw-accent);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
 .rowTime {
 	flex: none;
 	font-size: var(--dsh-ui-font-2xs);
@@ -212,4 +225,43 @@
 }
 .showMore {
 	margin: 6px 0 4px 14px;
+}
+.deleteAll {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+@media (max-width: 640px) {
+	.card {
+		padding: 0 12px;
+	}
+	.cardRow {
+		flex-wrap: wrap;
+		gap: 10px 16px;
+	}
+	.sectionHead {
+		flex-wrap: wrap;
+		gap: 8px 12px;
+	}
+	.search {
+		flex-basis: 100%;
+	}
+	.filterLabel {
+		margin-left: 0;
+	}
+	.row {
+		flex-wrap: wrap;
+		gap: 6px 8px;
+		padding: 8px 6px 8px 10px;
+	}
+	.rowTitle {
+		flex: 1 1 100%;
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+	}
+	.rowTime {
+		margin-right: auto;
+	}
 }

@@ -28,23 +28,19 @@ import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 import { safeLocalStorage } from "@/lib/browser-storage";
 import { copyText } from "@/lib/clipboard";
 import { fileIconSrc } from "@/lib/file-icons";
-import { fmtDuration } from "@/lib/format";
 import {
 	DEFAULT_OVERVIEW_ORDER,
 	OVERVIEW_SECTION_IDS,
 	deriveOverviewOutputs,
-	deriveOverviewProgress,
 	isDefaultOverviewOrder,
 	moveOverviewSection,
 	resolveOverviewOrder,
 	type OverviewGitFile,
 	type OverviewOutputItem,
 	type OverviewSectionId,
-	type OverviewStepItem,
 	type OverviewToolSnapshot,
 } from "@/lib/overview-data";
-import { displayToolName } from "@/lib/process-format";
-import type { TrajEntry, WebMessage } from "@/lib/types";
+import type { WebMessage } from "@/lib/types";
 
 const ORDER_STORAGE_KEY = "piweb.overviewOrder";
 const COLLAPSED_STORAGE_KEY = "piweb.overviewCollapsed";
@@ -138,20 +134,6 @@ function workspaceBasename(cwd: string): string {
 	return norm.split("/").filter(Boolean).pop() ?? cwd;
 }
 
-function stepDurationText(step: OverviewStepItem): string | null {
-	if (typeof step.durationMs === "number" && Number.isFinite(step.durationMs)) {
-		return fmtDuration(step.durationMs);
-	}
-	if (
-		typeof step.startedAt === "number"
-		&& typeof step.endedAt === "number"
-		&& step.endedAt >= step.startedAt
-	) {
-		return fmtDuration(step.endedAt - step.startedAt);
-	}
-	return null;
-}
-
 export interface OverviewPanelProps {
 	cwd: string;
 	workspaceName: string;
@@ -159,24 +141,15 @@ export interface OverviewPanelProps {
 	sessionKey?: string;
 	messages?: WebMessage[];
 	tools?: Record<string, OverviewToolSnapshot>;
-	trajectory?: TrajEntry[];
-	isStreaming?: boolean;
-	workingMessage?: string | null;
-	retryNotice?: string | null;
-	compacting?: boolean;
-	extensionStatuses?: Record<string, string>;
 	gitRefreshKey?: number;
 	onOpenFile?: (path: string) => void;
 	onOpenGitDiff?: (target: GitDiffOpenTarget) => void;
-	onOpenTrajectory?: (toolCallId: string) => void;
 	onOpenTerminal?: (terminalId?: string) => void;
 	onClose: () => void;
 }
 
 const EMPTY_MESSAGES: WebMessage[] = [];
 const EMPTY_TOOLS: Record<string, OverviewToolSnapshot> = {};
-const EMPTY_TRAJECTORY: TrajEntry[] = [];
-const EMPTY_STATUSES: Record<string, string> = {};
 
 export function OverviewPanel({
 	cwd,
@@ -185,16 +158,9 @@ export function OverviewPanel({
 	sessionKey = "",
 	messages = EMPTY_MESSAGES,
 	tools = EMPTY_TOOLS,
-	trajectory = EMPTY_TRAJECTORY,
-	isStreaming = false,
-	workingMessage = null,
-	retryNotice = null,
-	compacting = false,
-	extensionStatuses = EMPTY_STATUSES,
 	gitRefreshKey = 0,
 	onOpenFile,
 	onOpenGitDiff,
-	onOpenTrajectory,
 	onOpenTerminal,
 	onClose,
 }: OverviewPanelProps) {
@@ -210,7 +176,6 @@ export function OverviewPanel({
 
 	const [sectionOrder, setSectionOrder] = useState<OverviewSectionId[]>(() => readSavedOrder());
 	const [collapsed, setCollapsed] = useState<Partial<Record<OverviewSectionId, boolean>>>(() => readSavedCollapsed());
-	const [stepsExpanded, setStepsExpanded] = useState(false);
 	const [outputsExpanded, setOutputsExpanded] = useState(false);
 	const [copiedPath, setCopiedPath] = useState(false);
 
@@ -236,7 +201,6 @@ export function OverviewPanel({
 	}, []);
 
 	useEffect(() => {
-		setStepsExpanded(false);
 		setOutputsExpanded(false);
 	}, [cwd, hasSession, sessionKey]);
 
@@ -463,20 +427,6 @@ export function OverviewPanel({
 		}
 	};
 
-	const progress = useMemo(
-		() => deriveOverviewProgress({
-			messages,
-			tools,
-			trajectory,
-			isStreaming,
-			workingMessage,
-			extensionStatuses,
-			cwd,
-			repoRoot: gitInfo?.root,
-		}),
-		[messages, tools, trajectory, isStreaming, workingMessage, extensionStatuses, cwd, gitInfo?.root],
-	);
-
 	const gitFiles = useMemo(() => (Array.isArray(gitInfo?.files) ? gitInfo.files : []), [gitInfo?.files]);
 
 	const outputs = useMemo(
@@ -505,19 +455,6 @@ export function OverviewPanel({
 	);
 
 	const displayWorkspace = cwd ? (workspaceName.trim() || workspaceBasename(cwd)) : "";
-
-	const hasTurnProgress = progress.isRunning
-		|| compacting
-		|| Boolean(retryNotice)
-		|| Boolean(progress.turnOutcome)
-		|| progress.steps.length > 0
-		|| progress.extensions.length > 0;
-	const hasActiveProgress = hasTurnProgress || backgroundTerminals.length > 0;
-	const hiddenStepCount = !stepsExpanded && progress.steps.length > PREVIEW_LIMIT ? progress.steps.length - PREVIEW_LIMIT : 0;
-	const visibleSteps = hiddenStepCount > 0 ? progress.steps.slice(-PREVIEW_LIMIT) : progress.steps;
-	const progressRatio = progress.totalCount > 0
-		? Math.min(100, Math.round(((progress.doneCount + progress.errorCount) / progress.totalCount) * 100))
-		: 0;
 
 	const hiddenOutputCount = !outputsExpanded && outputs.items.length > PREVIEW_LIMIT ? outputs.items.length - PREVIEW_LIMIT : 0;
 	const visibleOutputs = hiddenOutputCount > 0 ? outputs.items.slice(0, PREVIEW_LIMIT) : outputs.items;
@@ -609,266 +546,86 @@ export function OverviewPanel({
 					)}
 				</div>
 			)}
+
+			{backgroundTerminals.length > 0 && (
+				<div
+					className="hairline-t mt-1 flex flex-col gap-0.5 pt-2"
+					data-testid="overview-bg-tasks"
+				>
+					<div className="mb-0.5 flex items-center justify-between gap-2">
+						<span style={{ fontSize: 11, fontWeight: 550, color: "var(--dsw-label-caption)" }}>
+							{t.overviewBackgroundTasks}
+						</span>
+						{runningBgCount > 0 && (
+							<span
+								className="rounded px-1.5 py-0.5 tabular-nums"
+								style={{ fontSize: 10.5, color: "var(--dsw-accent)", background: "var(--dsw-accent-soft)" }}
+							>
+								{t.overviewBackgroundActive.replace("{n}", String(runningBgCount))}
+							</span>
+						)}
+					</div>
+					{backgroundTerminals.map((term) => {
+						const activeCmd = term.state === "running" && term.processName && term.processName.toLowerCase() !== term.shell.name.toLowerCase()
+							? term.processName
+							: null;
+						const primary = activeCmd || term.title;
+						const metaParts: string[] = [];
+						if (activeCmd) metaParts.push(term.shell.name);
+						else if (term.state === "running") metaParts.push(t.overviewBackgroundIdleShell);
+						else if (term.state === "exited") metaParts.push(t.terminalExited.replace("{code}", String(term.exitCode ?? 0)));
+						else if (term.state === "failed") metaParts.push(term.error || t.terminalFailed);
+						if (term.pid) metaParts.push(`PID ${term.pid}`);
+						const meta = metaParts.join(" · ");
+						const failedExit = term.state === "failed" || (term.state === "exited" && (term.exitCode ?? 0) !== 0);
+						return (
+							<div
+								key={term.id}
+								data-testid="overview-bg-task"
+								className="pw-overview-item group -mx-1.5 flex items-center gap-1 rounded-lg pr-1 transition-colors"
+							>
+								<button
+									type="button"
+									className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1.5 py-1 text-left"
+									title={`${t.overviewOpenTerminal} · ${term.shell.path} · ${term.cwd}`}
+									onClick={() => onOpenTerminal?.(term.id)}
+								>
+									{activeCmd ? (
+										<IconRefreshOutline14 size={12} className="piweb-spin flex-none" style={{ color: "var(--dsw-accent)" }} aria-hidden="true" />
+									) : term.state === "running" ? (
+										<IconTerminalOutline14 size={12} className="flex-none" style={{ color: "var(--dsw-success)" }} aria-hidden="true" />
+									) : failedExit ? (
+										<IconAlertCircle14 size={12} className="flex-none" style={{ color: "var(--dsw-danger)" }} aria-hidden="true" />
+									) : (
+										<IconCheckOutline14 size={12} className="flex-none" style={{ color: "var(--dsw-label-caption)" }} aria-hidden="true" />
+									)}
+									<span className="max-w-[50%] flex-none truncate font-medium" style={{ fontSize: 12, color: "var(--dsw-label-primary)" }}>
+										{primary}
+									</span>
+									{meta && (
+										<span className="min-w-0 flex-1 truncate font-mono" style={{ fontSize: 11, color: "var(--dsw-label-caption)" }}>
+											{meta}
+										</span>
+									)}
+								</button>
+								<button
+									type="button"
+									data-testid={`overview-bg-stop-${term.id}`}
+									aria-label={t.overviewStopTask}
+									title={t.overviewStopTask}
+									className="icon-btn flex-none opacity-65 hover:opacity-100"
+									style={{ width: 20, height: 20 }}
+									onClick={() => void closeTerminalTab(terminalScopeKey, term.id).catch(() => {})}
+								>
+									<IconCloseOutline14 size={11} />
+								</button>
+							</div>
+						);
+					})}
+				</div>
+			)}
 		</div>
 	);
-
-	const renderProgressBody = () => {
-		if (!hasActiveProgress) {
-			return (
-				<div className="px-3.5 pb-2.5 pt-0.5" style={{ fontSize: 12, color: "var(--dsw-label-caption)" }} data-testid="overview-progress-idle">
-					{t.overviewProgressIdle}
-				</div>
-			);
-		}
-
-		const statusHeadline = compacting
-			? t.compacting
-			: retryNotice
-				? retryNotice
-				: progress.statusText
-					? progress.statusText
-					: progress.isRunning
-						? t.overviewTurnRunning
-						: progress.turnOutcome === "aborted"
-							? t.turnAborted
-							: progress.errorCount > 0
-								? t.overviewTurnWithErrors.replace("{n}", String(progress.errorCount))
-								: progress.turnOutcome === "error"
-									? t.modelError
-									: t.overviewTurnCompleted;
-
-		const isTurnAborted = !progress.isRunning && progress.turnOutcome === "aborted";
-		const isTurnFailed = !progress.isRunning && !isTurnAborted && (progress.errorCount > 0 || progress.turnOutcome === "error");
-		const barColor = isTurnFailed
-			? "var(--dsw-danger)"
-			: isTurnAborted
-				? "var(--dsw-warn)"
-				: progress.isRunning || compacting
-					? "var(--dsw-accent)"
-					: "var(--dsw-success)";
-
-		return (
-			<div className="flex flex-col gap-1.5 px-3.5 pb-2.5 pt-0.5" data-testid="overview-progress-active">
-				{hasTurnProgress && (
-					<>
-						<div className="flex items-center gap-2" style={{ fontSize: 12.5 }}>
-							{progress.isRunning || compacting ? (
-								<span className="pw-tree-pulse" aria-hidden="true" />
-							) : isTurnFailed ? (
-								<IconAlertCircle14 size={13} className="flex-none" style={{ color: "var(--dsw-danger)" }} aria-hidden="true" />
-							) : isTurnAborted ? (
-								<IconAlertCircle14 size={13} className="flex-none" style={{ color: "var(--dsw-warn)" }} aria-hidden="true" />
-							) : (
-								<IconCheckOutline14 size={13} className="flex-none" style={{ color: "var(--dsw-success)" }} aria-hidden="true" />
-							)}
-							<span
-								className="min-w-0 flex-1 truncate"
-								style={{ color: "var(--dsw-label-primary)", fontWeight: 500 }}
-								title={statusHeadline}
-							>
-								{statusHeadline}
-							</span>
-							{progress.totalCount > 0 && (
-								<span
-									className="flex-none"
-									style={{ fontSize: 11.5, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}
-									data-testid="overview-progress-count"
-								>
-									{t.overviewStepsProgress
-										.replace("{done}", String(progress.doneCount + progress.errorCount))
-										.replace("{total}", String(progress.totalCount))}
-								</span>
-							)}
-						</div>
-
-						{progress.totalCount > 0 && (
-							<div
-								className="pw-overview-progress-track"
-								role="progressbar"
-								aria-valuenow={progressRatio}
-								aria-valuemin={0}
-								aria-valuemax={100}
-							>
-								<div className="pw-overview-progress-bar" style={{ width: `${progressRatio}%`, background: barColor }} />
-							</div>
-						)}
-
-						{progress.extensions.length > 0 && (
-							<div className="flex flex-wrap gap-1.5">
-								{progress.extensions.map((ext) => (
-									<span
-										key={ext.key}
-										className="max-w-full truncate rounded-md px-2 py-0.5"
-										style={{ fontSize: 11.5, background: "var(--dsw-hover)", color: "var(--dsw-label-secondary)" }}
-										title={ext.text}
-									>
-										{ext.text}
-									</span>
-								))}
-							</div>
-						)}
-
-						{progress.steps.length > 0 && (
-							<div className="flex flex-col gap-0.5">
-								{hiddenStepCount > 0 && (
-									<button
-										type="button"
-										data-testid="overview-steps-toggle"
-										className="pw-overview-item rounded-lg px-2 py-1 text-left"
-										style={{ fontSize: 12, color: "var(--dsw-label-caption)" }}
-										onClick={() => setStepsExpanded(true)}
-									>
-										{t.overviewStepsMore.replace("{n}", String(hiddenStepCount))}
-									</button>
-								)}
-								{visibleSteps.map((step) => {
-									const duration = stepDurationText(step);
-									const rowContent = (
-										<>
-											{step.status === "running" ? (
-												<IconRefreshOutline14 size={12} className="piweb-spin flex-none" style={{ color: "var(--dsw-accent)" }} aria-hidden="true" />
-											) : step.status === "error" ? (
-												<IconAlertCircle14 size={12} className="flex-none" style={{ color: "var(--dsw-danger)" }} aria-hidden="true" />
-											) : (
-												<IconCheckOutline14 size={12} className="flex-none" style={{ color: "var(--dsw-success)" }} aria-hidden="true" />
-											)}
-											<span className="flex-none font-medium" style={{ fontSize: 12, color: "var(--dsw-label-primary)" }}>
-												{displayToolName(step.name)}
-											</span>
-											{step.summary && (
-												<span
-													className="min-w-0 flex-1 truncate"
-													style={{ fontSize: 11.5, fontFamily: "var(--font-mono)", color: "var(--dsw-label-caption)" }}
-													title={step.summary}
-												>
-													{step.summary}
-												</span>
-											)}
-											{!step.summary && <span className="flex-1" />}
-											{duration && (
-												<span className="flex-none" style={{ fontSize: 11, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>
-													{duration}
-												</span>
-											)}
-										</>
-									);
-									return step.hasTrajectory && onOpenTrajectory ? (
-										<button
-											key={step.id}
-											type="button"
-											data-testid="overview-step-item"
-											className="pw-overview-item -mx-1.5 flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-left"
-											title={t.viewInTrajectory}
-											onClick={() => onOpenTrajectory(step.id)}
-										>
-											{rowContent}
-										</button>
-									) : (
-										<div
-											key={step.id}
-											data-testid="overview-step-item"
-											className="-mx-1.5 flex items-center gap-1.5 rounded-lg px-1.5 py-1"
-										>
-											{rowContent}
-										</div>
-									);
-								})}
-								{stepsExpanded && progress.steps.length > PREVIEW_LIMIT && (
-									<button
-										type="button"
-										data-testid="overview-steps-toggle"
-										className="pw-overview-item rounded-lg px-2 py-1 text-left"
-										style={{ fontSize: 12, color: "var(--dsw-label-caption)" }}
-										onClick={() => setStepsExpanded(false)}
-									>
-										{t.chipCollapse}
-									</button>
-								)}
-							</div>
-						)}
-					</>
-				)}
-
-				{backgroundTerminals.length > 0 && (
-					<div
-						className={hasTurnProgress ? "hairline-t mt-1 flex flex-col gap-0.5 pt-2" : "flex flex-col gap-0.5"}
-						data-testid="overview-bg-tasks"
-					>
-						<div className="mb-0.5 flex items-center justify-between gap-2">
-							<span style={{ fontSize: 11, fontWeight: 550, color: "var(--dsw-label-caption)" }}>
-								{t.overviewBackgroundTasks}
-							</span>
-							{runningBgCount > 0 && (
-								<span
-									className="rounded px-1.5 py-0.5 tabular-nums"
-									style={{ fontSize: 10.5, color: "var(--dsw-accent)", background: "var(--dsw-accent-soft)" }}
-								>
-									{t.overviewBackgroundActive.replace("{n}", String(runningBgCount))}
-								</span>
-							)}
-						</div>
-						{backgroundTerminals.map((term) => {
-							const activeCmd = term.state === "running" && term.processName && term.processName.toLowerCase() !== term.shell.name.toLowerCase()
-								? term.processName
-								: null;
-							const primary = activeCmd || term.title;
-							const metaParts: string[] = [];
-							if (activeCmd) metaParts.push(term.shell.name);
-							else if (term.state === "running") metaParts.push(t.overviewBackgroundIdleShell);
-							else if (term.state === "exited") metaParts.push(t.terminalExited.replace("{code}", String(term.exitCode ?? 0)));
-							else if (term.state === "failed") metaParts.push(term.error || t.terminalFailed);
-							if (term.pid) metaParts.push(`PID ${term.pid}`);
-							const meta = metaParts.join(" · ");
-							const failedExit = term.state === "failed" || (term.state === "exited" && (term.exitCode ?? 0) !== 0);
-							return (
-								<div
-									key={term.id}
-									data-testid="overview-bg-task"
-									className="pw-overview-item group -mx-1.5 flex items-center gap-1 rounded-lg pr-1 transition-colors"
-								>
-									<button
-										type="button"
-										className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-1.5 py-1 text-left"
-										title={`${t.overviewOpenTerminal} · ${term.shell.path} · ${term.cwd}`}
-										onClick={() => onOpenTerminal?.(term.id)}
-									>
-										{activeCmd ? (
-											<IconRefreshOutline14 size={12} className="piweb-spin flex-none" style={{ color: "var(--dsw-accent)" }} aria-hidden="true" />
-										) : term.state === "running" ? (
-											<IconTerminalOutline14 size={12} className="flex-none" style={{ color: "var(--dsw-success)" }} aria-hidden="true" />
-										) : failedExit ? (
-											<IconAlertCircle14 size={12} className="flex-none" style={{ color: "var(--dsw-danger)" }} aria-hidden="true" />
-										) : (
-											<IconCheckOutline14 size={12} className="flex-none" style={{ color: "var(--dsw-label-caption)" }} aria-hidden="true" />
-										)}
-										<span className="max-w-[50%] flex-none truncate font-medium" style={{ fontSize: 12, color: "var(--dsw-label-primary)" }}>
-											{primary}
-										</span>
-										{meta && (
-											<span className="min-w-0 flex-1 truncate font-mono" style={{ fontSize: 11, color: "var(--dsw-label-caption)" }}>
-												{meta}
-											</span>
-										)}
-									</button>
-									<button
-										type="button"
-										data-testid={`overview-bg-stop-${term.id}`}
-										aria-label={t.overviewStopTask}
-										title={t.overviewStopTask}
-										className="icon-btn flex-none opacity-65 hover:opacity-100"
-										style={{ width: 20, height: 20 }}
-										onClick={() => void closeTerminalTab(terminalScopeKey, term.id).catch(() => {})}
-									>
-										<IconCloseOutline14 size={11} />
-									</button>
-								</div>
-							);
-						})}
-					</div>
-				)}
-			</div>
-		);
-	};
 
 	const renderOutputsBody = () => (
 		<div className="flex flex-col gap-0.5 px-3.5 pb-2.5 pt-0.5" data-testid="overview-outputs-body">
@@ -992,22 +749,6 @@ export function OverviewPanel({
 						</span>
 					) : null,
 					body: renderEnvironmentBody,
-				};
-			}
-			case "progress": {
-				const badgeText = progress.totalCount > 0
-					? `${progress.doneCount + progress.errorCount}/${progress.totalCount}`
-					: backgroundTerminals.length > 0
-						? String(runningBgCount > 0 ? runningBgCount : backgroundTerminals.length)
-						: null;
-				return {
-					title: t.overviewSectionProgress,
-					badge: badgeText ? (
-						<span className="flex-none" style={{ fontSize: 11.5, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>
-							{badgeText}
-						</span>
-					) : null,
-					body: renderProgressBody,
 				};
 			}
 			case "outputs":

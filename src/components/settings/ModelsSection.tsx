@@ -8,12 +8,11 @@ import { IconChevronDown14, IconPlusOutline16, IconWarningOutline16 } from "@/co
 import { ProviderBrand } from "@/components/ProviderBrand";
 import { ModelCatalog, ProviderSetupModal, type BuiltinProviderSetup, type CustomProviderSetup } from "@/components/ProviderSetupModal";
 import { localizeApiError, useI18n } from "@/i18n";
-import type { Lang } from "@/lib/lang";
-import { fmtTokens } from "@/lib/format";
 import { customModelGaps, fillModelFields, formatCapacity, headerEntriesFromConfig, headerEntriesToConfig, isInertProviderConfig, modelDraftFromCatalog, modelDraftFromConfig, modelDraftsFromProviderConfig, parseCapacity, PI_MODEL_FALLBACKS, serializeProviderDraft, validateHeaderEntries, validateModelDrafts, type CustomModelGap, type ModelDraft, type ModelFieldFill } from "@/lib/model-draft";
 import { customApiOptions } from "@/lib/provider-display";
-import { quotaWindowKind, supportsUsageProbe, type BalanceAmount, type BalanceDetailKey, type BalanceUsage, type ProviderUsage, type QuotaExtraUsage, type QuotaWindow, type XaiUsage } from "@/lib/provider-usage";
+import { supportsUsageProbe, type ProviderUsage, type XaiUsage } from "@/lib/provider-usage";
 import type { ModelView, ProviderView } from "@/lib/models-service";
+import { QuotaBoard } from "./QuotaBoard";
 import { Field, fieldCls, SelectOption } from "./SharedControls";
 
 // ---------- Models ----------
@@ -222,7 +221,7 @@ function ModelFieldAudit({ gaps, providerLabel, busy, onSave }: {
 	);
 }
 
-export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<void> }) {
+export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () => void | Promise<void>; activeProviderId?: string }) {
 	const { t, lang } = useI18n();
 	const { confirm, confirmDialog } = useConfirmDialog();
 	const [providers, setProviders] = useState<ProviderView[]>([]);
@@ -480,262 +479,6 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<
 		const timer = setInterval(() => setNowTick(Date.now()), 60_000);
 		return () => clearInterval(timer);
 	}, []);
-
-	// 窗口时长 → 标签：7 天叫「周限」、30 天叫「月限」，更短的按小时/天如实标注
-	const quotaWindowLabel = (seconds: number): string => {
-		const kind = quotaWindowKind(seconds);
-		if (kind === "weekly") return t.usageWindowWeekly;
-		if (kind === "monthly") return t.usageWindowMonthly;
-		return (kind === "hours" ? t.usageWindowHours : t.usageWindowDays).replace("{n}", String(Math.round(seconds / (kind === "hours" ? 3600 : 86400))));
-	};
-	// 服务端不给周期时（Copilot 的额度类别、OpenCode 的 rolling、Codex 的代码审查、智谱的 MCP 工具）按名字标注
-	const quotaWindowName = (name: string): string => {
-		if (name === "premium") return t.usageWindowPremium;
-		if (name === "chat") return t.usageWindowChat;
-		if (name === "completions") return t.usageWindowCompletions;
-		if (name === "rolling") return t.usageWindowRolling;
-		if (name === "mcp") return t.usageWindowMcp;
-		if (name === "codeReview") return t.usageWindowCodeReview;
-		return titleCase(name);
-	};
-	const quotaVariantLabel = (variant: string): string => {
-		if (variant === "opus") return t.usageVariantOpus;
-		if (variant === "code") return t.usageVariantCode;
-		return titleCase(variant);
-	};
-	// 标题三种来源可以并存：周期（周限/5 小时）、服务端给的用途名（代码审查/MCP 工具）、同类周期里的变体（Sonnet/Opus）。
-	// 例：Codex 的代码审查窗口既是 5 小时窗又有用途名，只显示周期会和普通 5 小时窗混在一起。
-	const quotaWindowHeading = (w: QuotaWindow): string => {
-		const parts: string[] = [];
-		if (w.limitWindowSeconds !== undefined) parts.push(quotaWindowLabel(w.limitWindowSeconds));
-		if (w.name) parts.push(quotaWindowName(w.name));
-		return `${parts.join(" · ")}${w.variant ? ` (${quotaVariantLabel(w.variant)})` : ""}`;
-	};
-
-	// 余额明细项的标签由界面翻译，服务端只给语义 key
-	const balanceDetailLabel = (key: BalanceDetailKey): string => {
-		if (key === "granted") return t.usageBalanceGranted;
-		if (key === "toppedUp") return t.usageBalanceToppedUp;
-		if (key === "voucher") return t.usageBalanceVoucher;
-		if (key === "cash") return t.usageBalanceCash;
-		if (key === "used") return t.usageBalanceUsed;
-		return t.usageBalanceLimit;
-	};
-	// 结构条的色块只表达语义，标签照旧由界面翻译
-	const balanceDetailColor = (key: BalanceDetailKey): string => {
-		if (key === "granted") return "var(--dsw-accent)";
-		if (key === "toppedUp") return "var(--dsw-success)";
-		if (key === "voucher") return "var(--dsw-warn)";
-		if (key === "limit") return "var(--dsw-border-l3)";
-		return "var(--dsw-label-tertiary)";
-	};
-	const fmtAmount = (value: BalanceAmount): string => `${value.currency === "USD" ? "$" : value.currency === "CNY" ? "¥" : ""}${value.amount}${value.currency && value.currency !== "USD" && value.currency !== "CNY" ? ` ${value.currency}` : ""}`;
-	/** 只用来算比例；拿不到数字就当 0，不猜。 */
-	const amountValue = (value: BalanceAmount | undefined): number => {
-		if (!value) return 0;
-		const parsed = Number(value.amount);
-		return Number.isFinite(parsed) ? parsed : 0;
-	};
-
-	// 重置倒计时：分钟 → 小时 → 天，粗一档；悬停给精确时刻。上游没给重置时间就整行不显示
-	const resetCountdown = (value: string | undefined): { text?: string; title?: string } => {
-		if (!value) return {};
-		const at = new Date(value);
-		if (Number.isNaN(at.getTime())) return {};
-		const title = fmtQuotaReset(value, lang);
-		const diff = at.getTime() - nowTick;
-		if (diff <= 0) return { text: t.usageResetDueNow, title };
-		const minutes = Math.max(1, Math.round(diff / 60000));
-		if (minutes < 60) return { text: t.usageResetsInMinutes.replace("{n}", String(minutes)), title };
-		const hours = Math.round(minutes / 60);
-		if (hours < 48) return { text: t.usageResetsInHours.replace("{n}", String(hours)), title };
-		return { text: t.usageResetsInDays.replace("{n}", String(Math.round(hours / 24))), title };
-	};
-
-	// 探测时刻 → 「3 分钟前更新」
-	const stampLabel = (probedAt: number): string => {
-		const minutes = Math.max(0, Math.round((nowTick - probedAt) / 60000));
-		if (minutes < 1) return t.usageUpdatedJustNow;
-		if (minutes < 60) return t.usageUpdatedMinutesAgo.replace("{n}", String(minutes));
-		const hours = Math.round(minutes / 60);
-		if (hours < 24) return t.usageUpdatedHoursAgo.replace("{n}", String(hours));
-		return t.usageUpdatedDaysAgo.replace("{n}", String(Math.round(hours / 24)));
-	};
-
-	const usageBadge = (label: string, tone: "muted" | "danger" = "muted") => (
-		<span
-			className="flex-none rounded-md px-1.5 py-0.5"
-			style={{
-				fontSize: "var(--dsh-ui-font-2xs)",
-				border: `0.5px solid ${tone === "danger" ? "var(--dsw-danger)" : "var(--dsw-border-l3)"}`,
-				color: tone === "danger" ? "var(--dsw-danger)" : "var(--dsw-label-secondary)",
-			}}
-		>
-			{label}
-		</span>
-	);
-
-	/** 条形容器：占比由调用方给，颜色已经带语义 */
-	const meterBar = (percent: number, tone: string, height = 6) => (
-		<div className="w-full overflow-hidden rounded-full" style={{ height, background: "var(--dsw-selector)" }}>
-			<div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, percent))}%`, background: tone }} />
-		</div>
-	);
-
-	// 一个配额窗口 = 一张小卡：名字 + 剩余% + 进度条 + 倒计时（有精确次数就并排给出）
-	const renderQuotaCard = (w: QuotaWindow, index: number) => {
-		const tone = quotaToneColor(w.remainingPercent);
-		const countdown = resetCountdown(w.resetAt);
-		const exact = w.remaining !== undefined && w.limit !== undefined
-			? t.usageWindowExact.replace("{remaining}", String(w.remaining)).replace("{limit}", String(w.limit))
-			: undefined;
-		return (
-			<div key={`${w.limitWindowSeconds ?? w.name ?? "window"}-${w.variant ?? ""}-${index}`} className="flex min-w-0 flex-col gap-1.5 rounded-lg px-2.5 py-2" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
-				<div className="flex items-baseline justify-between gap-2">
-					<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-secondary)" }}>{quotaWindowHeading(w)}</span>
-					<span style={{ fontSize: 15, lineHeight: 1, fontWeight: 600, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: tone }}>{w.remainingPercent}%</span>
-				</div>
-				{meterBar(w.remainingPercent, tone)}
-				{(countdown.text || exact) && (
-					<div className="flex items-baseline justify-between gap-2" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>
-						{countdown.text ? <span className="truncate" title={countdown.title}>{countdown.text}</span> : <span />}
-						{exact && <span className="flex-none" style={{ fontVariantNumeric: "tabular-nums", color: "var(--dsw-label-secondary)" }}>{exact}</span>}
-					</div>
-				)}
-			</div>
-		);
-	};
-
-	// 订阅附带的按量池：Claude 的 extra_usage、Codex 的 credits
-	const renderExtraPool = (extra: QuotaExtraUsage) => {
-		const label = extra.kind === "credits" ? t.usageCredits : t.usageExtraUsage;
-		const parts: string[] = [];
-		if (extra.used) parts.push(`${t.usageBalanceUsed} ${fmtAmount(extra.used)}`);
-		if (extra.limit) parts.push(`${t.usageBalanceLimit} ${fmtAmount(extra.limit)}`);
-		if (extra.balance) parts.push(`${t.usageQuotaRemaining} ${fmtAmount(extra.balance)}`);
-		const tone = extra.remainingPercent === undefined ? "var(--dsw-label-tertiary)" : quotaToneColor(extra.remainingPercent);
-		return (
-			<div className="flex min-w-0 flex-col gap-1.5 rounded-lg px-2.5 py-2" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
-				<div className="flex items-baseline justify-between gap-2">
-					<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-secondary)" }}>{label}</span>
-					{extra.limitReached ? (
-						<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-danger)" }}>{t.usageLimitReached}</span>
-					) : extra.unlimited ? (
-						<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>{t.usageCreditsUnlimited}</span>
-					) : extra.remainingPercent !== undefined ? (
-						<span style={{ fontSize: 15, lineHeight: 1, fontWeight: 600, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: tone }}>{extra.remainingPercent}%</span>
-					) : null}
-				</div>
-				{extra.remainingPercent !== undefined && !extra.unlimited && meterBar(extra.remainingPercent, tone)}
-				{parts.length > 0 && <span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>{parts.join(" · ")}</span>}
-			</div>
-		);
-	};
-
-	// 余额制：大号金额与语义标签 + 结构条（赠金/充值…）或消耗条（已用/上限）+ 日周月消耗
-	const renderBalance = (usage: BalanceUsage) => {
-		const stack = usage.details.filter((detail) => detail.key === "granted" || detail.key === "toppedUp" || detail.key === "voucher" || detail.key === "cash");
-		const stackTotal = stack.reduce((sum, detail) => sum + amountValue(detail), 0);
-		const limit = usage.details.find((detail) => detail.key === "limit");
-		const used = usage.details.find((detail) => detail.key === "used");
-		const limitValue = amountValue(limit);
-		const usedValue = amountValue(used);
-		const usedShare = limitValue > 0 ? Math.min(100, Math.max(0, (usedValue / limitValue) * 100)) : undefined;
-		const periods = usage.periodSpend ?? [];
-		return (
-			<div className="flex flex-col gap-1.5">
-				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-					<span style={{ fontSize: 20, lineHeight: 1.1, fontWeight: 600, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: "var(--dsw-label-primary)" }}>{usage.primary ? fmtAmount(usage.primary) : "—"}</span>
-					<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>{usage.primaryKey === "used" ? t.usageBalanceUsed : t.usageQuotaRemaining}</span>
-				</div>
-				{stackTotal > 0 && (
-					<div className="flex w-full overflow-hidden rounded-full" style={{ height: 6, background: "var(--dsw-selector)" }}>
-						{stack.map((detail) => (
-							<span key={detail.key} className="h-full flex-none" title={`${balanceDetailLabel(detail.key)} ${fmtAmount(detail)}`} style={{ width: `${(amountValue(detail) / stackTotal) * 100}%`, background: balanceDetailColor(detail.key) }} />
-						))}
-					</div>
-				)}
-				{usedShare !== undefined && meterBar(usedShare, quotaToneColor(100 - usedShare))}
-				{(stack.length > 0 || used) && (
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-tertiary)" }}>
-						{stack.map((detail) => (
-							<span key={detail.key} className="flex items-center gap-1">
-								<i className="inline-block h-1.5 w-1.5 flex-none rounded-full" style={{ background: balanceDetailColor(detail.key) }} />
-								{balanceDetailLabel(detail.key)}
-								<span style={{ color: "var(--dsw-label-secondary)", fontVariantNumeric: "tabular-nums" }}>{fmtAmount(detail)}</span>
-							</span>
-						))}
-						{usedShare !== undefined && limit && used && (
-							<span style={{ fontVariantNumeric: "tabular-nums" }}>{t.usageSpendOfLimit.replace("{used}", fmtAmount(used)).replace("{limit}", fmtAmount(limit))}</span>
-						)}
-						{usedShare === undefined && used && (
-							<span style={{ fontVariantNumeric: "tabular-nums" }}>{t.usageBalanceUsed} {fmtAmount(used)}</span>
-						)}
-					</div>
-				)}
-				{periods.length > 0 && (
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>
-						{periods.map((period) => (
-							<span key={period.period} className="flex items-center gap-1">
-								{period.period === "daily" ? t.usageSpendDaily : period.period === "weekly" ? t.usageSpendWeekly : t.usageSpendMonthly}
-								<span style={{ color: "var(--dsw-label-secondary)", fontVariantNumeric: "tabular-nums" }}>{fmtAmount(period)}</span>
-							</span>
-						))}
-					</div>
-				)}
-			</div>
-		);
-	};
-
-	// xAI 的 x-ratelimit 余量：请求数与 Token 各一张卡，口径与窗口卡一致
-	const renderXaiMeter = (label: string, remaining: number, limit: number, format: (value: number) => string) => {
-		const percent = limit > 0 ? Math.min(100, Math.max(0, Math.round((remaining / limit) * 100))) : 0;
-		const tone = quotaToneColor(percent);
-		return (
-			<div className="flex min-w-0 flex-col gap-1.5 rounded-lg px-2.5 py-2" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
-				<div className="flex items-baseline justify-between gap-2">
-					<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-secondary)" }}>{label}</span>
-					<span style={{ fontSize: 15, lineHeight: 1, fontWeight: 600, fontFamily: "var(--font-mono)", fontVariantNumeric: "tabular-nums", color: tone }}>{percent}%</span>
-				</div>
-				{meterBar(percent, tone)}
-				<span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}>{format(remaining)} / {format(limit)}</span>
-			</div>
-		);
-	};
-
-	// 一个提供商的配额区：套餐/状态徽章 + 更新时间 + 刷新，下面是窗口卡或余额条
-	const renderProviderUsage = (providerId: string) => {
-		const usage = providerUsages[providerId];
-		const busy = usageBusyId === providerId;
-		const failed = usageFailedIds[providerId];
-		const quota = usage?.kind === "quota" ? usage : undefined;
-		const balance = usage?.kind === "balance" ? usage : undefined;
-		return (
-			<div className="flex flex-col gap-2">
-				<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-					{!usage && <span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-tertiary)" }}>{failed ? t.usageProbeFailed : busy ? t.queryingQuota : t.usageReadOnlyDisclosure}</span>}
-					{quota?.planType && usageBadge(`${t.usagePlan} ${titleCase(quota.planType)}`)}
-					{quota?.limitReached && usageBadge(t.usageLimitReached, "danger")}
-					{balance?.isFreeTier && usageBadge(t.usageFreeTier)}
-					{balance?.available === false && usageBadge(t.usageUnavailable, "danger")}
-					<div className="ml-auto flex flex-none items-center gap-2">
-						{usage && <span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>{stampLabel(usage.probedAt)}</span>}
-						<button type="button" className="pw-chip" disabled={busy} title={t.usageReadOnlyDisclosure} onClick={() => void fetchProviderUsage(providerId, true)}>
-							{busy ? t.usageProbing : usage ? t.usageRefresh : t.usageProbe}
-						</button>
-					</div>
-				</div>
-				{quota && quota.windows.length === 0 && <span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-tertiary)" }}>{t.usageNoWindows}</span>}
-				{quota && quota.windows.length > 0 && (
-					<div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(148px, 1fr))" }}>
-						{quota.windows.map((w, index) => renderQuotaCard(w, index))}
-					</div>
-				)}
-				{quota?.extra && renderExtraPool(quota.extra)}
-				{balance && renderBalance(balance)}
-			</div>
-		);
-	};
 
 	const notify = (ok: boolean, msg?: string) => {
 		setToast({ ok, msg: msg ?? (ok ? t.toastSaved : t.toastError) });
@@ -1037,7 +780,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<
 					return (
 						<div key={p.id}>
 							{/* 卡片：身份/操作行在上，额度显示放在同一个框内的第二段（分隔线区分） */}
-							<div className="flex min-w-0 flex-col overflow-hidden rounded-2xl px-4 py-3" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
+							<div className="flex min-w-0 flex-col rounded-2xl px-4 py-3" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
 								{/* 空间不够时整行换行,而不是把按钮压窄——中文按钮被压窄会一个字一行 */}
 								<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
 									<ProviderBrand id={p.id} name={providerName(p.id)} size={34} />
@@ -1100,32 +843,30 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void | Promise<
 							</div>
 
 							{p.id === "xai" && p.authReady && (
-								<div className="mt-3 flex flex-col gap-2 pt-3" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }}>
-									<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-										{xaiUsage ? (
-											<>
-												{usageBadge(t.usageQuotaLabel)}
-												{usageBadge(xaiUsage.model)}
-											</>
-										) : <span style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-tertiary)" }}>{usageError ? t.usageProbeFailed : t.usageProbeDisclosure}</span>}
-										<div className="ml-auto flex flex-none items-center gap-2">
-											<button type="button" className="pw-chip" disabled={usageBusy} title={t.usageProbeDisclosure} onClick={() => void fetchUsage(true)}>
-												{usageBusy ? t.usageProbing : xaiUsage ? t.usageRefresh : t.usageProbe}
-											</button>
-										</div>
-									</div>
-									{xaiUsage && (
-										<div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(148px, 1fr))" }}>
-											{renderXaiMeter(t.usageRequests, xaiUsage.requestRemaining, xaiUsage.requestLimit, (value) => value.toLocaleString())}
-											{renderXaiMeter("Tokens", xaiUsage.tokenRemaining, xaiUsage.tokenLimit, fmtQuotaTokens)}
-										</div>
-									)}
+								<div className="mt-3 pt-3" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }}>
+									<QuotaBoard
+										providerId="xai"
+										usage={xaiUsage}
+										busy={usageBusy}
+										failed={usageError}
+										nowTick={nowTick}
+										isActiveProvider={activeProviderId === "xai"}
+										onRefresh={() => void fetchUsage(true)}
+									/>
 								</div>
 							)}
 
 							{supportsUsageProbe(p.id) && p.id !== "xai" && p.authReady && (
 								<div className="mt-3 pt-3" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }}>
-									{renderProviderUsage(p.id)}
+									<QuotaBoard
+										providerId={p.id}
+										usage={providerUsages[p.id]}
+										busy={usageBusyId === p.id}
+										failed={usageFailedIds[p.id]}
+										nowTick={nowTick}
+										isActiveProvider={activeProviderId === p.id}
+										onRefresh={() => void fetchProviderUsage(p.id, true)}
+									/>
 								</div>
 							)}
 							</div>
@@ -1621,32 +1362,4 @@ function OAuthPromptInput({
 			</div>
 		</>
 	);
-}
-
-/** 配额展示：token 数转换单位（53,000,000 → 53.00M），与统计条 / 上下文弹窗口径一致 */
-function fmtQuotaTokens(value: number): string {
-	return fmtTokens(value);
-}
-
-/** 套餐值来自服务端声明（如 "pro"/"plus"），首字母大写后直接跟在标签后显示。 */
-function titleCase(value: string): string {
-	return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
-}
-
-/** 界面语言对应的日期区域设置；显式传入，避免跟随操作系统语言。 */
-const DATE_LOCALES: Record<Lang, string> = { zh: "zh-CN", "zh-Hant": "zh-Hant", en: "en-US", ja: "ja-JP", ru: "ru-RU" };
-
-function fmtQuotaReset(value: string | undefined, lang?: Lang): string {
-	if (!value) return "—";
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return "—";
-	// 无界面语言时保留旧的跟随系统行为（调用方总能传入当前语言）。
-	return lang ? date.toLocaleString(DATE_LOCALES[lang]) : date.toLocaleString();
-}
-
-/** 剩余越少越警示：<30% 红、≤60% 黄、其余常规。 */
-function quotaToneColor(percent: number): string {
-	if (percent < 30) return "var(--dsw-danger)";
-	if (percent <= 60) return "var(--dsw-warn)";
-	return "var(--dsw-success)";
 }

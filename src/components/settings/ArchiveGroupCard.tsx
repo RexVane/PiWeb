@@ -28,6 +28,7 @@ export function ArchiveGroupCard({
 	locale,
 	busy,
 	t,
+	onOpenSession,
 	onUnarchive,
 	onDelete,
 }: {
@@ -40,6 +41,7 @@ export function ArchiveGroupCard({
 	locale: string;
 	busy: boolean;
 	t: Dict;
+	onOpenSession?: (path: string) => void;
 	onUnarchive: (rows: ArchiveSessionRow[]) => void;
 	onDelete: (rows: ArchiveSessionRow[]) => void;
 }) {
@@ -94,7 +96,19 @@ export function ArchiveGroupCard({
 				<div className={styles.rows}>
 					{visible.map((session) => (
 						<div key={session.path} className={styles.row} data-session-path={session.path}>
-							<span className={styles.rowTitle} title={session.title}>{session.title}</span>
+							{onOpenSession ? (
+								<button
+									type="button"
+									className={`${styles.rowTitle} ${styles.rowTitleBtn}`}
+									title={session.title}
+									disabled={busy}
+									onClick={() => onOpenSession(session.path)}
+								>
+									{session.title}
+								</button>
+							) : (
+								<span className={styles.rowTitle} title={session.title}>{session.title}</span>
+							)}
 							<span className={styles.rowTime}>{formatTime(archiveSortTime(session, sort), locale)}</span>
 							<button type="button" className={styles.action} disabled={busy} onClick={() => onUnarchive([session])}>
 								{t.unarchiveSession}

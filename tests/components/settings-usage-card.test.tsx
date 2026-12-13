@@ -208,4 +208,39 @@ describe("quota dashboard details", () => {
 		await waitFor(() => expect(screen.getByText("额度已用尽")).toBeTruthy());
 		expect(screen.getByText("0%")).toBeTruthy();
 	});
+
+	it("renders 20-cell battery bars, pacing rail, pace pill, and 70px dial digits for timed subscription windows", async () => {
+		const resetAt = new Date(Date.now() + 2 * 3600_000 + 13 * 60_000 + 20_000).toISOString();
+		setup({
+			kind: "quota",
+			planType: "pro",
+			windows: [{ limitWindowSeconds: 5 * 3600, remainingPercent: 94, resetAt }],
+			probedAt: Date.now(),
+		}, "openai-codex", "Codex");
+
+		const progress = await screen.findByRole("progressbar", { name: "5 小时" });
+		expect(progress.getAttribute("aria-valuenow")).toBe("94");
+		expect(progress.children).toHaveLength(20);
+		expect(screen.getByText(/剩余时间/)).toBeTruthy();
+		expect(screen.getByText(/宽裕 \+/)).toBeTruthy();
+		expect(screen.getByLabelText(/5 小时 02:13/)).toBeTruthy();
+	});
+
+	it("toggles color mode between uniform and progressive", async () => {
+		localStorage.clear();
+		setup({
+			kind: "quota",
+			windows: [{ limitWindowSeconds: 5 * 3600, remainingPercent: 80 }],
+			probedAt: Date.now(),
+		}, "anthropic", "Claude");
+
+		const uniformBtn = await screen.findByRole("button", { name: "整条" });
+		const progBtn = screen.getByRole("button", { name: "渐进" });
+		expect(uniformBtn.getAttribute("data-active")).toBe("true");
+		expect(progBtn.getAttribute("data-active")).toBeNull();
+
+		fireEvent.click(progBtn);
+		expect(progBtn.getAttribute("data-active")).toBe("true");
+		expect(localStorage.getItem("piweb.quotaBoardColorMode")).toBe("progressive");
+	});
 });

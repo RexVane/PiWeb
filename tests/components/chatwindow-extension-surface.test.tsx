@@ -38,7 +38,7 @@ describe("用户的 ! 命令", () => {
 		bash: { command: "git status --short", output: " M src/a.ts", exitCode: 0, ...overrides },
 	});
 
-	it("回答之后跑的命令排在回答下面，带 ! 标签，不折进「运行了 N 条命令」", () => {
+	it("回答之后跑的命令排在回答下面，带 ! 标签，不折进过程分组", () => {
 		const { container } = render(<ChatWindow messages={[userMessage("u1", "看看"), answer("a1", "这是回答"), bash()]} tools={{}} />);
 		const command = screen.getByText("git status --short");
 		expect(screen.getByText("!").className).toContain("pw-badge");
@@ -84,9 +84,14 @@ describe("嵌套调用", () => {
 		const nested = container.querySelectorAll(".pw-nested");
 		// 两层：c1 的子调用，以及 c1/2 的子调用
 		expect(nested).toHaveLength(2);
-		expect(nested[0].textContent).toContain("src/nested-read.ts");
-		expect(nested[0].textContent).toContain("src/nested-edit.ts");
-		expect(nested[1].textContent).toContain("src/deeper.ts");
+		// 文件行只显示文件名（带文件类型图标），完整路径留在悬停提示里
+		expect(nested[0].textContent).toContain("nested-read.ts");
+		expect(nested[0].textContent).toContain("nested-edit.ts");
+		expect(nested[1].textContent).toContain("deeper.ts");
+		const chipTitles = (el: Element) => Array.from(el.querySelectorAll(".pw-arg-file")).map((chip) => `${chip.textContent}|${chip.getAttribute("title")}`);
+		// 外层容器的查询会连更深一层的文件行一起带出来
+		expect(chipTitles(nested[0])).toEqual(["nested-read.ts|src/nested-read.ts", "nested-edit.ts|src/nested-edit.ts", "deeper.ts|src/deeper.ts"]);
+		expect(chipTitles(nested[1])).toEqual(["deeper.ts|src/deeper.ts"]);
 		expect(nested[0].contains(nested[1])).toBe(true);
 	});
 
@@ -140,13 +145,14 @@ describe("模型主动读取 SKILL.md 的 [skill] 步骤渲染", () => {
 		expect(skillName?.textContent).toBe("plan-review");
 		expect(skillName?.getAttribute("title")).toBe("C:/Users/demo/.agents/skills/plan-review/SKILL.md");
 
-		// 普通 read 被折进阶段汇总，点开后可见具体读取文件
-		const phaseSummary = container.querySelector(".pw-summary")!;
-		expect(phaseSummary.textContent).toContain("读了 1 个文件");
-		fireEvent.click(phaseSummary);
-		const readStep = container.querySelector('.pw-phase-body .pw-step[data-kind="read"]');
-		expect(readStep?.textContent).toContain("src/app.ts");
-		expect(readStep?.querySelector(".pw-arg-file")).not.toBeNull();
+		// 普通 read 紧跟在 skill 步骤后面：单独一条不包折叠，直接成行。
+		// 回合标题是活动统计，只算这一次普通读取（读 SKILL.md 不计）。
+		expect(turnToggle.textContent).toContain("已查阅 1 项");
+		expect(container.querySelector(".pw-summary")).toBeNull();
+		const readStep = container.querySelector('.pw-turn-body-inner > .pw-step[data-kind="read"]');
+		expect(readStep?.textContent).toContain("已读取");
+		expect(readStep?.textContent).toContain("app.ts");
+		expect(readStep?.querySelector(".pw-arg-file")?.getAttribute("title")).toBe("src/app.ts");
 
 		// 点击可展开 SKILL.md 原始内容
 		const btn = skillStep!.querySelector(".pw-line-interactive")!;

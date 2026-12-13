@@ -22,7 +22,8 @@ describe("stopped tools and model generation time", () => {
 		const ask = { role: "assistant", id: "ask", content: [{ type: "thinking", thinking: "Choose a format" }, { type: "toolCall", id: "q", name: "ask_user_question", arguments: { questions: [{ question: "Which format?", options: [{ label: "short" }] }] } }], stopReason: "toolUse", timestamp: 1000, durationMs: 4000 } as WebMessage;
 		const answer = { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop", timestamp: 60_000 } as WebMessage;
 		const { container } = render(<ChatWindow messages={[user, ask, answer]} tools={{ q: { name: "ask_user_question", args: {}, state: "done", result: "short", startedAt: 5000, endedAt: 60_000 } }} />);
-		expect(screen.queryByRole("button", { name: "思考了 4s" })).toBeNull();
+		// No countable tool activity (ask_user_question is neither inspect / run / change), so the header keeps the duration
+		expect(screen.queryByRole("button", { name: /^思考\s*持续 4s$/ })).toBeNull();
 		const turnToggle = screen.getByRole("button", { name: "用时 1m 0s" });
 		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
 		const process = container.querySelector(".pw-turn-body")!;
@@ -34,21 +35,22 @@ describe("stopped tools and model generation time", () => {
 		expect(process.getAttribute("data-collapsed")).toBeNull();
 		expect(process.hasAttribute("aria-hidden")).toBe(false);
 		expect(process.hasAttribute("inert")).toBe(false);
-		expect(screen.getByRole("button", { name: "思考了 4s" })).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "思考了 59s" })).toBeNull();
+		// The single thinking block is timed by its own message: 4s, not the minute spent waiting for the answer
+		expect(screen.getByRole("button", { name: /^思考\s*持续 4s$/ })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /^思考\s*持续 59s$/ })).toBeNull();
 		fireEvent.click(turnToggle);
 		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
 		expect(process.getAttribute("data-collapsed")).toBe("true");
 		expect(process.getAttribute("aria-hidden")).toBe("true");
 		expect(process.hasAttribute("inert")).toBe(true);
-		expect(screen.queryByRole("button", { name: "思考了 4s" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^思考\s*持续 4s$/ })).toBeNull();
 
-		// Model generation span excludes time waiting for ask_user_question in non-turn-wrapped process blocks
+		// A lone thinking block is not wrapped into a group any more: it renders in place (the row checked above)
 		const items: ProcessItem[] = [
 			{ kind: "think", key: "1-0", msgIndex: 1, text: "Choose a format", live: false },
 			{ kind: "tool", key: "1-1", msgIndex: 1, call: { type: "toolCall", id: "q", name: "ask_user_question", arguments: {} }, state: { name: "ask_user_question", args: {}, state: "done", result: "short", startedAt: 5000, endedAt: 60_000 } },
 		];
 		const blocks = buildProcessBlocks(items, (a, b) => (a === 1 && b === 1 ? 4000 : 59_000), { turnLive: false });
-		expect(blocks[0]).toMatchObject({ kind: "run", durationMs: 4000 });
+		expect(blocks.map((b) => (b.kind === "item" ? b.item.kind : "run"))).toEqual(["think", "tool"]);
 	});
 });
