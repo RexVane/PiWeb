@@ -162,7 +162,6 @@ export function AppShell() {
 		sessionsLoadingMore,
 		archivedSessions,
 		archivedSessionPaths,
-		archivedAt,
 		pinnedSessionPaths,
 		currentId,
 		currentPath,
@@ -1109,6 +1108,12 @@ export function AppShell() {
 		// 关闭时刷新全局模型目录，否则输入卡/新会话页的模型菜单停留在旧目录。
 		void refreshModels();
 	}, [refreshModels]);
+	const openSessionFromSettings = useCallback((path: string) => {
+		closeSettings();
+		openSessionAndCloseMobileNav(path);
+	}, [closeSettings, openSessionAndCloseMobileNav]);
+	const closeSelected = useCallback(() => setSelected(null), []);
+	const closeDrawer = useCallback(() => toggleDrawer(false), [toggleDrawer]);
 	// 打开面板时落在最新轮:useGrowth 活在 AppShell 里、不随抽屉卸载,state 不会自己回到最新,
 	// 所以每次进入项目入口(或换了工作区)都显式选一次最新轮，并重置目录展开。
 	// 新轮次出现时不再自动跳——用户打开面板后停在哪一轮就是哪一轮。
@@ -1406,14 +1411,14 @@ export function AppShell() {
 			className={`${shellStyles.rightColumn} flex min-h-0 flex-col overflow-hidden`}
 		>
 			{selected ? (
-				<TrajInspector entry={selected} onClose={() => setSelected(null)} contextLookup={contextLookup} />
+				<TrajInspector entry={selected} onClose={closeSelected} contextLookup={contextLookup} />
 			) : (
 				<DrawerPanel
 					cwd={panelCwd}
 					sessionPath={currentPath ?? ""}
 					section={drawerSection}
 					onSectionChange={chooseDrawerSection}
-					onClose={() => toggleDrawer(false)}
+					onClose={closeDrawer}
 					growth={growth}
 					workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
 					hasSession={Boolean(currentPath)}
@@ -1458,7 +1463,6 @@ export function AppShell() {
 					onRetrySessionList={retrySessionList}
 					archivedSessions={archivedSessions}
 					archivedPaths={archivedSessionPaths}
-					archivedAt={archivedAt}
 					pinnedPaths={pinnedSessionPaths}
 					addedWorkspaces={addedWorkspaces}
 					removedWorkspaces={removedWorkspaces}
@@ -1764,10 +1768,7 @@ export function AppShell() {
 					initialSection={settingsSection}
 					activeProviderId={(currentPath ? snapshot?.model?.provider : undefined) ?? heroChoice?.provider}
 					onModelsChanged={refreshModelConfiguration}
-					onOpenSession={(path) => {
-						closeSettings();
-						openSessionAndCloseMobileNav(path);
-					}}
+					onOpenSession={openSessionFromSettings}
 					onClose={closeSettings}
 				/>
 			)}

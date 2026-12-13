@@ -443,6 +443,21 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 		}
 	}, []);
 
+	const fetchXaiUsageManual = useCallback(() => {
+		void fetchUsage(true);
+	}, [fetchUsage]);
+	const providerUsageRefreshers = useRef(new Map<string, () => void>());
+	const getProviderUsageRefresher = useCallback((providerId: string) => {
+		let cb = providerUsageRefreshers.current.get(providerId);
+		if (!cb) {
+			cb = () => {
+				void fetchProviderUsage(providerId, true);
+			};
+			providerUsageRefreshers.current.set(providerId, cb);
+		}
+		return cb;
+	}, [fetchProviderUsage]);
+
 	// 这些端点都是只读探测、不消耗额度：进页面先各取一次；之后每 60 秒自动刷新一次，切回页面时也补一次。
 	// 自动刷新必须带 force：不跳过服务端 5 分钟缓存的话，拿到的永远是同一份旧数据，看起来就像没自动刷新。
 	// 连续切标签页/开关弹窗时 45 秒内不重复探测。xAI 那条会发一次可能计费的请求，仍然只手动触发。
@@ -458,6 +473,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			void fetchProviderUsage(p.id, false);
 		}
 		const refresh = () => {
+			if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
 			const now = Date.now();
 			for (const p of eligible) {
 				if (now - (usageFetchAt.current.get(p.id) ?? 0) < USAGE_AUTO_REFRESH_MIN_GAP_MS) continue;
@@ -476,8 +492,21 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	// 倒计时与「几分钟前更新」需要一个会走的时钟：60 秒一跳，够准也不会让设置页频繁重绘
 	const [nowTick, setNowTick] = useState(() => Date.now());
 	useEffect(() => {
-		const timer = setInterval(() => setNowTick(Date.now()), 60_000);
-		return () => clearInterval(timer);
+		const syncTick = () => {
+			if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+				setNowTick(Date.now());
+			}
+		};
+		const timer = setInterval(syncTick, 60_000);
+		if (typeof document !== "undefined") {
+			document.addEventListener("visibilitychange", syncTick);
+		}
+		return () => {
+			clearInterval(timer);
+			if (typeof document !== "undefined") {
+				document.removeEventListener("visibilitychange", syncTick);
+			}
+		};
 	}, []);
 
 	const notify = (ok: boolean, msg?: string) => {
@@ -851,7 +880,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 										failed={usageError}
 										nowTick={nowTick}
 										isActiveProvider={activeProviderId === "xai"}
-										onRefresh={() => void fetchUsage(true)}
+										onRefresh={fetchXaiUsageManual}
 									/>
 								</div>
 							)}
@@ -865,7 +894,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 										failed={usageFailedIds[p.id]}
 										nowTick={nowTick}
 										isActiveProvider={activeProviderId === p.id}
-										onRefresh={() => void fetchProviderUsage(p.id, true)}
+										onRefresh={getProviderUsageRefresher(p.id)}
 									/>
 								</div>
 							)}

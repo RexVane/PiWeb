@@ -250,7 +250,7 @@ export function TrajectoryView({ entries, selected, onSelect }: {
  */
 type ContextLookup = (path: string) => string | undefined;
 
-export function TrajInspector({ entry, onClose, contextLookup }: { entry: TrajEntry; onClose: () => void; contextLookup?: ContextLookup }) {
+export const TrajInspector = memo(function TrajInspector({ entry, onClose, contextLookup }: { entry: TrajEntry; onClose: () => void; contextLookup?: ContextLookup }) {
 	const { t } = useI18n();
 	const [tab, setTab] = useState<DetailTab>("summary");
 	const kind = entry.toolName || KIND_NAME[entry.kind];
@@ -296,7 +296,7 @@ export function TrajInspector({ entry, onClose, contextLookup }: { entry: TrajEn
 			</div>
 		</div>
 	);
-}
+});
 
 function InspectorPayload({ title, value, empty, mono = false }: { title: string; value: string; empty?: string; mono?: boolean }) {
 	return <section className={styles.payloadSection}><h3>{title}</h3><pre data-mono={mono || undefined}>{value || empty || "—"}</pre></section>;

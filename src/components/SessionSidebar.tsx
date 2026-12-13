@@ -134,8 +134,6 @@ function SessionSidebarImpl({
 	archivedSessions?: SessionListItem[];
 	/** 原始归档路径（含被豁免的当前会话：dsh 合同下主列表可见但菜单显示取消归档） */
 	archivedPaths?: string[];
-	/** 服务端返回的归档起算时间，已包含归档后的文件更新。 */
-	archivedAt?: Record<string, number>;
 	/** 置顶会话路径列表 */
 	pinnedPaths?: string[];
 	addedWorkspaces: string[];
@@ -280,6 +278,8 @@ function SessionSidebarImpl({
 	// Windows 上盘符大小写、分隔符、尾斜杠都可能不同
 	const currentKey = currentPath ? normPath(currentPath) : "";
 	const currentCwd = currentKey ? sessions.find((s) => normPath(s.path) === currentKey)?.cwd : undefined;
+	const archivedPathSet = useMemo(() => new Set(archivedPaths.map(normPath)), [archivedPaths]);
+	const pinnedPathSet = useMemo(() => new Set(pinnedPaths.map(normPath)), [pinnedPaths]);
 
 	useEffect(() => {
 		if (!viewMenu && !rowMenu && !sessionMenu) return;
@@ -507,19 +507,21 @@ function SessionSidebarImpl({
 		);
 	}
 
+	const renderNow = Math.max(timeNow, Date.now());
 	const sessionRow = (s: SessionListItem, indented: boolean, archived = false) => {
-		const selected = activeView === "chat" && !!currentKey && normPath(s.path) === currentKey;
+		const rowKey = normPath(s.path);
+		const selected = activeView === "chat" && !!currentKey && rowKey === currentKey;
 		// dsh 合同：被归档的当前会话仍显示在主列表，菜单按真实归档态切换
-		const reallyArchived = archived || archivedPaths.some((p) => normPath(p) === normPath(s.path));
-		const pinned = !reallyArchived && pinnedPaths.some((p) => normPath(p) === normPath(s.path));
+		const reallyArchived = archived || archivedPathSet.has(rowKey);
+		const pinned = !reallyArchived && pinnedPathSet.has(rowKey);
 		// 归档列表内不再显示「已归档 X 天」，搜索或主列表里遇到已归档会话仅标「已归档」。
 		const rightTag = reallyArchived
 			? (archived ? null : { label: t.archivedSessions, title: t.archivedSessions })
 			: (() => {
 				const timestamp = Date.parse(s.modified);
 				const knownTime = Number.isFinite(timestamp);
-				const elapsed = knownTime ? relTime(timestamp, lang, Math.max(timeNow, Date.now())) : "";
-				const justNow = knownTime && Math.max(timeNow, Date.now()) - timestamp < 60_000;
+				const elapsed = knownTime ? relTime(timestamp, lang, renderNow) : "";
+				const justNow = knownTime && renderNow - timestamp < 60_000;
 				const label = !knownTime ? t.sessionUpdateTimeUnknown : justNow ? t.sessionJustUpdated : t.sessionUpdatedAgo.replace("{time}", elapsed);
 				const title = knownTime
 					? t.sessionUpdateTime.replace("{time}", new Date(timestamp).toLocaleString(htmlLangOf(lang)))

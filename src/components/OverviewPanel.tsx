@@ -1,7 +1,7 @@
 "use client";
 
 import { clientFetch as fetch } from "@/lib/client-fetch";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { GitDiffOpenTarget } from "@/lib/types";
 import {
 	IconAlertCircle14,
@@ -151,7 +151,7 @@ export interface OverviewPanelProps {
 const EMPTY_MESSAGES: WebMessage[] = [];
 const EMPTY_TOOLS: Record<string, OverviewToolSnapshot> = {};
 
-export function OverviewPanel({
+export const OverviewPanel = memo(function OverviewPanel({
 	cwd,
 	workspaceName,
 	hasSession,
@@ -876,4 +876,4 @@ export function OverviewPanel({
 			</div>
 		</div>
 	);
-}
+});

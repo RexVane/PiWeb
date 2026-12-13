@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { memo, useId, useRef } from "react";
 
 /**
  * 右侧抽屉:顶部一列入口(可点选),下面渲染所选入口的内容。
@@ -22,7 +22,7 @@ import type { TreeNode } from "@/lib/growth-tree";
 /** 抽屉入口：项目 → 会话导入 → 终端。 */
 export type DrawerSection = "project" | "import" | "terminal";
 
-export function DrawerPanel({
+export const DrawerPanel = memo(function DrawerPanel({
 	cwd,
 	sessionPath = "",
 	section,
@@ -150,4 +150,4 @@ export function DrawerPanel({
 			</div>
 		</div>
 	);
-}
+});

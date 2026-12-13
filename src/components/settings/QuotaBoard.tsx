@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/i18n";
 import { safeLocalStorage } from "@/lib/browser-storage";
 import type { Lang } from "@/lib/lang";
@@ -95,27 +95,78 @@ function detectLightTheme(): boolean {
 	return false;
 }
 
-function useLightSurface(): boolean {
-	const [isLight, setIsLight] = useState<boolean>(detectLightTheme);
-	useEffect(() => {
-		if (typeof document === "undefined") return;
-		const sync = () => setIsLight(detectLightTheme());
-		sync();
-		const observer = new MutationObserver(sync);
-		observer.observe(document.documentElement, {
+let lightThemeListeners: Set<() => void> | null = null;
+let lightThemeObserver: MutationObserver | null = null;
+let lightThemeMedia: MediaQueryList | null = null;
+let lightThemeNotify: (() => void) | null = null;
+let lightThemeCached: boolean | null = null;
+
+function getLightThemeSnapshot(): boolean {
+	if (lightThemeCached === null) lightThemeCached = detectLightTheme();
+	return lightThemeCached;
+}
+
+function subscribeLightTheme(onStoreChange: () => void): () => void {
+	if (typeof document === "undefined") return () => {};
+	if (!lightThemeListeners) lightThemeListeners = new Set();
+	lightThemeListeners.add(onStoreChange);
+	if (lightThemeListeners.size === 1) {
+		const notify = () => {
+			const next = detectLightTheme();
+			if (next === lightThemeCached) return;
+			lightThemeCached = next;
+			lightThemeListeners?.forEach((fn) => fn());
+		};
+		lightThemeNotify = notify;
+		lightThemeCached = detectLightTheme();
+		lightThemeObserver = new MutationObserver(notify);
+		lightThemeObserver.observe(document.documentElement, {
 			attributes: true,
 			attributeFilter: ["data-ds-light-theme", "data-ds-dark-theme", "data-pebrel-theme"],
 		});
-		const media = typeof window !== "undefined" && typeof window.matchMedia === "function"
+		lightThemeMedia = typeof window !== "undefined" && typeof window.matchMedia === "function"
 			? window.matchMedia("(prefers-color-scheme: dark)")
 			: null;
-		media?.addEventListener?.("change", sync);
-		return () => {
-			observer.disconnect();
-			media?.removeEventListener?.("change", sync);
-		};
-	}, []);
-	return isLight;
+		lightThemeMedia?.addEventListener?.("change", notify);
+	}
+	return () => {
+		lightThemeListeners?.delete(onStoreChange);
+		if (lightThemeListeners && lightThemeListeners.size === 0) {
+			lightThemeObserver?.disconnect();
+			lightThemeObserver = null;
+			if (lightThemeNotify) lightThemeMedia?.removeEventListener?.("change", lightThemeNotify);
+			lightThemeMedia = null;
+			lightThemeNotify = null;
+			lightThemeCached = null;
+		}
+	};
+}
+
+function useLightSurface(): boolean {
+	return useSyncExternalStore(subscribeLightTheme, getLightThemeSnapshot, () => false);
+}
+
+let quotaClockListeners: Set<(nowMs: number) => void> | null = null;
+let quotaClockTimer: ReturnType<typeof setInterval> | null = null;
+
+function subscribeQuotaClock(onTick: (nowMs: number) => void): () => void {
+	if (!quotaClockListeners) quotaClockListeners = new Set();
+	quotaClockListeners.add(onTick);
+	if (quotaClockListeners.size === 1) {
+		quotaClockTimer = setInterval(() => {
+			if (typeof document === "undefined" || document.visibilityState === "visible") {
+				const now = Date.now();
+				quotaClockListeners?.forEach((fn) => fn(now));
+			}
+		}, 1000);
+	}
+	return () => {
+		quotaClockListeners?.delete(onTick);
+		if (quotaClockListeners && quotaClockListeners.size === 0 && quotaClockTimer !== null) {
+			clearInterval(quotaClockTimer);
+			quotaClockTimer = null;
+		}
+	};
 }
 
 function titleCase(value: string): string {
@@ -182,7 +233,6 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
 function MiniRing({ pct, colorHex }: { pct: number; colorHex: string }) {
 	const clamped = clampNumber(pct, 0, 100);
 	const isZero = clamped <= 0.01;
-	const stroke = isZero ? colorHex : colorHex;
 	const offset = isZero ? QUOTA_MINI_C * 0.96 : QUOTA_MINI_C * (1 - clamped / 100);
 	return (
 		<svg className={styles.miniRing} viewBox="0 0 18 18" aria-hidden="true">
@@ -195,7 +245,7 @@ function MiniRing({ pct, colorHex }: { pct: number; colorHex: string }) {
 				transform="rotate(-90 9 9)"
 				strokeDasharray={QUOTA_MINI_C.toFixed(3)}
 				strokeDashoffset={offset.toFixed(3)}
-				style={{ stroke: isZero ? RED_ALERT_HEX : stroke }}
+				style={{ stroke: isZero ? RED_ALERT_HEX : colorHex }}
 			/>
 		</svg>
 	);
@@ -481,7 +531,7 @@ export interface QuotaBoardProps {
 	onRefresh: () => void;
 }
 
-export function QuotaBoard({
+export const QuotaBoard = memo(function QuotaBoard({
 	providerId,
 	usage,
 	busy,
@@ -506,12 +556,7 @@ export function QuotaBoard({
 
 	useEffect(() => {
 		if (!hasCountdownDials) return;
-		const timer = setInterval(() => {
-			if (typeof document === "undefined" || document.visibilityState === "visible") {
-				setLiveNowMs(Date.now());
-			}
-		}, 1000);
-		return () => clearInterval(timer);
+		return subscribeQuotaClock(setLiveNowMs);
 	}, [hasCountdownDials]);
 
 	useEffect(() => {
@@ -1240,4 +1285,4 @@ export function QuotaBoard({
 			{xai && renderXaiRows(xai)}
 		</div>
 	);
-}
+});

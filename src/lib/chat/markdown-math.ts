@@ -14,9 +14,18 @@ function countCharRun(text: string, start: number, ch: string): number {
 }
 
 function isParagraphBreakAt(text: string, index: number): boolean {
-	if (text[index] !== "\r" && text[index] !== "\n") return false;
-	const slice = text.slice(index);
-	return /^\r?\n[ \t]*\r?\n/.test(slice);
+	let pos = index;
+	if (text[pos] === "\r") {
+		if (text[pos + 1] !== "\n") return false;
+		pos += 2;
+	} else if (text[pos] === "\n") {
+		pos += 1;
+	} else {
+		return false;
+	}
+	while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos++;
+	if (text[pos] === "\r") return text[pos + 1] === "\n";
+	return text[pos] === "\n";
 }
 
 /** 从开反引号起查找同长度闭合反引号；未闭合返回 -1。 */
@@ -116,7 +125,8 @@ function formatDisplayBody(rawInner: string, contPrefix: string, quotePrefix: st
 }
 
 function emitDisplayMathBlock(
-	out: string,
+	hasPriorContent: boolean,
+	endsWithNewline: boolean,
 	text: string,
 	openIdx: number,
 	closeEndIdx: number,
@@ -139,7 +149,7 @@ function emitDisplayMathBlock(
 	}
 
 	const contPrefix = standalone ? before.replace(/\r$/, "") : quotePrefix;
-	const needLeadingNewline = out.length > 0 && !out.endsWith("\n") && !standalone;
+	const needLeadingNewline = hasPriorContent && !endsWithNewline && !standalone;
 	const body = formatDisplayBody(rawInner, contPrefix, quotePrefix);
 	const needTrailingNewline = closeEndIdx < text.length && after.trim() !== "";
 	let nextIndex = closeEndIdx;
@@ -154,8 +164,30 @@ function emitDisplayMathBlock(
 }
 
 function transformProseMath(text: string): string {
-	let out = "";
+	if (!text.includes("$") && !text.includes("\\(") && !text.includes("\\[")) {
+		return text;
+	}
+
+	const chunks: string[] = [];
+	let lastCopy = 0;
 	let i = 0;
+
+	const replaceSlice = (from: number, to: number, replacement: string) => {
+		if (from > lastCopy) chunks.push(text.slice(lastCopy, from));
+		if (replacement) chunks.push(replacement);
+		lastCopy = to;
+	};
+
+	const priorOutputState = (at: number): { hasPrior: boolean; endsWithNl: boolean } => {
+		if (at > lastCopy) {
+			return { hasPrior: true, endsWithNl: text[at - 1] === "\n" };
+		}
+		if (chunks.length > 0) {
+			const tail = chunks[chunks.length - 1]!;
+			return { hasPrior: true, endsWithNl: tail[tail.length - 1] === "\n" };
+		}
+		return { hasPrior: false, endsWithNl: false };
+	};
 
 	while (i < text.length) {
 		const ch = text[i];
@@ -164,13 +196,7 @@ function transformProseMath(text: string): string {
 		if (ch === "`") {
 			const ticks = countCharRun(text, i, "`");
 			const close = findCodeSpanClose(text, i, ticks);
-			if (close !== -1) {
-				out += text.slice(i, close + ticks);
-				i = close + ticks;
-			} else {
-				out += "`".repeat(ticks);
-				i += ticks;
-			}
+			i = close !== -1 ? close + ticks : i + ticks;
 			continue;
 		}
 
@@ -184,7 +210,7 @@ function transformProseMath(text: string): string {
 					const inner = text.slice(i + 2, close).trim();
 					if (inner && !/^\$|\$$/.test(inner) && !inner.includes("$$")) {
 						// 使用内联 $$...$$ 可安全承载空格与数字开头公式，避免被单 $ 规则误伤；压平换行以保证不会触发块级 mathFlow
-						out += `$$${inner.replace(/\r?\n/g, " ")}$$`;
+						replaceSlice(i, close + 2, `$$${inner.replace(/\r?\n/g, " ")}$$`);
 						i = close + 2;
 						continue;
 					}
@@ -192,16 +218,16 @@ function transformProseMath(text: string): string {
 			} else if (next === "[") {
 				const close = findEscapedClose(text, i + 2, "]");
 				if (close !== -1) {
-					const emitted = emitDisplayMathBlock(out, text, i, close + 2, text.slice(i + 2, close), true);
+					const prior = priorOutputState(i);
+					const emitted = emitDisplayMathBlock(prior.hasPrior, prior.endsWithNl, text, i, close + 2, text.slice(i + 2, close), true);
 					if (emitted) {
-						out += emitted.chunk;
+						replaceSlice(i, emitted.nextIndex, emitted.chunk);
 						i = emitted.nextIndex;
 						continue;
 					}
 				}
 			}
 
-			out += text.slice(i, i + 2);
 			i += 2;
 			continue;
 		}
@@ -211,19 +237,19 @@ function transformProseMath(text: string): string {
 			const run = countCharRun(text, i, "$");
 			const close = findClosingDollarRun(text, i + run, run);
 			if (close === -1) {
-				out += "\\$".repeat(run);
+				replaceSlice(i, i + run, "\\$".repeat(run));
 				i += run;
 				continue;
 			}
 			if (run === 2) {
-				const emitted = emitDisplayMathBlock(out, text, i, close + run, text.slice(i + run, close), false);
+				const prior = priorOutputState(i);
+				const emitted = emitDisplayMathBlock(prior.hasPrior, prior.endsWithNl, text, i, close + run, text.slice(i + run, close), false);
 				if (emitted) {
-					out += emitted.chunk;
+					replaceSlice(i, emitted.nextIndex, emitted.chunk);
 					i = emitted.nextIndex;
 					continue;
 				}
 			}
-			out += text.slice(i, close + run);
 			i = close + run;
 			continue;
 		}
@@ -232,7 +258,6 @@ function transformProseMath(text: string): string {
 		if (ch === "$") {
 			const close = findClosingDollarRun(text, i + 1, 1);
 			if (close === -1) {
-				out += "$";
 				i += 1;
 				continue;
 			}
@@ -242,20 +267,20 @@ function transformProseMath(text: string): string {
 			const badOpen = (prev !== "" && /[A-Za-z0-9]/.test(prev)) || inner.length === 0 || /^\s/.test(inner);
 			const badClose = /\s$/.test(inner) || (afterClose !== "" && /\d/.test(afterClose));
 			if (badOpen || badClose) {
-				out += "\\$";
+				replaceSlice(i, i + 1, "\\$");
 				i += 1;
 				continue;
 			}
-			out += text.slice(i, close + 1);
 			i = close + 1;
 			continue;
 		}
 
-		out += ch;
 		i++;
 	}
 
-	return out;
+	if (chunks.length === 0) return text;
+	if (lastCopy < text.length) chunks.push(text.slice(lastCopy));
+	return chunks.join("");
 }
 
 /** 在单行正文里追踪成对或未闭合的 `$$` 数学围栏状态，避免流式在公式内空行处切段。 */
@@ -291,14 +316,14 @@ export function preprocessMarkdownMath(markdown: string): string {
 	}
 
 	const parts = markdown.split(/(\r?\n)/);
-	let result = "";
-	let proseBuf = "";
-	let fence: { char: "`" | "~"; len: number } | null = null;
+	const resultParts: string[] = [];
+	const proseParts: string[] = [];
+	let fenceCloseRe: RegExp | null = null;
 
 	const flushProse = () => {
-		if (proseBuf) {
-			result += transformProseMath(proseBuf);
-			proseBuf = "";
+		if (proseParts.length > 0) {
+			resultParts.push(transformProseMath(proseParts.join("")));
+			proseParts.length = 0;
 		}
 	};
 
@@ -306,10 +331,9 @@ export function preprocessMarkdownMath(markdown: string): string {
 		const line = parts[i] ?? "";
 		const eol = parts[i + 1] ?? "";
 
-		if (fence) {
-			result += line + eol;
-			const closeRe = new RegExp(`^[ \\t]*(?:>[ \\t]?)*${fence.char}{${fence.len},}[ \\t]*$`);
-			if (closeRe.test(line)) fence = null;
+		if (fenceCloseRe) {
+			resultParts.push(line, eol);
+			if (fenceCloseRe.test(line)) fenceCloseRe = null;
 			continue;
 		}
 
@@ -320,15 +344,15 @@ export function preprocessMarkdownMath(markdown: string): string {
 			const char = seq[0] as "`" | "~";
 			if (char !== "`" || !info.includes("`")) {
 				flushProse();
-				fence = { char, len: seq.length };
-				result += line + eol;
+				fenceCloseRe = new RegExp(`^[ \\t]*(?:>[ \\t]?)*${char}{${seq.length},}[ \\t]*$`);
+				resultParts.push(line, eol);
 				continue;
 			}
 		}
 
-		proseBuf += line + eol;
+		proseParts.push(line, eol);
 	}
 
 	flushProse();
-	return result;
+	return resultParts.join("");
 }

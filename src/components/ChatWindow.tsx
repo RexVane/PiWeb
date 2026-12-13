@@ -2127,7 +2127,27 @@ function liteAnswerBlocks(text: string): ReactNode[] {
  * DOM 骨架和完整渲染对齐：用户消息带 data-role="user" / data-message-id（跳转定位），
  * 只有最终回答带 data-role="assistant"（大纲只从这里取标题），过程只出一行摘要。
  */
-function TurnLite({ turn, messages }: { turn: Turn; messages: WebMessage[] }) {
+function turnLitePropsEqual(prev: { turn: Turn; messages: WebMessage[] }, next: { turn: Turn; messages: WebMessage[] }): boolean {
+	if (prev.turn.key !== next.turn.key || prev.turn.userIndex !== next.turn.userIndex) return false;
+	if (prev.turn.assistantIndexes.length !== next.turn.assistantIndexes.length) return false;
+	for (let i = 0; i < prev.turn.assistantIndexes.length; i += 1) {
+		if (prev.turn.assistantIndexes[i] !== next.turn.assistantIndexes[i]) return false;
+	}
+	if (prev.turn.extraIndexes.length !== next.turn.extraIndexes.length) return false;
+	for (let i = 0; i < prev.turn.extraIndexes.length; i += 1) {
+		if (prev.turn.extraIndexes[i] !== next.turn.extraIndexes[i]) return false;
+	}
+	if (prev.turn.userIndex >= 0 && prev.messages[prev.turn.userIndex] !== next.messages[next.turn.userIndex]) return false;
+	for (const k of prev.turn.assistantIndexes) {
+		if (prev.messages[k] !== next.messages[k]) return false;
+	}
+	for (const k of prev.turn.extraIndexes) {
+		if (prev.messages[k] !== next.messages[k]) return false;
+	}
+	return true;
+}
+
+const TurnLite = memo(function TurnLiteView({ turn, messages }: { turn: Turn; messages: WebMessage[] }) {
 	const { t } = useI18n();
 	const user = turn.userIndex >= 0 ? messages[turn.userIndex] : undefined;
 	const lastIdx = turn.assistantIndexes[turn.assistantIndexes.length - 1];
@@ -2202,9 +2222,9 @@ function TurnLite({ turn, messages }: { turn: Turn; messages: WebMessage[] }) {
 			})}
 		</>
 	);
-}
+}, turnLitePropsEqual);
 
-function CompactionRow({ message }: { message?: WebMessage }) {
+const CompactionRow = memo(function CompactionRow({ message }: { message?: WebMessage }) {
 	const { t } = useI18n();
 	return (
 		<div
@@ -2222,9 +2242,9 @@ function CompactionRow({ message }: { message?: WebMessage }) {
 			)}
 		</div>
 	);
-}
+});
 
-function ModelChangeRow({ message }: { message: WebMessage }) {
+const ModelChangeRow = memo(function ModelChangeRow({ message }: { message: WebMessage }) {
 	const { t } = useI18n();
 	if (!message.modelChange) return null;
 	const { from, to } = message.modelChange;
@@ -2244,9 +2264,9 @@ function ModelChangeRow({ message }: { message: WebMessage }) {
 			{rule}
 		</div>
 	);
-}
+});
 
-function BranchSummaryCard({ message }: { message: WebMessage }) {
+const BranchSummaryCard = memo(function BranchSummaryCard({ message }: { message: WebMessage }) {
 	const { t } = useI18n();
 	const [open, setOpen] = useState(false);
 	const summary = message.summary?.trim();
@@ -2273,9 +2293,9 @@ function BranchSummaryCard({ message }: { message: WebMessage }) {
 			)}
 		</div>
 	);
-}
+});
 
-export function SessionStatsBar({
+export const SessionStatsBar = memo(function SessionStatsBar({
 	stats,
 }: {
 	stats: WebStats | null;
@@ -2327,7 +2347,7 @@ export function SessionStatsBar({
 			</div>
 		</div>
 	);
-}
+});
 
 type TurnBlockProps = Parameters<typeof TurnBlockView>[0];
 

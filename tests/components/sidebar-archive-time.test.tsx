@@ -33,7 +33,7 @@ describe("sidebar archive display", () => {
 	it("omits the sidebar archived drawer in favor of Settings while keeping update age on regular sessions", () => {
 		const archived = item("/sessions/archive.jsonl", "archived history", NOW - 45 * DAY);
 		const ordinary = item("/sessions/ordinary.jsonl", "ordinary history");
-		const props = { ...shared(), sessions: [ordinary], archivedSessions: [archived], archivedPaths: [archived.path], archivedAt: { [archived.path]: NOW - 3 * DAY } };
+		const props = { ...shared(), sessions: [ordinary], archivedSessions: [archived], archivedPaths: [archived.path] };
 		const view = render(<SessionSidebar {...props} />);
 		expect(screen.queryByRole("button", { name: /^已归档/ })).toBeNull();
 		expect(screen.queryByText("archived history")).toBeNull();
@@ -51,7 +51,6 @@ describe("sidebar archive display", () => {
 				{...shared()}
 				sessions={[archived]}
 				archivedPaths={[archived.path]}
-				archivedAt={{ [archived.path]: NOW - 4 * DAY }}
 				onSearchQuery={vi.fn()}
 			/>,
 		);
@@ -69,7 +68,6 @@ describe("sidebar archive display", () => {
 					sessions={[archived]}
 					currentPath={archived.path}
 					archivedPaths={[archived.path]}
-					archivedAt={{ [archived.path]: NOW - 2 * DAY }}
 				/>
 			</I18nProvider>,
 		);

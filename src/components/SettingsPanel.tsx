@@ -4,21 +4,35 @@
  * 设置弹窗（对齐 dsh SettingsRoot）：居中模态、左导航 + 右侧行式内容。
  * 四节：General / Models / 远程连接 / 归档管理。
  */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconArchiveOutline20, IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
-import { RemoteSection } from "@/components/RemoteSection";
 import { useI18n } from "@/i18n";
 import { useDialog } from "@/hooks/useDialog";
-import { ArchiveSection } from "./settings/ArchiveSection";
 import { GeneralSection } from "./settings/GeneralSection";
-import { ModelsSection } from "./settings/ModelsSection";
+
+function SettingsSectionLoading() {
+	const { t } = useI18n();
+	return (
+		<div className="flex min-h-[160px] items-center justify-center p-6" role="status" aria-label={t.panelLoading}>
+			<span
+				className="piweb-spin"
+				style={{ width: 16, height: 16, borderRadius: "50%", border: "2px solid var(--dsw-border-l3)", borderTopColor: "var(--dsw-accent)", display: "inline-block" }}
+			/>
+		</div>
+	);
+}
+
+const ModelsSection = dynamic(() => import("./settings/ModelsSection").then((m) => m.ModelsSection), { ssr: false, loading: SettingsSectionLoading });
+const RemoteSection = dynamic(() => import("@/components/RemoteSection").then((m) => m.RemoteSection), { ssr: false, loading: SettingsSectionLoading });
+const ArchiveSection = dynamic(() => import("./settings/ArchiveSection").then((m) => m.ArchiveSection), { ssr: false, loading: SettingsSectionLoading });
 
 export { SelectOption } from "./settings/SharedControls";
 
 type Section = "general" | "models" | "remote" | "archive";
 export type SettingsSection = Section;
 
-export function SettingsPanel({
+export const SettingsPanel = memo(function SettingsPanel({
 	open,
 	onClose,
 	onModelsChanged,
@@ -136,4 +150,4 @@ export function SettingsPanel({
 			</div>
 		</div>
 	);
-}
+});
