@@ -236,4 +236,42 @@ describe("session-reader listSessions parity", () => {
 		await expect(fs.stat(path.join(tempDir, "agent", "backups"))).rejects.toMatchObject({ code: "ENOENT" });
 		await expect(deleteSession(path.join(dir, "unpersisted.jsonl"))).resolves.toBeUndefined();
 	});
+
+	it("does not cache or persist null when a session file temporarily fails with EACCES", async () => {
+		const dir = path.join(tempDir, "agent", "sessions", "--D--Proj--");
+		await fs.mkdir(dir, { recursive: true });
+		const file = path.join(dir, "transient.jsonl");
+		const line = (o: unknown) => `${JSON.stringify(o)}\n`;
+		await fs.writeFile(file, [
+			line({ type: "session", version: 3, id: "s-transient", timestamp: "2026-09-10T01:00:00.000Z", cwd: "D:\\Proj" }),
+			line({ type: "message", id: "u1", timestamp: "2026-09-10T01:00:01.000Z", message: { role: "user", content: "recovered", timestamp: 1789000000000 } }),
+		].join(""));
+
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const realOpen = fs.open.bind(fs);
+		let denyOnce = true;
+		const openSpy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+			if (denyOnce && String(args[0]) === file) {
+				denyOnce = false;
+				throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+			}
+			return realOpen(...args as Parameters<typeof fs.open>);
+		});
+
+		try {
+			vi.resetModules();
+			const firstLoad = await import("../src/lib/session-reader");
+			expect(await firstLoad.listSessions()).toEqual([]);
+
+			// Permissions restored without touching mtime/size/ino; reloading module or waiting past list TTL must recover the session.
+			vi.resetModules();
+			const reloaded = await import("../src/lib/session-reader");
+			const recovered = await reloaded.listSessions();
+			expect(recovered).toHaveLength(1);
+			expect(recovered[0]).toMatchObject({ path: file, firstMessage: "recovered", messageCount: 1 });
+		} finally {
+			openSpy.mockRestore();
+			warn.mockRestore();
+		}
+	}, 15_000);
 });

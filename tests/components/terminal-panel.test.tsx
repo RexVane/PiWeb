@@ -87,6 +87,12 @@ describe("TerminalPanel", () => {
 	let deleteCalls: string[];
 	let createBodies: Array<{ shellPath?: string }>;
 	let inputCalls: Array<{ id: string; data: string }>;
+	let esInstances: Array<{
+		onopen: (() => void) | null;
+		onmessage: ((e: MessageEvent) => void) | null;
+		listeners: Map<string, Array<(e: Event) => void>>;
+	}>;
+	let snapshotOverride: (() => Promise<{ info: (typeof serverTerminals)[number]; screen: string; sequence: number }>) | null;
 
 	beforeEach(() => {
 		resetTerminalClientState();
@@ -97,13 +103,23 @@ describe("TerminalPanel", () => {
 		deleteCalls = [];
 		createBodies = [];
 		inputCalls = [];
+		esInstances = [];
+		snapshotOverride = null;
 
 		vi.stubGlobal(
 			"EventSource",
 			class {
 				onopen: (() => void) | null = null;
 				onmessage: ((e: MessageEvent) => void) | null = null;
-				addEventListener() {}
+				listeners = new Map<string, Array<(e: Event) => void>>();
+				constructor() {
+					esInstances.push(this);
+				}
+				addEventListener(type: string, cb: (e: Event) => void) {
+					const list = this.listeners.get(type) ?? [];
+					list.push(cb);
+					this.listeners.set(type, list);
+				}
 				close() {}
 			},
 		);
@@ -166,6 +182,19 @@ describe("TerminalPanel", () => {
 					deleteCalls.push(delMatch[1]!);
 					serverTerminals = serverTerminals.filter((item) => item.id !== delMatch[1]);
 					return { ok: true, status: 200, json: async () => ({ success: true, data: { closed: true } }) };
+				}
+				const snapshotMatch = url.match(/\/api\/terminal\/([^/]+)\/snapshot$/);
+				if (snapshotMatch && method === "GET") {
+					if (snapshotOverride) {
+						const data = await snapshotOverride();
+						return { ok: true, status: 200, json: async () => ({ success: true, data }) };
+					}
+					const term = serverTerminals.find((item) => item.id === snapshotMatch[1])!;
+					return {
+						ok: true,
+						status: 200,
+						json: async () => ({ success: true, data: { info: term, screen: `prompt:${term.id}$ `, sequence: 0 } }),
+					};
 				}
 				const inputMatch = url.match(/\/api\/terminal\/([^/]+)\/input$/);
 				if (inputMatch && method === "POST") {
@@ -287,5 +316,45 @@ describe("TerminalPanel", () => {
 		releaseFirst!();
 		await Promise.all([p1, p2, p3]);
 		expect(order).toEqual(["a", "bc"]);
+	});
+
+	it("preserves newer live frames when an older HTTP resync snapshot arrives late", async () => {
+		let resolveSnapshot: ((value: { info: (typeof serverTerminals)[number]; screen: string; sequence: number }) => void) | null = null;
+		snapshotOverride = () =>
+			new Promise((resolve) => {
+				resolveSnapshot = resolve;
+			});
+
+		render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
+		await screen.findByTestId("terminal-tab-term-1");
+		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$ "));
+
+		const es = esInstances[0]!;
+		const sendOutput = (sequence: number, data: string) => {
+			es.onmessage?.(
+				new MessageEvent("message", {
+					data: JSON.stringify({ type: "terminal_output", terminalId: "term-1", sessionPath: "/session-1", sequence, data }),
+				}),
+			);
+		};
+
+		// Advance live stream to seq 1, then trigger resync while HTTP snapshot stays in flight.
+		sendOutput(1, "L1|");
+		expect(xtermMocks.instances[0]!.written.join("")).toBe("prompt:term-1$ L1|");
+
+		for (const cb of es.listeners.get("resync") ?? []) cb(new Event("resync"));
+		await waitFor(() => expect(resolveSnapshot).not.toBeNull());
+
+		// Live frames 2 and 3 arrive before the delayed HTTP snapshot settles.
+		sendOutput(2, "L2|");
+		sendOutput(3, "L3|");
+
+		// Delayed snapshot only contains up to seq 1 (older than live frames 2 and 3).
+		resolveSnapshot!({ info: serverTerminals[0]!, screen: "S1|", sequence: 1 });
+		await waitFor(() => expect(xtermMocks.instances[0]!.written.join("")).toBe("S1|L2|L3|"));
+
+		// Follow-up frame 4 continues seamlessly with no lost output.
+		sendOutput(4, "L4|");
+		expect(xtermMocks.instances[0]!.written.join("")).toBe("S1|L2|L3|L4|");
 	});
 });

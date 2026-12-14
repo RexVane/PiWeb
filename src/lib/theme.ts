@@ -1,21 +1,21 @@
 /**
- * 外观 = 北欧纸墨（Nord & Paper）+ 暮色微光（Dusk & Mist）
+ * 外观 = 素雪晴空（Frost & Sky）+ 北欧纸墨（Nord & Paper）+ 暮色微光（Dusk & Mist）
  *      + 亮暗模式三选一（light / dark / system，见 dsh ui-theme 的 theme-settings.ts）。
  * 两者独立持久化：配色 piweb.pebrelTheme，亮暗 piweb.theme。
- * 未保存或已下线的历史配色自动回落为北欧纸墨。
+ * 未保存或已下线的历史配色自动回落为素雪晴空（浅色）。
  */
 
-export type PebrelTheme = 'nord-paper' | 'dusk-mist';
+export type PebrelTheme = 'frost-sky' | 'nord-paper' | 'dusk-mist';
 
 /** dsh 的 THEME_PREFERENCES：浅色/深色/跟随系统 */
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export const PEBREL_THEME_IDS: PebrelTheme[] = ['nord-paper', 'dusk-mist'];
+export const PEBREL_THEME_IDS: PebrelTheme[] = ['frost-sky', 'nord-paper', 'dusk-mist'];
 
 export const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
 
-export const DEFAULT_PEBREL_THEME: PebrelTheme = 'nord-paper';
-export const DEFAULT_THEME_MODE: ThemeMode = 'dark';
+export const DEFAULT_PEBREL_THEME: PebrelTheme = 'frost-sky';
+export const DEFAULT_THEME_MODE: ThemeMode = 'light';
 
 const THEME_KEY = 'piweb.pebrelTheme';
 const MODE_KEY = 'piweb.theme';
@@ -120,8 +120,9 @@ function syncThemeColorMeta(theme: PebrelTheme, isDark: boolean): void {
 		typeof getComputedStyle === 'function'
 			? getComputedStyle(document.documentElement).getPropertyValue('--dsw-bg-base').trim()
 			: '';
-	const fallbackDark = theme === 'dusk-mist' ? '#141a2e' : '#2e3440';
-	const color = computedBg || (isDark ? fallbackDark : '#fcfbf9');
+	const fallbackDark = theme === 'dusk-mist' ? '#141a2e' : theme === 'frost-sky' ? '#0f1115' : '#2e3440';
+	const fallbackLight = theme === 'frost-sky' ? '#ffffff' : '#fcfbf9';
+	const color = computedBg || (isDark ? fallbackDark : fallbackLight);
 	const metas = document.head.querySelectorAll('meta[name="theme-color"]');
 	if (metas.length > 0) {
 		metas.forEach((meta) => {

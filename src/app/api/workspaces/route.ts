@@ -14,8 +14,10 @@ import {
 	unpinSession,
 } from "@/lib/workspace-store";
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
+import { createVirtualWorkspaceDir } from "@/lib/no-workspace-server";
 import { isLoopbackHostname } from "@/lib/auth";
 import { apiError } from "@/lib/api-error";
+import path from "node:path";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +66,7 @@ export async function POST(req: Request) {
 		const body = (await req.json()) as {
 			action:
 				| "add"
+				| "createVirtual"
 				| "remove"
 				| "pick"
 				| "pickDirectory"
@@ -104,7 +107,22 @@ export async function POST(req: Request) {
 		}
 		if (body.action === "add") {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
-			return mutationResponse(await addWorkspace(await resolveWorkspacePath(body.path)));
+			const resolved = await resolveWorkspacePath(body.path);
+			const added = await addWorkspace(resolved);
+			const customName = body.name?.trim();
+			if (customName && customName !== path.basename(resolved)) {
+				const aliases = await setAlias(resolved, customName);
+				return mutationResponse({ ...added, aliases, path: resolved });
+			}
+			return mutationResponse({ ...added, path: resolved });
+		}
+		if (body.action === "createVirtual") {
+			const customName = body.name?.trim();
+			if (!customName) return json({ success: false, error: "missing name", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			const dir = await createVirtualWorkspaceDir(customName);
+			const added = await addWorkspace(dir);
+			const aliases = await setAlias(dir, customName);
+			return mutationResponse({ ...added, aliases, path: dir });
 		}
 		if (body.action === "remove") {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });

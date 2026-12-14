@@ -193,6 +193,7 @@ export function GeneralSection({
 	};
 
 	const themes: { id: PebrelTheme; label: string; accent: string }[] = [
+		{ id: "frost-sky", label: t.themeFrostSky, accent: "#2C67C5" },
 		{ id: "nord-paper", label: t.themeNordPaper, accent: "#88C0D0" },
 		{ id: "dusk-mist", label: t.themeDuskMist, accent: "#8090B8" },
 	];

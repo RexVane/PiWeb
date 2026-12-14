@@ -10,9 +10,9 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import shellStyles from "./AppShell.module.css";
 import { PiMark } from "@/components/PiMark";
+import { CreateWorkspaceModal, type CreateWorkspaceInput } from "@/components/CreateWorkspaceModal";
 import { ChatInput, EMPTY_CHAT_DRAFT, type ChatDraft, type ChatDraftUpdate, type DraftStore } from "@/components/ChatInput";
 import { ErrorToast } from "@/components/ErrorToast";
-import type { RoundBadge } from "@/components/ChatWindow";
 import { ExtensionDialogHost, ExtensionNotices, ExtensionWidgets } from "@/components/ExtensionUI";
 import { UpdateNotice } from "@/components/update/UpdateNotice";
 import dynamic from "next/dynamic";
@@ -64,12 +64,15 @@ const FileViewer = dynamic(() => import("@/components/FileViewer").then((m) => m
 import {
 	IconCheckOutline14,
 	IconChevronDown14,
+	IconCloseOutline14,
 	IconFolderClose16,
 	IconOverviewOutline16,
 	IconPanelLeftOutline16,
 	IconPanelRightOutline16,
-	IconProjectAddOutline16,
+	IconPlusOutline16,
+	IconSearchOutline16,
 } from "@/components/icons";
+import { isNoWorkspaceSentinel, NO_WORKSPACE_CWD } from "@/lib/no-workspace";
 import { useI18n } from "@/i18n";
 import { usePiWeb } from "@/hooks/usePiWeb";
 import { useGrowth } from "@/hooks/useGrowth";
@@ -100,7 +103,7 @@ type WorkspaceCommands = Pick<WebSnapshot, "skills" | "promptTemplates" | "exten
 const SIDEBAR_MIN = 264;
 const SIDEBAR_MAX = 420;
 const SIDEBAR_DEFAULT = 280;
-const SIDEBAR_COLLAPSED = 56;
+const SIDEBAR_COLLAPSED = 0;
 // 最右一列(网格列,不是浮层):轨迹详情 ⇄ 抽屉共用同一列,所以宽度也只有一套。
 // 下界取原抽屉(顶部入口列表 + 内容),上界取原详情栏(diff 与轨迹详情需要更宽)。
 const RIGHT_MIN = 280;
@@ -172,7 +175,9 @@ export function AppShell() {
 		models,
 		addedWorkspaces,
 		removedWorkspaces,
+		noWorkspaceDir = "",
 		getWorkspaceName: rawGetWorkspaceName,
+		createWorkspace,
 		renameWorkspace,
 		patchSessionName,
 		archiveSession,
@@ -326,6 +331,8 @@ export function AppShell() {
 
 	/** 第一次打开后才加载设置分块；关闭时保持挂载，设置页的当前分区不会每次重置。 */
 	const [settingsLoaded, setSettingsLoaded] = useState(false);
+	const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+	const [createWorkspaceSelectHero, setCreateWorkspaceSelectHero] = useState(false);
 	const [activeView, setActiveView] = useState<WorkspaceView>("chat");
 	const [selected, setSelected] = useState<TrajEntry | null>(null);
 	/** 抽屉当前入口(由这里持有:轨迹详情关掉后要回到同一个入口) */
@@ -343,8 +350,6 @@ export function AppShell() {
 	const overviewAnchorRef = useRef<HTMLDivElement>(null);
 	const overviewBtnRef = useRef<HTMLButtonElement>(null);
 	const overviewPopoverRef = useRef<HTMLDivElement>(null);
-	/** 打开抽屉时「落到最新轮」只跳过这一次(点 badge 指定轮次时用) */
-	const skipLatestOnce = useRef(false);
 	/** useGrowth 的"落到最新轮":它在 AppShell 里、不随抽屉卸载,所以必须显式调用 */
 	const growthSelectLatest = useRef<() => void>(() => {});
 	const [heroCwd, setHeroCwd] = useState("");
@@ -411,12 +416,25 @@ export function AppShell() {
 			stale = true;
 		};
 	}, [heroDefaultsCwd, resourcesVersion, workspaceRefreshNonce, settingsOpen]);
-	/** 补全数据归属的工作区：有会话看会话的 cwd，新会话看 Hero 选中的工作区 */
+	const isNoWorkspacePath = useCallback(
+		(value: string | null | undefined) =>
+			isNoWorkspaceSentinel(value) || (Boolean(value) && Boolean(noWorkspaceDir) && samePath(value!, noWorkspaceDir)),
+		[noWorkspaceDir],
+	);
+	const activeSessionRecord = currentPath ? sessions.find((session) => samePath(session.path, currentPath)) : undefined;
+	const activeSnapshotCwd = state.snapshot?.sessionPath && samePath(state.snapshot.sessionPath, currentPath ?? "")
+		? state.snapshot.cwd
+		: "";
+	const activeSessionIsNoWorkspace = Boolean(currentId) && (
+		isNoWorkspacePath(activeSnapshotCwd)
+		|| isNoWorkspacePath(pendingSessionCwd)
+		|| (Boolean(activeSessionRecord) && !activeSessionRecord!.cwd && (!activeSnapshotCwd || isNoWorkspacePath(activeSnapshotCwd)))
+	);
+	/** 补全数据归属的工作区：有会话看会话的 cwd，新会话看 Hero 选中的工作区；无文件夹模式走 NO_WORKSPACE_CWD 读取全局配置 */
 	const resourceCwd = currentId
-		? sessions.find((session) => samePath(session.path, currentPath ?? ""))?.cwd ||
-			(state.snapshot?.sessionPath && samePath(state.snapshot.sessionPath, currentPath ?? "") ? state.snapshot.cwd : "") ||
-			pendingSessionCwd ||
-			""
+		? activeSessionIsNoWorkspace
+			? NO_WORKSPACE_CWD
+			: activeSessionRecord?.cwd || activeSnapshotCwd || pendingSessionCwd || ""
 		: heroCwd;
 	useEffect(() => { setModelCwd?.(resourceCwd); }, [resourceCwd, setModelCwd]);
 	// 补全不能等历史快照或 session_start/MCP：按工作区单独发现并缓存，切会话/改设置时后台刷新。
@@ -795,13 +813,17 @@ export function AppShell() {
 	}, []);
 	const getWorkspaceName = rawGetWorkspaceName;
 	const startNewSessionInCurrentWorkspace = useCallback(() => {
-		// 对齐 dsh startSession：新会话默认落在当前会话的工作区（无则取最近工作区）
-		const cur = currentPath ? sessions.find((s) => samePath(s.path, currentPath))?.cwd : undefined;
-		setHeroCwd(cur || heroCwd || knownCwds[0] || "");
+		// 对齐 dsh startSession：新会话默认落在当前会话的工作区（无文件夹会话继续保持无文件夹模式）
+		if (activeSessionIsNoWorkspace) {
+			setHeroCwd(NO_WORKSPACE_CWD);
+		} else {
+			const cur = currentPath ? sessions.find((s) => samePath(s.path, currentPath))?.cwd : undefined;
+			setHeroCwd(cur || heroCwd || knownCwds[0] || "");
+		}
 		closeSession();
 		setActiveView("chat");
 		setMobileSidebarOpen(false);
-	}, [sessions, currentPath, heroCwd, knownCwds, closeSession]);
+	}, [activeSessionIsNoWorkspace, sessions, currentPath, heroCwd, knownCwds, closeSession]);
 	const startNewSessionInWorkspace = useCallback((cwd: string) => {
 		// dsh 惰性新建：只预选工作区进草稿态，发送第一条消息才真正创建会话
 		setHeroCwd(cwd);
@@ -831,7 +853,27 @@ export function AppShell() {
 		window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
 		return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
 	}, []);
-	const addWorkspaceFromSidebar = useCallback(() => void addWorkspaceByPicker(), [addWorkspaceByPicker]);
+	const addWorkspaceFromSidebar = useCallback(() => {
+		setCreateWorkspaceSelectHero(!currentId);
+		setCreateWorkspaceOpen(true);
+		setMobileSidebarOpen(false);
+	}, [currentId]);
+	const openCreateWorkspaceFromHero = useCallback(() => {
+		setCreateWorkspaceSelectHero(true);
+		setCreateWorkspaceOpen(true);
+	}, []);
+	const handleCreateWorkspace = useCallback(
+		async (input: CreateWorkspaceInput): Promise<string | null> => {
+			const created = createWorkspace
+				? await createWorkspace(input)
+				: await addWorkspaceByPicker();
+			if (created && createWorkspaceSelectHero) {
+				setHeroCwd(created);
+			}
+			return created;
+		},
+		[createWorkspace, addWorkspaceByPicker, createWorkspaceSelectHero],
+	);
 
 	const doRenameWorkspace = useCallback(
 		async (cwd: string, newName: string) => {
@@ -987,15 +1029,17 @@ export function AppShell() {
 		currentPath?.split(/[\\/]/).pop() ||
 		"pi";
 
-	// 项目栏/文件查看器的工作区：当前会话的工作区优先，快照未到时回落到会话列表里的 cwd
-	const panelCwd = (
-		currentSession?.cwd
-		|| (state.snapshot?.sessionPath && samePath(state.snapshot.sessionPath, currentPath ?? "") ? state.snapshot.cwd : "")
-		|| pendingSessionCwd
-		|| heroCwd
-		|| knownCwds[0]
-		|| ""
-	);
+	// 项目栏/文件查看器的工作区：当前会话的工作区优先，无文件夹会话与无文件夹 Hero 返回空串
+	const panelCwd = activeSessionIsNoWorkspace || (!currentId && isNoWorkspaceSentinel(heroCwd))
+		? ""
+		: (
+			currentSession?.cwd
+			|| (!isNoWorkspacePath(activeSnapshotCwd) ? activeSnapshotCwd : "")
+			|| (!isNoWorkspacePath(pendingSessionCwd) ? pendingSessionCwd : "")
+			|| (!isNoWorkspacePath(heroCwd) ? heroCwd : "")
+			|| knownCwds[0]
+			|| ""
+		);
 
 	// Git 面板自动刷新：pi 每完成一个会改动文件的工具，或一轮结束时，静默重拉
 	const mutatingDone = useMemo(
@@ -1119,35 +1163,9 @@ export function AppShell() {
 	// 新轮次出现时不再自动跳——用户打开面板后停在哪一轮就是哪一轮。
 	growthSelectLatest.current = growth.selectLatest;
 	useEffect(() => {
-		if (!drawerOpen) {
-			// 关掉时清掉标记:否则"抽屉已经开着时点 badge"留下的标记会吞掉下一次打开
-			skipLatestOnce.current = false;
-			return;
-		}
-		if (drawerSection !== "project") return;
-		if (skipLatestOnce.current) {
-			skipLatestOnce.current = false;
-			return;
-		}
+		if (!drawerOpen || drawerSection !== "project") return;
 		growthSelectLatest.current();
 	}, [drawerOpen, drawerSection, panelCwd]);
-	const roundBadges = useMemo(() => {
-		const map = new Map<string, RoundBadge>();
-		for (const round of growth.rounds) {
-			if (round.kind !== "round" || !round.promptIds[0]) continue;
-			const st = round.stats;
-			map.set(round.promptIds[0], { commit: round.commit, files: st.added + st.modified + st.deleted + st.renamed, add: st.add, del: st.del });
-		}
-		return map;
-	}, [growth.rounds]);
-	// 点对话里的轮次 badge:打开抽屉、切到「项目」入口,并选中**那一轮**(不是最新轮)。
-	// skipLatestOnce 让下面「打开即落最新轮」的 effect 放这一拍过去,不要覆盖掉刚选中的那轮。
-	const growthSelect = growth.select;
-	const showRound = useCallback((commit: string) => {
-		skipLatestOnce.current = true;
-		openDrawerSection("project");
-		growthSelect(commit);
-	}, [openDrawerSection, growthSelect]);
 	const jumpToChat = useCallback((messageId: string) => {
 		requestAnimationFrame(() => {
 			const node = document.querySelector<HTMLElement>(`[data-role="user"][data-message-id="${CSS.escape(messageId)}"]`);
@@ -1403,6 +1421,21 @@ export function AppShell() {
 			{drawerToggle}
 		</div>
 	);
+	const sidebarExpandBtn = !isNarrow && sidebarCollapsed ? (
+		<button
+			type="button"
+			className="icon-btn flex-none"
+			style={{ width: 30, height: 30 }}
+			title={t.workspaces}
+			aria-label={t.workspaces}
+			aria-expanded={false}
+			aria-controls="piweb-session-sidebar"
+			data-testid="sidebar-expand-toggle"
+			onClick={toggleSidebar}
+		>
+			<IconPanelLeftOutline16 size={15} />
+		</button>
+	) : null;
 	// 最右一列(宽屏是网格列,窄屏是贴左右的 fixed 覆盖层):轨迹详情 ⇄ 抽屉互斥。
 	// selected(点对话里的工具行或概述步骤)优先——它临时接管这一列;关掉后自动回落回抽屉,
 	// 并回到抽屉原本选中的入口(入口状态在 drawerSection,不随锁定/解锁重置)。
@@ -1449,8 +1482,9 @@ export function AppShell() {
 				id="piweb-session-sidebar"
 				className={`${shellStyles.sidebar} min-h-0 overflow-hidden`}
 				data-mobile-open={mobileSidebarOpen}
-				inert={isNarrow && !mobileSidebarOpen}
-				aria-hidden={isNarrow && !mobileSidebarOpen ? true : undefined}
+				data-desktop-collapsed={!isNarrow && sidebarCollapsed ? "true" : undefined}
+				inert={isNarrow ? !mobileSidebarOpen : sidebarCollapsed}
+				aria-hidden={(isNarrow ? !mobileSidebarOpen : sidebarCollapsed) ? true : undefined}
 			>
 				<SessionSidebar
 					sessions={sessions}
@@ -1489,7 +1523,7 @@ export function AppShell() {
 					onDeleteWorkspace={doDeleteWorkspace}
 					onOpenSettings={openSettingsFromSidebar}
 					onAddWorkspace={addWorkspaceFromSidebar}
-					draftCwd={activeView === "chat" && !currentId ? heroCwd || null : null}
+					draftCwd={activeView === "chat" && !currentId ? (isNoWorkspaceSentinel(heroCwd) ? "__ungrouped__" : heroCwd || null) : null}
 					activeView={activeView}
 					onSelectView={selectWorkspaceView}
 				/>
@@ -1499,6 +1533,9 @@ export function AppShell() {
 
 			{/* 会话区 / 顶部工作区页面（技能 / 扩展 / 提示词模板） */}
 			<div data-overview-open={overviewOpen ? "true" : undefined} className="pi-main flex min-h-0 min-w-0 flex-col">
+				{activeView !== "chat" && sidebarExpandBtn && (
+					<div className="flex shrink-0 items-center px-5 pt-3">{sidebarExpandBtn}</div>
+				)}
 				{activeView === "skills" ? (
 					<SkillsWorkspaceView
 						knownCwds={knownCwds}
@@ -1522,7 +1559,10 @@ export function AppShell() {
 					/>
 				 ) : !currentId ? (
 					<div className="flex min-h-0 flex-1 flex-col">
-						<div className="flex shrink-0 justify-end px-5 pt-3">{rightHeaderActions}</div>
+						<div className="flex shrink-0 items-center justify-between px-5 pt-3">
+							<div className="flex items-center">{sidebarExpandBtn}</div>
+							{rightHeaderActions}
+						</div>
 						<Hero
 							draftStore={draftStore}
 							draftKey={heroDraftKey}
@@ -1545,7 +1585,7 @@ export function AppShell() {
 							models={modelChoices}
 							providerNames={providerNames}
 							authByProvider={authByProvider}
-							addWorkspaceByPicker={addWorkspaceByPicker}
+							onOpenCreateWorkspace={openCreateWorkspaceFromHero}
 							heroChoice={heroChoice}
 							onSelectHeroModel={(provider, id) => {
 								const choice = { provider, id };
@@ -1572,7 +1612,8 @@ export function AppShell() {
 					<>
 							{/* 头部：标题行 + 页签行（dsh 两行式） */}
 							<div className="hairline-b px-5 pb-0 pt-3">
-								<div className="flex items-center gap-3">
+								<div className="flex items-center gap-2.5">
+									{sidebarExpandBtn}
 									<span className="min-w-0 flex-1 truncate" style={{ fontSize: "calc(14.5px + var(--dsh-content-font-delta))", fontWeight: 600 }}>
 										{title}
 									</span>
@@ -1633,8 +1674,6 @@ export function AppShell() {
 									onOpenPath={openPathInViewer}
 									onFork={handleFork}
 									onEditMessage={doEditMessage}
-									roundBadges={roundBadges}
-									onShowRound={showRound}
 									hasEarlier={hasEarlier}
 									loadingEarlier={loadingEarlier}
 									onLoadEarlier={loadEarlierMessages}
@@ -1757,6 +1796,12 @@ export function AppShell() {
 				/>
 			)}
 
+			<CreateWorkspaceModal
+				open={createWorkspaceOpen}
+				onClose={() => setCreateWorkspaceOpen(false)}
+				onCreate={handleCreateWorkspace}
+			/>
+
 			{/* 只有远程设备（手机走 tailnet）会走到这里：本机仍然用系统原生对话框 */}
 			{dirPickerOpen && <DirectoryPicker open onConfirm={(path) => void confirmDirPicker(path)} onCancel={cancelDirPicker} />}
 			<ExtensionNotices notices={state.extensionNotices} onDismiss={dismissExtensionNotice} />
@@ -1836,7 +1881,7 @@ function Hero({
 	models,
 	providerNames,
 	authByProvider,
-	addWorkspaceByPicker,
+	onOpenCreateWorkspace,
 	heroChoice,
 	onSelectHeroModel,
 	heroModelLevels,
@@ -1867,7 +1912,7 @@ function Hero({
 	models: ModelChoice[];
 	providerNames: Record<string, string>;
 	authByProvider: Record<string, boolean>;
-	addWorkspaceByPicker: () => Promise<string | null>;
+	onOpenCreateWorkspace: () => void;
 	heroChoice?: ModelChoice;
 	onSelectHeroModel: (provider: string, id: string) => void;
 	heroModelLevels: string[];
@@ -1878,11 +1923,13 @@ function Hero({
 }) {
 	const { t } = useI18n();
 	const [wsMenu, setWsMenu] = useState(false);
+	const [wsQuery, setWsQuery] = useState("");
 	const [wsMenuMaxHeight, setWsMenuMaxHeight] = useState(340);
 	const heroRef = useRef<HTMLDivElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const wsListRef = useRef<HTMLDivElement>(null);
+	const wsSearchRef = useRef<HTMLInputElement>(null);
 
 	// 向上展开的菜单不能只按视口高度限高：芯片上方才是实际可用空间。
 	// 附件会改变芯片的位置，因此同时观察 Hero 和输入卡容器的尺寸。
@@ -1921,7 +1968,10 @@ function Hero({
 	}, [wsMenu, wsMenuMaxHeight, cwd, knownCwds.length]);
 
 	useEffect(() => {
-		if (!wsMenu) return;
+		if (!wsMenu) {
+			setWsQuery("");
+			return;
+		}
 		const h = (e: MouseEvent) => {
 			if (!menuRef.current?.contains(e.target as Node)) {
 				setWsMenu(false);
@@ -1941,15 +1991,34 @@ function Hero({
 		};
 	}, [wsMenu]);
 
-	const pickWorkspace = async () => {
-		const p = await addWorkspaceByPicker();
-		if (p) {
-			setCwd(p);
-			setWsMenu(false);
-		}
-	};
+	const noFolderActive = isNoWorkspaceSentinel(cwd);
+	const currentLabel = noFolderActive
+		? t.workWithoutFolder
+		: cwd
+			? (getWorkspaceName ? getWorkspaceName(cwd) : basename(cwd))
+			: t.startWith;
 
-	const currentLabel = cwd ? (getWorkspaceName ? getWorkspaceName(cwd) : basename(cwd)) : t.startWith;
+	const filteredCwds = useMemo(() => {
+		const q = wsQuery.trim().toLowerCase();
+		if (!q) return knownCwds;
+		return knownCwds.filter((c) => {
+			const label = (getWorkspaceName ? getWorkspaceName(c) : basename(c)).toLowerCase();
+			return label.includes(q) || c.toLowerCase().includes(q);
+		});
+	}, [knownCwds, wsQuery, getWorkspaceName]);
+
+	const parentDirName = (p: string): string => {
+		const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+		return parts.length >= 2 ? parts[parts.length - 2]! : "";
+	};
+	const duplicateNames = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const c of knownCwds) {
+			const label = getWorkspaceName ? getWorkspaceName(c) : basename(c);
+			counts.set(label, (counts.get(label) ?? 0) + 1);
+		}
+		return counts;
+	}, [knownCwds, getWorkspaceName]);
 
 	return (
 		<div ref={heroRef} className="flex min-h-0 flex-1 flex-col items-center justify-center px-6">
@@ -1963,29 +2032,52 @@ function Hero({
 				<div ref={menuRef} className="mb-3 flex items-center gap-3" style={{ paddingLeft: 7 }}>
 					<div className="relative">
 						<button ref={triggerRef} className="hero-chip" data-open={wsMenu} aria-expanded={wsMenu} onClick={() => setWsMenu((v) => !v)}>
-							<IconFolderClose16 className="hero-chip-icon" size={16} />
+							{noFolderActive
+								? <IconCloseOutline14 className="hero-chip-icon" size={14} />
+								: <IconFolderClose16 className="hero-chip-icon" size={16} />}
 							<span className="max-w-[220px] truncate" suppressHydrationWarning>{currentLabel}</span>
 							<span className="chevron">
 								<IconChevronDown14 size={14} />
 							</span>
 						</button>
 						{wsMenu && (
-							<div data-testid="workspace-menu" className="popover absolute bottom-full left-0 z-[75] mb-1.5 flex w-56 max-w-[calc(100vw-48px)] flex-col" style={{ maxHeight: wsMenuMaxHeight }}>
+							<div
+								data-testid="workspace-menu"
+								className="popover absolute bottom-full left-0 z-[75] mb-1.5 flex w-64 max-w-[calc(100vw-48px)] flex-col"
+								style={{ maxHeight: wsMenuMaxHeight, borderRadius: 16, padding: "6px 0" }}
+							>
+								{/* 顶部搜索框 */}
+								<div className="shrink-0 px-3 pb-2 pt-1" style={{ borderBottom: "0.5px solid var(--dsw-border-l1)" }}>
+									<div className="flex items-center gap-2">
+										<IconSearchOutline16 size={14} style={{ flex: "none", color: "var(--dsw-label-caption)" }} />
+										<input
+											ref={wsSearchRef}
+											type="text"
+											value={wsQuery}
+											onChange={(e) => setWsQuery(e.target.value)}
+											placeholder={t.searchWorkspaces}
+											aria-label={t.searchWorkspaces}
+											className="min-w-0 flex-1 bg-transparent outline-none"
+											style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}
+										/>
+									</div>
+								</div>
 								{/* 滚动放在内层，避免 .popover 的 overflow:hidden 覆盖滚动样式。 */}
-								<div ref={wsListRef} data-testid="workspace-menu-list" className="relative min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain">
-									{knownCwds.map((c) => {
+								<div ref={wsListRef} data-testid="workspace-menu-list" className="relative min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-1.5 py-1">
+									{filteredCwds.map((c) => {
 										const itemLabel = getWorkspaceName ? getWorkspaceName(c) : basename(c);
-										const active = Boolean(cwd) && samePath(cwd, c);
+										const active = Boolean(cwd) && !noFolderActive && samePath(cwd, c);
+										const parentHint = (duplicateNames.get(itemLabel) ?? 0) > 1 ? parentDirName(c) : "";
 										return (
 											<button
 												key={c}
 												title={c}
 												aria-current={active ? "true" : undefined}
-												className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors"
+												className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
 												style={{
 													fontSize: "var(--dsh-ui-font-sm)",
-													background: active ? "var(--dsw-accent-soft)" : "transparent",
-													color: active ? "var(--dsw-accent)" : "inherit",
+													background: active ? "var(--dsw-active)" : "transparent",
+													color: "var(--dsw-label-primary)",
 												}}
 												onMouseEnter={(e) => {
 													if (!active) e.currentTarget.style.background = "var(--dsw-hover)";
@@ -1998,24 +2090,59 @@ function Hero({
 													setWsMenu(false);
 												}}
 											>
-												<IconFolderClose16 size={14} style={{ flex: "none", color: active ? "var(--dsw-accent)" : "var(--dsw-label-tertiary)" }} />
-												<span className="min-w-0 flex-1 truncate">{itemLabel}</span>
-												{active && <IconCheckOutline14 size={13} style={{ flex: "none" }} />}
+												<IconFolderClose16 size={14} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
+												<span className="min-w-0 flex-1 truncate">
+													{itemLabel}
+													{parentHint && (
+														<span className="ml-1.5" style={{ color: "var(--dsw-label-caption)", fontWeight: 400 }}>
+															{parentHint}
+														</span>
+													)}
+												</span>
+												{active && <IconCheckOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-primary)" }} />}
 											</button>
 										);
 									})}
 								</div>
-								<div className="shrink-0">
-									<div className="my-1" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }} />
+								<div className="shrink-0 px-1.5 pt-1" style={{ borderTop: "0.5px solid var(--dsw-border-l1)" }}>
 									<button
-										className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors"
-										style={{ fontSize: "var(--dsh-ui-font-sm)" }}
-										onMouseEnter={(e) => (e.currentTarget.style.background = "var(--dsw-hover)")}
-										onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-										onClick={pickWorkspace}
+										type="button"
+										className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
+										style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}
+										onMouseEnter={(e) => { e.currentTarget.style.background = "var(--dsw-hover)"; }}
+										onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+										onClick={() => {
+											setWsMenu(false);
+											onOpenCreateWorkspace();
+										}}
 									>
-										<IconProjectAddOutline16 size={14} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
-										{t.addWorkspace}
+										<IconPlusOutline16 size={14} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
+										<span className="min-w-0 flex-1 truncate">{t.addWorkspace}</span>
+									</button>
+									<button
+										type="button"
+										data-testid="workspace-none-option"
+										aria-current={noFolderActive ? "true" : undefined}
+										className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
+										style={{
+											fontSize: "var(--dsh-ui-font-sm)",
+											background: noFolderActive ? "var(--dsw-active)" : "transparent",
+											color: "var(--dsw-label-primary)",
+										}}
+										onMouseEnter={(e) => {
+											if (!noFolderActive) e.currentTarget.style.background = "var(--dsw-hover)";
+										}}
+										onMouseLeave={(e) => {
+											if (!noFolderActive) e.currentTarget.style.background = "transparent";
+										}}
+										onClick={() => {
+											setCwd(NO_WORKSPACE_CWD);
+											setWsMenu(false);
+										}}
+									>
+										<IconCloseOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
+										<span className="min-w-0 flex-1 truncate">{t.workWithoutFolder}</span>
+										{noFolderActive && <IconCheckOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-primary)" }} />}
 									</button>
 								</div>
 							</div>
@@ -2038,8 +2165,8 @@ function Hero({
 					onPreviewFile={onPreviewFile}
 					// Hero 的附件占位，避免 @ 引用和图片盖住上方工作区选择器
 					attachmentLayout="flow"
-					// 新会话也能 @ 引用：候选来自上面选中的工作区
-					cwd={cwd}
+					// 新会话也能 @ 引用：候选来自上面选中的工作区（无文件夹模式不列目录）
+					cwd={noFolderActive ? "" : cwd}
 					commands={commands}
 					onCommand={onCommand}
 					isStreaming={false}

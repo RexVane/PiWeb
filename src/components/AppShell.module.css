@@ -9,6 +9,10 @@
 	border-right: 0.5px solid var(--dsw-border-l1);
 }
 
+.sidebar[data-desktop-collapsed="true"] {
+	border-right: 0;
+}
+
 .rightColumn {
 	background: var(--dsw-drawer-fill, var(--dsw-sidebar-fill));
 	backdrop-filter: blur(18px);

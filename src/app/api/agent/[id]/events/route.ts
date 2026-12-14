@@ -1,4 +1,4 @@
-import { buildSnapshot, getManaged, holdViewer, parseLastEventId, sseEventId, subscribe, unsubscribe } from "@/lib/agent-manager";
+import { buildSnapshot, getManaged, holdViewer, maxSessionSubscribers, parseLastEventId, sseEventId, subscribe, unsubscribe } from "@/lib/agent-manager";
 import { BoundaryError, resolveSessionPath } from "@/lib/path-security";
 
 export const dynamic = "force-dynamic";
@@ -91,7 +91,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 			subscriber = (seq: number, json: string) => {
 				write(`id: ${sseEventId(m, seq)}\ndata: ${json}\n\n`);
 				if (json.includes('"state":"disposed"')) close();
-				else if (poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
+				else if (!closed && poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			};
 			const send = subscriber;
 
@@ -112,10 +112,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 				// send 里可能已经关了流：这时再订阅就是一个永远不退订的死订阅者，会话也永远回收不掉
 				if (closed) return;
 				if (!subscribe(m, send, snap.seq)) {
+					const limit = maxSessionSubscribers();
+					if (limit !== null && m.subscribers.size >= limit) {
+						// 订阅者已达配置上限：已送出最新快照，主动结束连接并停掉心跳，
+						// 避免新增页面静默挂着心跳却收不到增量事件；客户端会按 retry 间隔重连刷新并等待空位。
+						close();
+						return;
+					}
 					const latest = await buildSnapshot(m);
 					if (closed) return;
 					send(latest.seq, JSON.stringify({ type: "snapshot", snapshot: latest, ts: Date.now() }));
-					if (!closed) subscribe(m, send, latest.seq);
+					if (closed) return;
+					if (!subscribe(m, send, latest.seq)) close();
 				}
 			} catch (error) {
 				// 快照建不出来：定时器、订阅都要收掉，流也要关；浏览器按断线重连

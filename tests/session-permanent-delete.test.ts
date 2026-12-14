@@ -86,7 +86,7 @@ describe("permanentlyDeleteSession", () => {
 		const targetBase = path.basename(target);
 		const isTargetStatPath = (input: string) =>
 			path.resolve(input) === targetResolved
-			|| (input.startsWith("/proc/self/fd/") && path.basename(input) === targetBase);
+			|| ((input.startsWith("/proc/self/fd/") || input.startsWith("/.vol/")) && path.basename(input) === targetBase);
 		vi.spyOn(fs, "lstat").mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
 			const result = await lstat(...args);
 			// 第二次看这个文件（删除前的复核）时，它已经不是规划时的那一个了。

@@ -6,6 +6,7 @@ import { AppShell } from "@/components/AppShell";
 const mocks = vi.hoisted(() => ({
 	workspaces: Array.from({ length: 80 }, (_, i) => `/projects/workspace-${i}`),
 	addWorkspace: vi.fn<() => Promise<string | null>>(),
+	createWorkspace: vi.fn<(input: { name: string; path?: string }) => Promise<string | null>>(),
 }));
 const noop = () => {};
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
@@ -20,7 +21,7 @@ vi.mock("@/hooks/usePiWeb", () => ({ usePiWeb: () => ({
 	removedWorkspaces: [], workspaceAliases: {}, currentPath: null, currentId: null,
 	models: { models: [], providers: [] },
 	state: { snapshot: null, messages: [], tools: {}, growth: { rounds: [], error: null }, extensionStatuses: {}, extensionDialogs: [], extensionNotices: [], connected: true },
-	getWorkspaceName: (cwd: string) => cwd.split("/").pop(), addWorkspaceByPicker: mocks.addWorkspace,
+	getWorkspaceName: (cwd: string) => cwd.split("/").pop(), addWorkspaceByPicker: mocks.addWorkspace, createWorkspace: mocks.createWorkspace,
 	sendCommand: noop, newSession: noop, openSession: noop, closeSession: noop, renameWorkspace: noop,
 	patchSessionName: noop, archiveSession: noop, unarchiveSession: noop, resync: noop, setGroupBy: noop,
 	setOrderBy: noop, removeWorkspace: noop, refreshModels: noop, clearError: noop,
@@ -42,6 +43,7 @@ beforeEach(() => {
 	heroTop = 40;
 	mocks.workspaces = Array.from({ length: 80 }, (_, i) => `/projects/workspace-${i}`);
 	mocks.addWorkspace.mockReset().mockResolvedValue(null);
+	mocks.createWorkspace.mockReset().mockResolvedValue(null);
 	vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { modelThinkingLevels: {}, skills: [], promptTemplates: [], extensionCommands: [] } }) })));
 	vi.stubGlobal("ResizeObserver", class {
 		constructor(callback: ResizeObserverCallback) { resizeLayout = callback; }
@@ -96,13 +98,37 @@ describe("Hero workspace menu stays within its visible area", () => {
 		expect(within(list()).getByRole("button", { name: "workspace-79" }).title).toBe("/projects/workspace-79");
 	});
 
-	it("still supports adding a workspace and closes on Escape or an outside click", async () => {
-		mocks.addWorkspace.mockResolvedValue("/projects/new-workspace");
+	it("supports creating a workspace via modal, searching workspaces, and working without a folder", async () => {
+		mocks.createWorkspace.mockResolvedValue("/projects/new-workspace");
 		render(<AppShell />);
 		open();
-		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
-		await waitFor(() => expect(trigger().textContent).toContain("new-workspace"));
+
+		// Search filters workspace list
+		const searchInput = screen.getByPlaceholderText("搜索工作区");
+		fireEvent.change(searchInput, { target: { value: "workspace-79" } });
+		expect(within(list()).getAllByRole("button")).toHaveLength(1);
+		fireEvent.change(searchInput, { target: { value: "" } });
+
+		// Selecting "不在文件夹中工作" updates the Hero trigger cleanly
+		fireEvent.click(screen.getByTestId("workspace-none-option"));
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
+		expect(trigger().textContent).toContain("不在文件夹中工作");
+
+		// Clicking "添加工作区" opens the CreateWorkspaceModal
+		open();
+		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
+		expect(screen.queryByTestId("workspace-menu")).toBeNull();
+		const modal = await screen.findByTestId("create-workspace-modal");
+		expect(modal).toBeTruthy();
+
+		// Creating a folderless named workspace calls createWorkspace({ name })
+		fireEvent.change(within(modal).getByPlaceholderText("工作区名称"), { target: { value: "独立对话区" } });
+		fireEvent.click(within(modal).getByTestId("create-workspace-submit"));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith({ name: "独立对话区" }));
+		await waitFor(() => expect(trigger().textContent).toContain("new-workspace"));
+		expect(screen.queryByTestId("create-workspace-modal")).toBeNull();
+
+		// Escape and outside click still close the Hero workspace menu
 		open();
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
@@ -112,11 +138,12 @@ describe("Hero workspace menu stays within its visible area", () => {
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
 	});
 
-	it("keeps the add action available with no registered workspaces", () => {
+	it("keeps the add and no-folder actions available with no registered workspaces", () => {
 		mocks.workspaces = [];
 		render(<AppShell />);
 		open();
 		expect(within(list()).queryAllByRole("button")).toHaveLength(0);
 		expect(screen.getByRole("button", { name: "添加工作区" })).toBeTruthy();
+		expect(screen.getByTestId("workspace-none-option")).toBeTruthy();
 	});
 });

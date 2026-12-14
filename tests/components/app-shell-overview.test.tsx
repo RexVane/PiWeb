@@ -326,10 +326,12 @@ describe("AppShell overview popover integration", () => {
 		fireEvent.click(document.body);
 		await waitFor(() => expect(screen.queryByTestId("overview-popover")).toBeNull());
 
-		// Close via panel close button and restore focus
+		// Close via Escape and restore focus; popover omits redundant top title bar while toggle uses 摘要 label
+		expect(overviewBtn.getAttribute("aria-label")).toBe("摘要");
 		fireEvent.click(overviewBtn);
-		const closeBtn = await screen.findByTestId("overview-close");
-		fireEvent.click(closeBtn);
+		const openedPopover = await screen.findByTestId("overview-popover");
+		expect(openedPopover.querySelector(".pw-overview-popover-head")).toBeNull();
+		fireEvent.keyDown(document, { key: "Escape" });
 		await waitFor(() => expect(screen.queryByTestId("overview-popover")).toBeNull());
 		expect(document.activeElement).toBe(overviewBtn);
 

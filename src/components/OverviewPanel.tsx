@@ -145,7 +145,7 @@ export interface OverviewPanelProps {
 	onOpenFile?: (path: string) => void;
 	onOpenGitDiff?: (target: GitDiffOpenTarget) => void;
 	onOpenTerminal?: (terminalId?: string) => void;
-	onClose: () => void;
+	onClose?: () => void;
 }
 
 const EMPTY_MESSAGES: WebMessage[] = [];
@@ -162,7 +162,6 @@ export const OverviewPanel = memo(function OverviewPanel({
 	onOpenFile,
 	onOpenGitDiff,
 	onOpenTerminal,
-	onClose,
 }: OverviewPanelProps) {
 	const { t } = useI18n();
 	const panelId = useId();
@@ -468,7 +467,7 @@ export const OverviewPanel = memo(function OverviewPanel({
 	].filter(Boolean).join(" · ");
 
 	const renderEnvironmentBody = () => (
-		<div className="flex flex-col gap-1.5 px-3.5 pb-2.5 pt-0.5" style={{ fontSize: 12.5 }}>
+		<div className="flex flex-col gap-2 px-4 pb-3 pt-1" style={{ fontSize: 13 }}>
 			{/* 本机 */}
 			<div className="flex items-center gap-2" data-testid="overview-env-host">
 				<IconLaptopOutline16 size={14} className="flex-none" style={{ color: "var(--dsw-label-tertiary)" }} aria-hidden="true" />
@@ -628,7 +627,7 @@ export const OverviewPanel = memo(function OverviewPanel({
 	);
 
 	const renderOutputsBody = () => (
-		<div className="flex flex-col gap-0.5 px-3.5 pb-2.5 pt-0.5" data-testid="overview-outputs-body">
+		<div className="flex flex-col gap-0.5 px-4 pb-3 pt-1" data-testid="overview-outputs-body">
 			{outputErrorText && (
 				<div
 					role="status"
@@ -765,47 +764,7 @@ export const OverviewPanel = memo(function OverviewPanel({
 	};
 
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-testid="overview-panel">
-			<div className="pw-overview-popover-head hairline-b flex shrink-0 items-center gap-1.5 px-3.5 py-2">
-				<span className="min-w-0 flex-1 truncate" style={{ fontSize: 13.5, fontWeight: 600 }}>
-					{t.overviewPanel}
-				</span>
-				{orderCustomized && (
-					<button
-						type="button"
-						className="pw-chip flex-none"
-						style={{ fontSize: 11 }}
-						data-testid="overview-reset-order"
-						onClick={() => applyOrder([...DEFAULT_OVERVIEW_ORDER])}
-					>
-						{t.overviewResetOrder}
-					</button>
-				)}
-				{cwd && (
-					<button
-						type="button"
-						className="icon-btn flex-none"
-						style={{ width: 24, height: 24 }}
-						title={t.panelRefresh}
-						aria-label={t.panelRefresh}
-						onClick={handleRefresh}
-					>
-						<IconRefreshOutline14 size={13} className={gitLoading ? "piweb-spin" : undefined} />
-					</button>
-				)}
-				<button
-					type="button"
-					className="icon-btn flex-none"
-					style={{ width: 24, height: 24 }}
-					title={t.close}
-					aria-label={t.close}
-					data-testid="overview-close"
-					onClick={onClose}
-				>
-					<IconCloseOutline14 size={13} />
-				</button>
-			</div>
-
+		<div className="flex h-full min-h-0 flex-col py-1.5" data-testid="overview-panel">
 			<div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
 				{sectionOrder.map((id, index) => {
 					const isCollapsed = collapsed[id] === true;
@@ -817,15 +776,18 @@ export const OverviewPanel = memo(function OverviewPanel({
 							data-overview-section={id}
 							data-dragging={draggingId === id ? "true" : undefined}
 							data-drop-position={dropTarget?.id === id ? (dropTarget.after ? "after" : "before") : undefined}
-							className={`pw-overview-section group/section relative ${index > 0 ? "hairline-t" : ""}`}
+							className="pw-overview-section group/section relative"
 							onDragOver={(event) => handleDragOver(id, event)}
 							onDragLeave={(event) => handleDragLeave(id, event)}
 							onDrop={(event) => handleDrop(id, event)}
 						>
+							{index > 0 && (
+								<div className="mx-4 my-0.5 border-t" style={{ borderColor: "var(--dsw-border-l1)" }} aria-hidden="true" />
+							)}
 							<div
 								draggable
 								data-testid={`overview-section-header-${id}`}
-								className="pw-overview-section-head flex items-center gap-1 px-3.5 py-2"
+								className="pw-overview-section-head flex items-center gap-1 px-4 pb-1.5 pt-2.5"
 								onDragStart={(event) => handleDragStart(id, event)}
 								onDragEnd={clearDrag}
 							>
@@ -837,12 +799,12 @@ export const OverviewPanel = memo(function OverviewPanel({
 									className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
 									onClick={() => toggleCollapsed(id)}
 								>
-									<span className={meta.flexibleBadge ? "flex-none" : "truncate"} style={{ fontSize: 12.5, fontWeight: 600, color: "var(--dsw-label-primary)" }}>
+									<span className={meta.flexibleBadge ? "flex-none" : "truncate"} style={{ fontSize: 12.5, fontWeight: 500, color: "var(--dsw-label-tertiary)" }}>
 										{meta.title}
 									</span>
 									<IconChevronDown14
-										size={12}
-										className="flex-none transition-transform duration-150"
+										size={11}
+										className="flex-none opacity-60 transition-transform duration-150"
 										style={{
 											color: "var(--dsw-label-caption)",
 											transform: isCollapsed ? "rotate(-90deg)" : "rotate(0deg)",
@@ -852,6 +814,29 @@ export const OverviewPanel = memo(function OverviewPanel({
 									{meta.badge}
 								</button>
 								{meta.action}
+								{index === 0 && orderCustomized && (
+									<button
+										type="button"
+										className="pw-chip flex-none"
+										style={{ fontSize: 11 }}
+										data-testid="overview-reset-order"
+										onClick={() => applyOrder([...DEFAULT_OVERVIEW_ORDER])}
+									>
+										{t.overviewResetOrder}
+									</button>
+								)}
+								{index === 0 && cwd && (
+									<button
+										type="button"
+										className="icon-btn flex-none"
+										style={{ width: 22, height: 22, color: "var(--dsw-label-tertiary)" }}
+										title={t.panelRefresh}
+										aria-label={t.panelRefresh}
+										onClick={handleRefresh}
+									>
+										<IconRefreshOutline14 size={13} className={gitLoading ? "piweb-spin" : undefined} />
+									</button>
+								)}
 								<button
 									ref={(el) => { dragHandleRefs.current[id] = el; }}
 									type="button"

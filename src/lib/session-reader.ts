@@ -53,12 +53,17 @@ function clipFirstMessage(text: string): string {
 	return `${text.slice(0, end)}…`;
 }
 
+type SummarizeResult =
+	| { status: "ok"; summary: SessionSummary }
+	| { status: "invalid" }
+	| { status: "error"; error: unknown };
+
 /**
  * 单个 JSONL → 摘要，与 SDK `SessionManager.listAll()` 的口径一致：
  * 首行必须是 session 头；名字取最后一条 session_info；messageCount 计全部 message 条目；
  * firstMessage 取首条用户消息的文本块；modified 取用户 / 助手消息的最后活动时间（没有就回落头时间戳、再回落 mtime）。
  */
-async function summarize(filePath: string, stat: { mtime: Date }, cached?: CachedSummary): Promise<SessionSummary | null> {
+async function summarize(filePath: string, stat: { mtime: Date }, cached?: CachedSummary): Promise<SummarizeResult> {
 	try {
 		let resumable = cached?.scan && cached.size <= (await fs.stat(filePath)).size ? cached.scan : undefined;
 		const handle = await fs.open(filePath, "r");
@@ -137,23 +142,26 @@ async function summarize(filePath: string, stat: { mtime: Date }, cached?: Cache
 				cached.ino = originalMetadata.ino;
 			}
 		} finally { await handle.close(); }
-		if (!header || invalidHeader) return null;
+		if (!header || invalidHeader) return { status: "invalid" };
 		const headerTime = typeof header.timestamp === "string" ? new Date(header.timestamp).getTime() : NaN;
 		const created = isValidTime(headerTime) ? new Date(headerTime) : stat.mtime;
 		const modified = lastActivity && lastActivity > 0 ? new Date(lastActivity) : created;
-		return toSummary({
-			path: filePath,
-			name,
-			cwd: typeof header.cwd === "string" ? header.cwd : "",
-			// 头里缺 timestamp 或写坏了：回落 mtime。以前直接 new Date(String(...))，Invalid Date 的 toISOString 一抛，
-			// 整个会话就被 catch 吞成 null，从侧栏里悄悄消失
-			created,
-			modified,
-			messageCount,
-			firstMessage: clipFirstMessage(firstMessage) || "(no messages)",
-		});
-	} catch {
-		return null;
+		return {
+			status: "ok",
+			summary: toSummary({
+				path: filePath,
+				name,
+				cwd: typeof header.cwd === "string" ? header.cwd : "",
+				// 头里缺 timestamp 或写坏了：回落 mtime。以前直接 new Date(String(...))，Invalid Date 的 toISOString 一抛，
+				// 整个会话就被 catch 吞成 null，从侧栏里悄悄消失
+				created,
+				modified,
+				messageCount,
+				firstMessage: clipFirstMessage(firstMessage) || "(no messages)",
+			}),
+		};
+	} catch (error) {
+		return { status: "error", error };
 	}
 }
 
@@ -182,8 +190,9 @@ interface CachedSummary {
  * 2：firstMessage 开始截断，旧索引里的整段原文要重新摘要
  * 3：技能展开的首条消息还原成 `/skill:name 参数`，旧索引里存的是 `<skill name=…>` 加 SKILL.md 正文
  * 4：头时间戳坏掉的会话不再摘要成 null，旧索引里缓存的 null 要重读才能回到侧栏
+ * 6：短暂读取失败（如 EACCES/IO 错误）不再缓存或落盘为 null，升级版本以清掉旧索引里残留的错误 null
  */
-const INDEX_VERSION = 5;
+const INDEX_VERSION = 6;
 const INDEX_FILENAME = "piweb-session-index.json";
 const INDEX_MAX_ENTRIES = 5000;
 const INDEX_SAVE_DELAY_MS = 1500;
@@ -319,11 +328,22 @@ async function scanSessions(): Promise<SessionSummary[]> {
 			}
 			const next: CachedSummary = { mtimeMs: stat.mtimeMs, size: stat.size, summary: null };
 			if (cached && cached.ino === stat.ino && stat.size > cached.size && cached.scan && cached.scan.offset === cached.size) next.scan = cached.scan;
-			const summary = await summarize(file, stat, next);
-			next.summary = summary;
+			const result = await summarize(file, stat, next);
+			if (result.status === "error") {
+				// 读取异常（EACCES / EBUSY / 临时 IO 错误）绝不缓存或写入磁盘索引，下次扫描自动重试。
+				if ((result.error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+					logSessionScanFailure("会话文件", file, result.error);
+				}
+				if (cached) {
+					summaryCache.delete(file);
+					changed = true;
+				}
+				return;
+			}
+			next.summary = result.status === "ok" ? result.summary : null;
 			summaryCache.set(file, next);
 			changed = true;
-			if (summary) out.push(summary);
+			if (next.summary) out.push(next.summary);
 		}));
 	}
 	for (const key of summaryCache.keys()) {

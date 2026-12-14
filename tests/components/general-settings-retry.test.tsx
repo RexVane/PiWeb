@@ -78,24 +78,31 @@ describe("retry count draft commits", () => {
 });
 
 describe("theme mode & compaction parameters", () => {
-	it("retains only Nord & Paper and Dusk & Mist appearances and switches themes & modes", async () => {
+	it("defaults to Frost & Sky in light mode, lists all three appearances, and switches themes & modes", async () => {
 		setup();
 		await waitFor(() => expect(reserveInput().value).toBe("16384"));
 		const appearance = screen.getByRole("group", { name: "外观" });
 		const trigger = within(appearance).getByRole("button", { name: "外观" });
-		expect(trigger.textContent).toContain("北欧纸墨");
+		expect(trigger.textContent).toContain("素雪晴空");
 		fireEvent.click(trigger);
 		const options = screen.getAllByRole("option");
-		expect(options.map((el) => el.textContent?.trim())).toEqual(["北欧纸墨", "暮色微光"]);
-		fireEvent.click(options[1]!);
+		expect(options.map((el) => el.textContent?.trim())).toEqual(["素雪晴空", "北欧纸墨", "暮色微光"]);
+		fireEvent.click(options[2]!);
 		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
 
-		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
-		fireEvent.click(screen.getByRole("button", { name: "浅色" }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true"));
-		expect(localStorage.getItem("piweb.theme")).toBe("light");
-		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
+		fireEvent.click(trigger);
+		const nextOptions = screen.getAllByRole("option");
+		fireEvent.click(nextOptions[0]!);
+		await waitFor(() => expect(trigger.textContent).toContain("素雪晴空"));
+		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("frost-sky");
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("frost-sky");
+
+		expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "深色" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true"));
+		expect(localStorage.getItem("piweb.theme")).toBe("dark");
+		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("frost-sky");
 	});
 
 	it("shows reserveTokens and keepRecentTokens under 自动压缩 only when enabled and persists edits", async () => {

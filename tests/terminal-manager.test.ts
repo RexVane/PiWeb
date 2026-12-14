@@ -301,4 +301,97 @@ describe("TerminalManager", () => {
 		expect(afterResize.info.rows).toBe(12);
 		expect(afterResize.screen).toContain("line-at-80");
 	});
+
+	it("cleans up spawned PTY and screen resources if terminal initialization throws", () => {
+		// Case 1: createScreen fails -> no PTY process should be spawned or leaked.
+		const procs1: FakePtyProcess[] = [];
+		const manager1 = new TerminalManager({
+			reapIntervalMs: 0,
+			shells: () => [{ path: "/bin/zsh", name: "zsh", args: ["-i"] }],
+			loadModule: (): PtyModule => ({
+				spawn: (_file, _args, opts) => {
+					const proc = new FakePtyProcess(60_001, opts.cols, opts.rows);
+					procs1.push(proc);
+					return proc;
+				},
+			}),
+			createScreen: () => {
+				throw new Error("screen init failed");
+			},
+		});
+		managers.push(manager1);
+		expect(() => manager1.create({ id: "fail-screen", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 })).toThrow("screen init failed");
+		expect(procs1).toHaveLength(0);
+		expect(manager1.list()).toEqual([]);
+
+		// Case 2: failure after pty.spawn (e.g. onData throws) -> spawned PTY is killed and screen is disposed.
+		const procs2: FakePtyProcess[] = [];
+		let screenDisposed = false;
+		const manager2 = new TerminalManager({
+			reapIntervalMs: 0,
+			shells: () => [{ path: "/bin/zsh", name: "zsh", args: ["-i"] }],
+			loadModule: (): PtyModule => ({
+				spawn: (_file, _args, opts) => {
+					const proc = new FakePtyProcess(60_002, opts.cols, opts.rows);
+					proc.onData = () => {
+						throw new Error("onData failed");
+					};
+					procs2.push(proc);
+					return proc;
+				},
+			}),
+			createScreen: () => ({
+				screen: {
+					resize() {},
+					write(_data: string, cb?: () => void) { cb?.(); },
+					dispose() { screenDisposed = true; },
+				} as unknown as Parameters<typeof Object>[0],
+				serialize: { serialize: () => "" } as unknown as Parameters<typeof Object>[0],
+			}),
+		});
+		managers.push(manager2);
+		expect(() => manager2.create({ id: "fail-ondata", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 })).toThrow("onData failed");
+		expect(procs2).toHaveLength(1);
+		expect(procs2[0]!.killedSignals.length).toBeGreaterThan(0);
+		expect(screenDisposed).toBe(true);
+		expect(manager2.list()).toEqual([]);
+	});
+
+	it("does not leak terminal event subscribers when synchronous replay exceeds 4 MiB highWaterMark", async () => {
+		const { manager, procs } = createFakeManager();
+		const managerKey = Symbol.for("piweb.terminalManager");
+		const store = globalThis as Record<PropertyKey, unknown>;
+		const prevManager = store[managerKey];
+		store[managerKey] = manager;
+
+		try {
+			manager.create({ id: "t-big", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+			// Push > 4 MiB across multiple flushed frames into the terminal event ring buffer.
+			const chunk = "A".repeat(256 * 1024);
+			for (let i = 0; i < 20; i += 1) {
+				procs[0]!.emitData(chunk);
+				await manager.snapshot("t-big");
+			}
+
+			const res = await getTerminalEvents(
+				new Request("http://localhost/api/terminal/events", {
+					headers: { "last-event-id": `${manager.epoch}.0` },
+				}),
+			);
+			const reader = res.body!.getReader();
+			let finished = false;
+			for (let i = 0; i < 200; i += 1) {
+				const { done } = await reader.read();
+				if (done) {
+					finished = true;
+					break;
+				}
+			}
+			expect(finished).toBe(true);
+			const internal = manager as unknown as { subscribers: Set<unknown> };
+			expect(internal.subscribers.size).toBe(0);
+		} finally {
+			store[managerKey] = prevManager;
+		}
+	});
 });

@@ -117,9 +117,9 @@ function SafeImage({ src, alt, title }: { src?: unknown; alt?: string; title?: s
  * 站内链接（同源）不加标记，避免到处都是符号。
  */
 function FileReferenceIcon() {
-	return <svg className="md-file-path-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-		<path d="M9.5 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 1.5Z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
-		<path d="M9.5 1.5v4h4" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+	return <svg className="md-file-path-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+		<path d="M9.1 2.35H4.95A1.85 1.85 0 0 0 3.1 4.2v7.6a1.85 1.85 0 0 0 1.85 1.85h6.1a1.85 1.85 0 0 0 1.85-1.85V6.15L9.1 2.35Z" />
+		<path d="M9 2.45v2.75a1 1 0 0 0 1 1h2.75" />
 	</svg>;
 }
 

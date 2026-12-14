@@ -1525,8 +1525,6 @@ const FinalAnswer = memo(function FinalAnswer({
 	turnProvider,
 	turnModel,
 	hasProcessAbove = false,
-	roundBadge,
-	onShowRound,
 }: {
 	message: WebMessage;
 	onFork?: (entryId: string) => void;
@@ -1537,11 +1535,7 @@ const FinalAnswer = memo(function FinalAnswer({
 	turnProvider?: string;
 	turnModel?: string;
 	hasProcessAbove?: boolean;
-	/** 这一轮改了哪些文件（项目生长那一轮的 commit） */
-	roundBadge?: RoundBadge;
-	onShowRound?: (commit: string) => void;
 }) {
-	const { t } = useI18n();
 	const textAll = message.content
 		.filter((c): c is { type: "text"; text: string } => c.type === "text")
 		.map((c) => c.text)
@@ -1572,37 +1566,9 @@ const FinalAnswer = memo(function FinalAnswer({
 					/>
 				</div>
 			)}
-			{/* 本轮改了 N 个文件：独立换行，与上方复制按钮左边对齐 */}
-			{showActions && roundBadge && (
-				<div className="mt-1.5 flex items-center">
-					<button
-						type="button"
-						className="pw-chip"
-						title={t.chatRoundShow}
-						onClick={() => onShowRound?.(roundBadge.commit)}
-						data-testid="round-badge"
-					>
-						{roundBadge.files ? t.chatRoundChanged.replace("{n}", String(roundBadge.files)) : t.chatRoundNoChanges}
-						{roundBadge.files > 0 && (
-							<>
-								<span style={{ color: "var(--dsw-success-text)" }}> +{roundBadge.add}</span>
-								<span style={{ color: "var(--dsw-danger)" }}> −{roundBadge.del}</span>
-							</>
-						)}
-					</button>
-				</div>
-			)}
 		</div>
 	);
 });
-
-/** 对话里提问下方的「本轮改了 N 个文件」：来自项目生长这一轮的 commit */
-export interface RoundBadge {
-	commit: string;
-	files: number;
-	add: number;
-	del: number;
-}
 
 /** 用户消息里的纯文本（多个 text 块拼起来）；技能识别与正常渲染都用它 */
 function userTextOf(message: WebMessage): string {
@@ -1817,8 +1783,6 @@ function TurnBlockView({
 	workingMessage,
 	onFork,
 	onEditMessage,
-	roundBadge,
-	onShowRound,
 	onInspectTool,
 	onOpenFile,
 }: {
@@ -1837,8 +1801,6 @@ function TurnBlockView({
 	onFork?: (entryId: string) => void;
 	/** 编辑该回合的用户消息并重新发送（模型从这条消息重新回答） */
 	onEditMessage?: (entryId: string, text: string) => void;
-	roundBadge?: RoundBadge;
-	onShowRound?: (commit: string) => void;
 	onInspectTool?: (toolCallId: string) => void;
 	onOpenFile?: (path: string) => void;
 }) {
@@ -2086,8 +2048,6 @@ function TurnBlockView({
 					turnProvider={messages[finalIdx]?.provider ?? lastModelMsg?.provider}
 					turnModel={messages[finalIdx]?.model ?? lastModelMsg?.model}
 					hasProcessAbove={showProcess}
-					roundBadge={roundBadge}
-					onShowRound={onShowRound}
 				/>
 			)}
 		</>
@@ -2362,11 +2322,6 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
 		prev.contextFiles !== next.contextFiles ||
 		prev.onFork !== next.onFork ||
 		prev.onEditMessage !== next.onEditMessage ||
-		prev.onShowRound !== next.onShowRound ||
-		prev.roundBadge?.commit !== next.roundBadge?.commit ||
-		prev.roundBadge?.files !== next.roundBadge?.files ||
-		prev.roundBadge?.add !== next.roundBadge?.add ||
-		prev.roundBadge?.del !== next.roundBadge?.del ||
 		prev.onInspectTool !== next.onInspectTool ||
 		prev.onOpenFile !== next.onOpenFile
 	) return false;
@@ -2449,8 +2404,6 @@ export function ChatWindow({
 	onOpenTrajectory,
 	onOpenFile,
 	onOpenPath,
-	roundBadges,
-	onShowRound,
 	hasEarlier = false,
 	loadingEarlier = false,
 	onLoadEarlier,
@@ -2480,8 +2433,6 @@ export function ChatWindow({
 	onOpenFile?: (path: string) => void;
 	/** 正文行内代码里的路径：用页内文件查看器打开；没给就退回 onOpenFile（本机编辑器） */
 	onOpenPath?: (path: string) => void;
-	roundBadges?: ReadonlyMap<string, RoundBadge>;
-	onShowRound?: (commit: string) => void;
 	/** 顶部还有更早的消息可通过向上滚动加载 */
 	hasEarlier?: boolean;
 	/** 正在加载上一页更早的消息 */
@@ -2596,13 +2547,72 @@ export function ChatWindow({
 	// 滚动进入视口附近再升级完整渲染。升级判定按槽元素实measure位置计算（scroll 驱动），
 	// 不用 IntersectionObserver：占位槽无 CV 时几何虽真实，但 IO 的隐式 root/rootMargin
 	// 在托管 webview 等环境里行为不稳，scroll 驱动的位置判定是确定性的。
+	//
+	// 向前加载历史（prepend）会让所有原回合的数组下标整体右移：
+	// 用单调逻辑坐标 `logicalIndex = origin + ti` 取代裸数组下标，每次前插 N 个回合就把
+	// origin 左移 N，使尾部完整区起点（tailLogicalStart）与已升级集合（nearTurns）继续精准
+	// 指向同一批原回合，新前插的历史回合留在占位态，直到滚近视口才按需升级。
 	const [nearTurns, setNearTurns] = useState<Set<number>>(() => new Set());
 	const nearTurnsRef = useRef(nearTurns);
 	nearTurnsRef.current = nearTurns;
-	// 尾部起点：第一次拿到回合时定下，之后追加的回合一律完整渲染（不用等视口判定）。
-	// 在渲染里惰性赋值：同一批回合算出来的值相同，重复渲染也幂等。
-	const tailStartRef = useRef<number | null>(null);
-	if (tailStartRef.current === null && turns.length) tailStartRef.current = Math.max(0, turns.length - TURN_TAIL_FULL);
+	const lazyWindowRef = useRef<{
+		messages: WebMessage[] | null;
+		origin: number;
+		tailLogicalStart: number | null;
+		firstAnchor: { msg: WebMessage; id?: string; role: WebMessage["role"]; timestamp?: number } | null;
+		turnCount: number;
+	}>({ messages: null, origin: 0, tailLogicalStart: null, firstAnchor: null, turnCount: 0 });
+	if (lazyWindowRef.current.messages !== messages) {
+		const prev = lazyWindowRef.current;
+		const anchorOfTurn = (turn: Turn | undefined) => {
+			if (!turn) return null;
+			const idx = turn.noticeIndex ?? (turn.userIndex >= 0 ? turn.userIndex : turn.assistantIndexes[0] ?? turn.extraIndexes[0]);
+			if (idx === undefined || idx < 0 || idx >= messages.length) return null;
+			const msg = messages[idx];
+			return { msg, id: msg.id, role: msg.role, timestamp: msg.timestamp };
+		};
+		const turnContainsAnchor = (turn: Turn, anchor: { msg: WebMessage; id?: string; role: WebMessage["role"]; timestamp?: number }) => {
+			const matchIndex = (idx: number | undefined) => {
+				if (idx === undefined || idx < 0 || idx >= messages.length) return false;
+				const msg = messages[idx];
+				if (msg === anchor.msg) return true;
+				if (anchor.id && msg.id) return msg.id === anchor.id && msg.role === anchor.role;
+				return !anchor.id && !msg.id && anchor.timestamp !== undefined && msg.timestamp === anchor.timestamp && msg.role === anchor.role;
+			};
+			if (matchIndex(turn.noticeIndex) || matchIndex(turn.userIndex)) return true;
+			return turn.assistantIndexes.some(matchIndex) || turn.extraIndexes.some(matchIndex);
+		};
+		let origin = prev.origin;
+		let tailLogicalStart = prev.tailLogicalStart;
+		if (turns.length === 0) {
+			origin = 0;
+			tailLogicalStart = null;
+		} else {
+			let prependedTurns = 0;
+			if (prev.firstAnchor && turns.length > prev.turnCount && !turnContainsAnchor(turns[0], prev.firstAnchor)) {
+				const maxShift = turns.length - prev.turnCount;
+				for (let k = 1; k <= maxShift; k += 1) {
+					if (turnContainsAnchor(turns[k], prev.firstAnchor)) {
+						prependedTurns = k;
+						break;
+					}
+				}
+			}
+			if (prependedTurns > 0) origin -= prependedTurns;
+			if (tailLogicalStart === null || tailLogicalStart > origin + turns.length) {
+				tailLogicalStart = origin + Math.max(0, turns.length - TURN_TAIL_FULL);
+			}
+		}
+		lazyWindowRef.current = {
+			messages,
+			origin,
+			tailLogicalStart,
+			firstAnchor: anchorOfTurn(turns[0]),
+			turnCount: turns.length,
+		};
+	}
+	const turnOrigin = lazyWindowRef.current.origin;
+	const tailLogicalStart = lazyWindowRef.current.tailLogicalStart;
 	const slotElsRef = useRef(new Map<number, HTMLElement>());
 	const anchorRef = useRef<{ index: number; top: number } | null>(null);
 	const upgradeCheckRef = useRef(0);
@@ -2615,10 +2625,8 @@ export function ChatWindow({
 			const top = -TURN_NEAR_MARGIN;
 			const bottom = window.innerHeight + TURN_NEAR_MARGIN;
 			const viewTop = scroller.getBoundingClientRect().top;
-			// 槽按回合顺序挂载，Map 的插入顺序就是视觉顺序（会话切换会重建 ChatWindow）。
-			// 先用二分找到视口附近的第一槽，再只往后扫到视口下方为止：长会话里不再每次滚动
-			// 都排序并测量全部历史回合的几何。
-			const slots = [...slotElsRef.current.entries()];
+			// 历史前插后新旧槽挂载顺序可能交错：按回合槽序号排序，保证二分查找严格单调。
+			const slots = [...slotElsRef.current.entries()].sort((a, b) => a[0] - b[0]);
 			let lo = 0;
 			let hi = slots.length;
 			while (lo < hi) {
@@ -2626,13 +2634,15 @@ export function ChatWindow({
 				if (slots[mid][1].getBoundingClientRect().bottom > top) hi = mid;
 				else lo = mid + 1;
 			}
+			const origin = lazyWindowRef.current.origin;
 			const fresh: number[] = [];
 			for (let i = lo; i < slots.length; i += 1) {
 				const [index, el] = slots[i];
 				const rect = el.getBoundingClientRect();
 				if (rect.top > bottom) break;
-				if (nearTurnsRef.current.has(index)) continue;
-				fresh.push(index);
+				const logicalIndex = origin + index;
+				if (nearTurnsRef.current.has(logicalIndex)) continue;
+				fresh.push(logicalIndex);
 			}
 			if (!fresh.length) return;
 			// 锚点只在非贴底、且浏览器不支持滚动锚定时才会用到，避免白测一次布局。
@@ -2652,7 +2662,7 @@ export function ChatWindow({
 			anchorRef.current = anchor;
 			setNearTurns((prev) => {
 				const next = new Set(prev);
-				for (const index of fresh) next.add(index);
+				for (const logicalIndex of fresh) next.add(logicalIndex);
 				return next;
 			});
 		});
@@ -2701,7 +2711,13 @@ export function ChatWindow({
 			if (key >= turns.length) slotCbRef.current.delete(key);
 		}
 	}, [turns.length]);
-	const isNear = useCallback((index: number) => index >= (tailStartRef.current ?? 0) || nearTurns.has(index), [nearTurns]);
+	const isNear = useCallback(
+		(index: number) => {
+			const logicalIndex = turnOrigin + index;
+			return logicalIndex >= (tailLogicalStart ?? 0) || nearTurns.has(logicalIndex);
+		},
+		[nearTurns, turnOrigin, tailLogicalStart],
+	);
 
 	useEffect(() => {
 		const grew = messages.length > prevLenRef.current;
@@ -2864,8 +2880,6 @@ export function ChatWindow({
 											workingMessage={workingMessage}
 											onFork={onFork}
 											onEditMessage={onEditMessage}
-											roundBadge={turn.userIndex >= 0 ? roundBadges?.get(messages[turn.userIndex].id ?? "") : undefined}
-											onShowRound={onShowRound}
 											onInspectTool={onOpenTrajectory}
 											onOpenFile={onOpenFile}
 										/>

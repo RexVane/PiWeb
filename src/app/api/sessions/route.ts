@@ -4,6 +4,8 @@ import { apiError } from "@/lib/api-error";
 import { sortArchivedSessions } from "@/lib/archived-sessions-sort";
 import { listSessions } from "@/lib/session-reader";
 import { getLoadedActiveStatus } from "@/lib/active-session-registry";
+import { resolveNoWorkspaceDir } from "@/lib/no-workspace-server";
+import { samePath } from "@/lib/path-boundary";
 import { canonicalWorkspacePath, getWorkspaceRegistry } from "@/lib/workspace-store";
 import path from "node:path";
 
@@ -24,17 +26,24 @@ export async function GET(req: Request) {
 		const cwds = new Map(await Promise.all(
 			[...new Set(listed.map((session) => session.cwd))].map(async (cwd) => [cwd, await canonicalWorkspacePath(cwd)] as const),
 		));
+		const noWorkspaceDir = await resolveNoWorkspaceDir();
+		const isScratchCwd = (cwd: string) => Boolean(cwd) && samePath(cwd, noWorkspaceDir);
+		const mapSessionCwd = (cwd: string) => {
+			const resolved = cwds.get(cwd) ?? cwd;
+			return isScratchCwd(resolved) ? "" : resolved;
+		};
 		// CLI 会话头保留启动时的符号链接拼写；只统一列表身份，不改原始 JSONL。
-		const sessions = listed.map((session) => ({ ...session, cwd: cwds.get(session.cwd)! }));
-		const recentCwds = sessions.slice(0, 1).map((session) => session.cwd);
+		// 「不在文件夹中工作」的受管 scratch 目录对侧栏映射为空 cwd（自然归入未分组，不污染工作区列表）。
+		const sessions = listed.map((session) => ({ ...session, cwd: mapSessionCwd(session.cwd) }));
+		const recentCwds = sessions.slice(0, 1).map((session) => session.cwd).filter(Boolean);
 		const workspaceRegistry = await getWorkspaceRegistry();
 		// CLI-discovered workspaces belong in this response without forcing a
 		// GET request to acquire a write lock or modify the user's registry.
 		const keyOf = (value: string) => process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
 		const removed = new Set(workspaceRegistry.removedWorkspaces.map(keyOf));
 		const known = new Set(workspaceRegistry.workspaces.map(keyOf));
-		workspaceRegistry.workspaces = [...workspaceRegistry.workspaces];
-		for (const session of sessions) if (session.cwd && !removed.has(keyOf(session.cwd)) && !known.has(keyOf(session.cwd))) {
+		workspaceRegistry.workspaces = workspaceRegistry.workspaces.filter((cwd) => !isScratchCwd(cwd));
+		for (const session of sessions) if (session.cwd && !isScratchCwd(session.cwd) && !removed.has(keyOf(session.cwd)) && !known.has(keyOf(session.cwd))) {
 			known.add(keyOf(session.cwd)); workspaceRegistry.workspaces.push(session.cwd);
 		}
 		// 侧栏每 3 秒轮询：内容没变就 304，浏览器复用缓存体（no-cache = 每次都回源校验，不会用陈旧数据）
@@ -56,7 +65,7 @@ export async function GET(req: Request) {
 			? visible
 			: archiveFilter
 				? visible.slice(offset, offset + limit)
-				: (await listSessions(q, { limit, offset })).map((session) => ({ ...session, cwd: cwds.get(session.cwd)! }));
+				: (await listSessions(q, { limit, offset })).map((session) => ({ ...session, cwd: mapSessionCwd(session.cwd) }));
 		const nextOffset = limit !== null && offset + limit < visible.length ? offset + limit : null;
 		const body = JSON.stringify({
 			success: true,
@@ -64,6 +73,7 @@ export async function GET(req: Request) {
 				sessions: page,
 				running: getLoadedActiveStatus(),
 				workspaceRegistry,
+				noWorkspaceDir,
 				...(limit !== null ? { total: visible.length, nextOffset } : {}),
 			},
 		});

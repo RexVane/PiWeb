@@ -246,8 +246,15 @@ export class TerminalManager {
 		const rows = clampDimension(input.rows, MAX_ROWS, 24);
 
 		this.reserved.add(id);
+		let handle: ReturnType<typeof createScreen> | null = null;
+		let proc: PtyProcess | null = null;
+		const disposers: Array<{ dispose(): void }> = [];
+		let exited = false;
+		let registered = false;
 		try {
-			let proc: PtyProcess;
+			const windowsPty = detectWindowsPty();
+			handle = (this.deps.createScreen ?? createScreen)(cols, rows, windowsPty);
+
 			try {
 				proc = pty.spawn(shell.path, shell.args, {
 					name: "xterm-256color",
@@ -261,8 +268,6 @@ export class TerminalManager {
 				throw new TerminalError(503, `终端无法启动：${reason}`, "TERMINAL_SPAWN_FAILED");
 			}
 
-			const windowsPty = detectWindowsPty();
-			const handle = (this.deps.createScreen ?? createScreen)(cols, rows, windowsPty);
 			const now = this.now();
 			const record: TerminalRecord = {
 				id,
@@ -274,7 +279,7 @@ export class TerminalManager {
 				screen: handle.screen,
 				serialize: handle.serialize,
 				attachments: new Map(),
-				disposers: [],
+				disposers,
 				title: shell.name,
 				cols,
 				rows,
@@ -309,6 +314,7 @@ export class TerminalManager {
 
 			record.disposers.push(
 				proc.onExit(({ exitCode }) => {
+					exited = true;
 					record.exited = true;
 					if (record.closed) return;
 					if (record.flush !== null) {
@@ -328,9 +334,33 @@ export class TerminalManager {
 			);
 
 			this.terminals.set(id, record);
+			registered = true;
 			this.publishState(record);
 			return infoOf(record);
 		} finally {
+			if (!registered) {
+				for (const disposer of disposers) {
+					try {
+						disposer.dispose();
+					} catch {
+						// Ignore listener cleanup errors during failed startup.
+					}
+				}
+				if (proc !== null && !exited) {
+					try {
+						terminatePtyHandle(proc, () => exited);
+					} catch {
+						// Best-effort cleanup of partially initialized PTY process.
+					}
+				}
+				if (handle !== null) {
+					try {
+						handle.screen.dispose();
+					} catch {
+						// Screen already disposed.
+					}
+				}
+			}
 			this.reserved.delete(id);
 		}
 	}
@@ -657,9 +687,9 @@ export class TerminalManager {
 	}
 }
 
-function terminatePtyProcess(record: TerminalRecord): void {
-	const pid = record.proc.pid;
-	record.proc.kill();
+function terminatePtyHandle(proc: PtyProcess, isExited: () => boolean): void {
+	const pid = proc.pid;
+	proc.kill();
 	if (process.platform !== "win32" && typeof pid === "number" && pid > 0) {
 		try {
 			process.kill(-pid, "SIGHUP");
@@ -667,20 +697,24 @@ function terminatePtyProcess(record: TerminalRecord): void {
 			// Process group already gone or same leader already signaled.
 		}
 		const escalate = setTimeout(() => {
-			if (record.exited) return;
+			if (isExited()) return;
 			try {
 				process.kill(-pid, "SIGKILL");
 			} catch {
 				// Group gone.
 			}
 			try {
-				record.proc.kill("SIGKILL");
+				proc.kill("SIGKILL");
 			} catch {
 				// Process gone.
 			}
 		}, 1500);
 		escalate.unref?.();
 	}
+}
+
+function terminatePtyProcess(record: TerminalRecord): void {
+	terminatePtyHandle(record.proc, () => record.exited);
 }
 
 function readForegroundProcess(record: TerminalRecord): string | undefined {

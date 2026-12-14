@@ -74,4 +74,32 @@ describe("lazy turn rendering", () => {
 		// 首屏的占位不受影响
 		expect(isFull(0)).toBe(false);
 	});
+
+	it("shifts the lazy-render boundary when earlier history is prepended so older turns stay placeholders", () => {
+		const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, idx) => turn(from + idx)).flat();
+		const initial = range(51, 62); // 12 turns
+		const { rerender } = render(<ChatWindow messages={initial} tools={{}} isStreaming={false} />);
+
+		expect([0, 1, 2, 3].map(isFull)).toEqual([false, false, false, false]);
+		expect(isFull(4)).toBe(true);
+
+		// Prepend 50 earlier turns (1..50) ahead of the initial 12 turns (51..62) -> 62 turns total.
+		const prepended = [...range(1, 50), ...initial];
+		rerender(<ChatWindow messages={prepended} tools={{}} isStreaming={false} />);
+
+		// All 50 prepended turns + the original 4 placeholder turns stay TurnLite; only the 8 tail turns render full.
+		for (let i = 0; i < 54; i += 1) {
+			expect(isFull(i), `turn ${i} should remain placeholder after prepend`).toBe(false);
+		}
+		for (let i = 54; i < 62; i += 1) {
+			expect(isFull(i), `tail turn ${i} should stay full after prepend`).toBe(true);
+		}
+
+		// Subsequent live appends still render in full immediately.
+		rerender(<ChatWindow messages={[...prepended, ...range(63, 64)]} tools={{}} isStreaming={false} />);
+		expect(isFull(62)).toBe(true);
+		expect(isFull(63)).toBe(true);
+		expect(isFull(0)).toBe(false);
+		expect(isFull(53)).toBe(false);
+	});
 });

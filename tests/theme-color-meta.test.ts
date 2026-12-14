@@ -29,6 +29,14 @@ describe("themeColor meta sync & CSS token integrity", () => {
 
 		applyPebrelTheme("dusk-mist", "light");
 		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#fcfbf9", "#fcfbf9"]);
+
+		applyPebrelTheme("frost-sky", "light");
+		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#ffffff", "#ffffff"]);
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("frost-sky");
+
+		applyPebrelTheme("frost-sky", "dark");
+		expect(metas.map((m) => m.getAttribute("content"))).toEqual(["#0f1115", "#0f1115"]);
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("frost-sky");
 	});
 
 	it("keeps CSS token definitions clean and free of undefined legacy tokens", () => {

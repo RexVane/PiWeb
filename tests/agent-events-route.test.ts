@@ -85,6 +85,45 @@ describe("SSE（局域网 / 本机）", () => {
 		expect(manager.state.subscribers.size).toBe(0);
 		expect(manager.holdViewer).not.toHaveBeenCalled();
 	});
+
+	it("closes overflow SSE connections after sending a snapshot when PIWEB_MAX_SESSION_SUBSCRIBERS is reached", async () => {
+		const prevLimit = process.env.PIWEB_MAX_SESSION_SUBSCRIBERS;
+		process.env.PIWEB_MAX_SESSION_SUBSCRIBERS = "1";
+		manager.buildSnapshot.mockClear();
+		try {
+			const first = collect(await open());
+			await vi.advanceTimersByTimeAsync(10);
+			expect(manager.state.subscribers.size).toBe(1);
+			expect(first.result.done).toBe(false);
+
+			const second = collect(await open());
+			await vi.advanceTimersByTimeAsync(10);
+			// Second connection gets a fresh snapshot and closes cleanly (no silent zombie ping loop, no duplicate snapshot).
+			expect(second.result.done).toBe(true);
+			expect(second.result.text).toContain("id: ep.0\ndata: {\"type\":\"snapshot\"");
+			expect(manager.state.subscribers.size).toBe(1);
+			expect(manager.buildSnapshot).toHaveBeenCalledTimes(2);
+			// Only the first connection's ping timer remains active.
+			expect(vi.getTimerCount()).toBe(1);
+
+			await first.cancel();
+			expect(manager.state.subscribers.size).toBe(0);
+			expect(vi.getTimerCount()).toBe(0);
+
+			// Once a slot frees up, a subsequent reconnect subscribes cleanly and streams live events.
+			const third = collect(await open());
+			await vi.advanceTimersByTimeAsync(10);
+			expect(third.result.done).toBe(false);
+			expect(manager.state.subscribers.size).toBe(1);
+			manager.publish("{\"type\":\"agent_start\"}");
+			await vi.advanceTimersByTimeAsync(10);
+			expect(third.result.text).toContain("id: ep.1\ndata: {\"type\":\"agent_start\"}");
+			await third.cancel();
+		} finally {
+			if (prevLimit === undefined) delete process.env.PIWEB_MAX_SESSION_SUBSCRIBERS;
+			else process.env.PIWEB_MAX_SESSION_SUBSCRIBERS = prevLimit;
+		}
+	});
 });
 
 describe("快照失败", () => {

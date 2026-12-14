@@ -26,7 +26,7 @@ export function QueueMessageEditor({ initialText, stale, onSave, onCancel }: {
 	};
 	return <div className="pw-queue-inline-wrap" data-testid="queue-inline-editor">
 		<div className="pw-queue-inline">
-			<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 7.5a5.5 5.5 0 0 1-5.5 5.5H3l-1 1V7.5a5.5 5.5 0 0 1 11 0Z" stroke="currentColor" /><path d="M5 6h5M5 9h3" stroke="currentColor" /></svg>
+			<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13.25 7.75a5.25 5.25 0 0 1-5.25 5.25H3.35l-.6.6V7.75a5.25 5.25 0 0 1 10.5 0Z" /><path d="M5.5 6.6h5M5.5 9.25h3.2" /></svg>
 			<textarea ref={input} rows={1} value={text} disabled={busy} aria-label={t.queueEdit} maxLength={MAX_MESSAGE_CHARS}
 				onChange={(event) => { setText(event.target.value); setError(""); }}
 				onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}

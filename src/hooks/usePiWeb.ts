@@ -732,6 +732,7 @@ export function usePiWeb() {
 	}, []);
 
 	const [workspaceAliases, setWorkspaceAliases] = useState<Record<string, string>>({});
+	const [noWorkspaceDir, setNoWorkspaceDir] = useState("");
 	const [archivedSessionPaths, setArchivedSessionPaths] = useState<string[]>([]);
 	const [archivedAt, setArchivedAt] = useState<Record<string, number>>({});
 	const [pinnedSessionPaths, setPinnedSessionPaths] = useState<string[]>([]);
@@ -907,6 +908,28 @@ export function usePiWeb() {
 
 
 
+	/** 创建工作区：绑定本地源文件夹（可选别名）或创建不绑定现有文件夹的独立命名工作区。 */
+	const createWorkspace = useCallback(async (input: { name: string; path?: string }): Promise<string | null> => {
+		const trimmedPath = input.path?.trim();
+		const trimmedName = input.name.trim();
+		const body = trimmedPath
+			? { action: "add", path: trimmedPath, ...(trimmedName ? { name: trimmedName } : {}) }
+			: { action: "createVirtual", name: trimmedName };
+		const r = await fetch("/api/workspaces", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		const j = await r.json();
+		if (!r.ok || !j.success) throw new Error(j.error || `request failed (${r.status})`);
+		if (typeof j.data?.warning === "string") setWorkspaceRegistryWarning(j.data.warning);
+		if (Array.isArray(j.data?.workspaces)) setAddedWorkspaces(j.data.workspaces);
+		if (Array.isArray(j.data?.removedWorkspaces)) setRemovedWorkspaces(j.data.removedWorkspaces);
+		if (j.data?.aliases && typeof j.data.aliases === "object") setWorkspaceAliases(j.data.aliases);
+		await refreshWorkspaces();
+		return (typeof j.data?.path === "string" ? j.data.path : trimmedPath) || null;
+	}, [refreshWorkspaces]);
+
 	/** 选择文件夹并加入工作区；远程设备或原生选择器不可用时在页面内选择。 */
 	const addWorkspaceByPicker = useCallback(async (): Promise<string | null> => {
 		try {
@@ -1059,6 +1082,7 @@ export function usePiWeb() {
 				lastRunning = running;
 				reconcile();
 				const registry = j.data.workspaceRegistry;
+				if (typeof j.data.noWorkspaceDir === "string") setNoWorkspaceDir(j.data.noWorkspaceDir);
 				if (registry) {
 					workspaceRegistryLoaded.current = true;
 					setWorkspaceRegistryWarning(typeof registry.error === "string" ? registry.error : typeof registry.warning === "string" ? registry.warning : null);
@@ -1850,7 +1874,9 @@ export function usePiWeb() {
 		addedWorkspaces,
 		removedWorkspaces,
 		workspaceAliases,
+		noWorkspaceDir,
 		getWorkspaceName,
+		createWorkspace,
 		renameWorkspace,
 		patchSessionName,
 		archiveSession,

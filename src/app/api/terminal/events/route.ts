@@ -51,7 +51,7 @@ export async function GET(req: Request) {
 			};
 			const sendEvent = (seq: number, event: TerminalBusEvent) => {
 				write(`id: ${manager.epoch}.${seq}\ndata: ${JSON.stringify(event)}\n\n`);
-				if (poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
+				if (!closed && poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			};
 
 			if (poll) pollTimer = setTimeout(close, POLL_HOLD_MS);
@@ -60,12 +60,23 @@ export async function GET(req: Request) {
 				write(`retry: 2000\n\n`);
 			}
 
+			if (req.signal.aborted) {
+				close();
+				return;
+			}
 			req.signal.addEventListener("abort", close, { once: true });
+			if (closed) return;
 
 			const sub = manager.subscribe(sendEvent, afterSeq);
+			if (closed) {
+				// 同步回放超水位关流时，subscribe 尚未返回，listener 在回放后才被加入集合：立刻退订避免泄漏。
+				sub.unsubscribe();
+				return;
+			}
 			unsubscribe = sub.unsubscribe;
 			if (!sub.ok) {
 				write(`event: resync\ndata: {"ts":${Date.now()}}\n\n`);
+				if (closed) return;
 				if (poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			}
 		},

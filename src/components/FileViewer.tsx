@@ -1084,11 +1084,11 @@ export function FileViewer({
 						</button>
 					</div>
 					<button type="button" className="icon-btn" style={{ width: 26, height: 26 }} title={fullscreen ? t.viewerExitFullscreen : t.viewerFullscreen} onClick={() => setFullscreen((f) => !f)} data-testid="viewer-fullscreen">
-						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
+						<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
 							{fullscreen ? (
-								<path d="M6 1v5H1M10 1v5h5M6 15v-5H1M10 15v-5h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+								<path d="M6 2.5v2.25A1.25 1.25 0 0 1 4.75 6H2.5M10 2.5v2.25A1.25 1.25 0 0 0 11.25 6h2.25M6 13.5v-2.25A1.25 1.25 0 0 0 4.75 10H2.5M10 13.5v-2.25A1.25 1.25 0 0 1 11.25 10h2.25" />
 							) : (
-								<path d="M1 6V1h5M15 6V1h-5M1 10v5h5M15 10v5h-5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+								<path d="M2.5 6V3.75A1.25 1.25 0 0 1 3.75 2.5H6M13.5 6V3.75A1.25 1.25 0 0 0 12.25 2.5H10M2.5 10v2.25a1.25 1.25 0 0 0 1.25 1.25H6M13.5 10v2.25a1.25 1.25 0 0 1-1.25 1.25H10" />
 							)}
 						</svg>
 					</button>

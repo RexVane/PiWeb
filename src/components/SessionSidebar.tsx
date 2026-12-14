@@ -450,58 +450,68 @@ function SessionSidebarImpl({
 		});
 	};
 
-	const workspaceNavItems: { id: Exclude<WorkspaceView, "chat">; label: string; icon: React.ReactNode }[] = [
-		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={15} /> },
-		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={15} /> },
-		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={15} /> },
+	const workspaceNavItems: { id: Exclude<WorkspaceView, "chat">; label: string; icon: React.ReactNode; railIcon: React.ReactNode }[] = [
+		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={15} />, railIcon: <IconSkillOutline16 size={16} /> },
+		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={15} />, railIcon: <IconPluginOutline16 size={16} /> },
+		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={15} />, railIcon: <IconFileOutline16 size={16} /> },
 	];
 
 	if (collapsed) {
 		return (
 			<div
-				className="flex h-full flex-col items-center gap-3"
-				style={{ paddingLeft: 10, paddingRight: 10, paddingTop: 12, paddingBottom: 12 }}
+				className="flex h-full flex-col items-center"
+				style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 10, paddingBottom: 10 }}
 			>
-				{/* dsh：导轨顶部是品牌标，点击展开侧栏 */}
-				<button className="rail-btn" title="»" onClick={onToggleCollapse}>
-					<PiMark size={22} />
+				{/* 收起态导轨：顶部品牌标，悬停柔和切换为展开侧栏图标 */}
+				<button className="rail-btn rail-brand-btn" title="»" aria-label="Expand sidebar" onClick={onToggleCollapse}>
+					<span className="rail-brand-mark"><PiMark size={19} /></span>
+					<span className="rail-brand-expand"><IconPanelLeftOutline16 size={16} /></span>
 				</button>
-				<button className="rail-btn" title={t.newChat} onClick={onNew}>
-					<IconNewChatOutline16 size={18} />
-				</button>
-				{onSelectView &&
-					workspaceNavItems.map((item) => (
-						<button
-							key={item.id}
-							className="rail-btn"
-							title={item.label}
-							aria-label={item.label}
-							style={
-								activeView === item.id
-									? { background: "var(--dsw-label-primary)", color: "var(--dsw-bg-base)" }
-									: undefined
-							}
-							onClick={() => onSelectView(item.id)}
-						>
-							{item.icon}
-						</button>
-					))}
-				<button className="rail-btn" title={t.addWorkspace} onClick={onAddWorkspace}>
-					<IconProjectAddOutline16 size={17} />
-				</button>
-				<button
-					className="rail-btn"
-					title={t.search}
-					onClick={() => {
-						setSearchOpen(true);
-						onToggleCollapse();
-					}}
-				>
-					<IconSearchOutline16 size={17} />
-				</button>
+
+				<div className="rail-divider" aria-hidden />
+
+				<div className="flex flex-col items-center gap-1">
+					<button className="rail-btn rail-btn-primary" title={t.newChat} aria-label={t.newChat} onClick={onNew}>
+						<IconNewChatOutline16 size={16} />
+					</button>
+					{onSelectView &&
+						workspaceNavItems.map((item) => (
+							<button
+								key={item.id}
+								className="rail-btn"
+								title={item.label}
+								aria-label={item.label}
+								data-active={activeView === item.id ? "true" : undefined}
+								onClick={() => onSelectView(item.id)}
+							>
+								{item.railIcon}
+							</button>
+						))}
+				</div>
+
+				<div className="rail-divider" aria-hidden />
+
+				<div className="flex flex-col items-center gap-1">
+					<button className="rail-btn" title={t.addWorkspace} aria-label={t.addWorkspace} onClick={onAddWorkspace}>
+						<IconProjectAddOutline16 size={16} />
+					</button>
+					<button
+						className="rail-btn"
+						title={t.search}
+						aria-label={t.search}
+						onClick={() => {
+							setSearchOpen(true);
+							onToggleCollapse();
+						}}
+					>
+						<IconSearchOutline16 size={16} />
+					</button>
+				</div>
+
 				<div className="flex-1" />
-				<button className="rail-btn" title={t.settings} onClick={onOpenSettings}>
-					<IconSettingsOutline16 size={17} />
+
+				<button className="rail-btn" title={t.settings} aria-label={t.settings} onClick={onOpenSettings}>
+					<IconSettingsOutline16 size={16} />
 				</button>
 			</div>
 		);

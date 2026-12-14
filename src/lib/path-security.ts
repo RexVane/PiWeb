@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeSessionId, getAgentDir, isSessionId } from "./agent-paths";
+import { isNoWorkspaceSentinel } from "./no-workspace";
+import { ensureNoWorkspaceDir } from "./no-workspace-server";
 import { BoundaryError, isPathInside, samePath } from "./path-boundary";
 
 export { BoundaryError, isPathInside, samePath } from "./path-boundary";
@@ -101,6 +103,9 @@ async function assertStrictWorkspace(real: string): Promise<void> {
 export async function resolveWorkspacePath(value: unknown): Promise<string> {
 	if (typeof value !== "string" || value.trim().length === 0 || value.length > 4096) {
 		throw new BoundaryError("invalid workspace path");
+	}
+	if (isNoWorkspaceSentinel(value.trim())) {
+		return ensureNoWorkspaceDir();
 	}
 	const real = await fs.realpath(path.resolve(value.trim())).catch(() => {
 		throw new BoundaryError("workspace not found");

@@ -143,6 +143,9 @@ export function TerminalTab({
 		let expectedSeq: number | null = null;
 		let buffered: Array<{ sequence: number; data: string }> = [];
 		let resyncing = false;
+		let resyncRetries = 0;
+		const MAX_BUFFERED_FRAMES = 2000;
+		const MAX_RESYNC_RETRIES = 3;
 		let term: XTermType | null = null;
 		let unsubscribeOutput: (() => void) | null = null;
 		let unsubscribeResync: (() => void) | null = null;
@@ -199,32 +202,70 @@ export function TerminalTab({
 			await writeTermAsync(screen);
 		};
 
+		const pushBuffered = (frame: { sequence: number; data: string }) => {
+			if (buffered.length >= MAX_BUFFERED_FRAMES) buffered.shift();
+			buffered.push(frame);
+		};
+
+		const drainBufferedContiguous = (): boolean => {
+			if (expectedSeq === null || buffered.length === 0) return false;
+			const pending = buffered;
+			buffered = [];
+			pending.sort((a, b) => a.sequence - b.sequence);
+			let gapDetected = false;
+			for (const frame of pending) {
+				if (frame.sequence <= expectedSeq) continue;
+				if (frame.sequence !== expectedSeq + 1) {
+					pushBuffered(frame);
+					gapDetected = true;
+					continue;
+				}
+				expectedSeq = frame.sequence;
+				term?.write(frame.data);
+			}
+			return gapDetected;
+		};
+
 		const repairFromSnapshot = async () => {
-			if (resyncing || cancelled) return;
+			if (resyncing || cancelled || expectedSeq === null) return;
 			resyncing = true;
+			let needsAnotherResync = false;
 			try {
 				const snapshot = await fetchTerminalSnapshot(terminalId);
 				if (cancelled) return;
-				expectedSeq = Math.max(expectedSeq ?? 0, snapshot.sequence);
-				await paintSnapshot(snapshot.screen, snapshot.info);
+				// 绝不用更旧的 HTTP 快照覆写已经连续渲染到更新序号的终端屏幕
+				if (expectedSeq === null || snapshot.sequence >= expectedSeq) {
+					await paintSnapshot(snapshot.screen, snapshot.info);
+					if (cancelled) return;
+					expectedSeq = snapshot.sequence;
+				}
+				needsAnotherResync = drainBufferedContiguous();
+				if (!needsAnotherResync) resyncRetries = 0;
 				if (!cancelled) scheduleSync();
 			} catch {
-				// Leave active stream intact if a transient snapshot check fails.
+				// Leave active stream intact if a transient snapshot check fails; replay any contiguous buffered frames.
+				drainBufferedContiguous();
 			} finally {
 				resyncing = false;
+				if (!cancelled && needsAnotherResync && resyncRetries < MAX_RESYNC_RETRIES) {
+					resyncRetries += 1;
+					void repairFromSnapshot();
+				}
 			}
 		};
 
 		const applyFrame = (frame: { sequence: number; data: string }) => {
-			if (expectedSeq === null) {
-				buffered.push(frame);
+			if (expectedSeq === null || resyncing) {
+				pushBuffered(frame);
 				return;
 			}
 			if (frame.sequence <= expectedSeq) return;
 			if (frame.sequence !== expectedSeq + 1) {
+				pushBuffered(frame);
 				void repairFromSnapshot();
 				return;
 			}
+			resyncRetries = 0;
 			expectedSeq = frame.sequence;
 			term?.write(frame.data);
 		};
@@ -294,12 +335,10 @@ export function TerminalTab({
 				setPhase({ kind: "ready", info: snapshot.info });
 				term.options.disableStdin = !attachedWritable;
 
-				expectedSeq = snapshot.sequence;
 				await paintSnapshot(snapshot.screen, snapshot.info);
 				if (cancelled) return;
-				const pending = buffered;
-				buffered = [];
-				for (const frame of pending) applyFrame(frame);
+				expectedSeq = snapshot.sequence;
+				if (drainBufferedContiguous()) void repairFromSnapshot();
 
 				// Serialize resize HTTP calls so rapid drawer drags never arrive out-of-order at ConPTY.
 				const pumpResizes = () => {
