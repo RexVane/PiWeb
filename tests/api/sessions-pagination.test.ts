@@ -12,6 +12,7 @@ import { recycleFixture } from "../fixtures/recycle";
 const state = vi.hoisted(() => ({
 	sessions: [] as Array<{ path: string; cwd: string; modified?: string }>,
 	calls: [] as Array<{ query?: string; options?: { limit?: number; offset?: number } }>,
+	snapshotVersion: null as number | null,
 	warm: vi.fn(),
 	after: [] as Array<() => unknown>,
 }));
@@ -22,6 +23,12 @@ vi.mock("@/lib/session-reader", () => ({
 		state.calls.push({ query, options });
 		const offset = options?.offset ?? 0;
 		return options?.limit === undefined ? state.sessions : state.sessions.slice(offset, offset + options.limit);
+	},
+	listSessionsSnapshot: async (query?: string) => {
+		state.calls.push({ query, options: undefined });
+		// 未显式开启快照版本时，每次返回新版本避免测试夹具跨用例互相污染；开启时可验证深分页复用。
+		const version = state.snapshotVersion ?? state.calls.length;
+		return { list: state.sessions, version, source: "test-source" };
 	},
 }));
 vi.mock("@/lib/agent-manager", () => ({ activeStatus: () => ({}), warmSessionResources: state.warm }));
@@ -35,6 +42,7 @@ describe("sessions route pagination", () => {
 		vi.stubEnv("PI_CODING_AGENT_DIR", root);
 		state.sessions = ["a", "b", "c", "d"].map((name) => ({ path: path.join(root, `${name}.jsonl`), cwd: root, modified: name }));
 		state.calls = [];
+		state.snapshotVersion = null;
 		state.warm.mockClear();
 		state.after = [];
 	});
@@ -43,7 +51,7 @@ describe("sessions route pagination", () => {
 		await recycleFixture(root);
 	});
 
-	it("keeps the default full response and calls listSessions without pagination", async () => {
+	it("keeps the default full response and calls session-reader once without pagination", async () => {
 		const response = await GET(new Request("http://localhost/api/sessions"));
 		const body = await response.json();
 		expect(response.status).toBe(200);
@@ -52,26 +60,40 @@ describe("sessions route pagination", () => {
 		expect(body.data.total).toBeUndefined();
 		expect(body.data.nextOffset).toBeUndefined();
 		expect(state.calls).toEqual([{ query: undefined, options: undefined }]);
+		expect(state.after).toHaveLength(1);
 	});
 
-	it("passes limit/offset through to session-reader and reports total/nextOffset", async () => {
+	it("slices limit/offset in a single pass, skips resource warming on offset > 0, and reports total/nextOffset", async () => {
 		const response = await GET(new Request("http://localhost/api/sessions?limit=2&offset=1"));
 		const body = await response.json();
 		expect(response.status).toBe(200);
 		expect(body.data.sessions.map((session: { path: string }) => path.basename(session.path))).toEqual(["b.jsonl", "c.jsonl"]);
 		// 分页路径同样要把异步 canonicalWorkspacePath 解析成字符串，不能留下 Promise/{}。
 		expect(body.data.sessions.every((session: { cwd?: unknown }) => typeof session.cwd === "string")).toBe(true);
-		// 第一次全量（工作区发现 + total 需要），第二次带分页参数（命中 lib 的列表缓存）
-		expect(state.calls).toEqual([
-			{ query: undefined, options: undefined },
-			{ query: undefined, options: { limit: 2, offset: 1 } },
-		]);
+		// 单次读取快照即可完成工作区发现、total 与切片，不再重复调用 listSessions。
+		expect(state.calls).toEqual([{ query: undefined, options: undefined }]);
+		expect(state.after).toHaveLength(0);
 		expect(body.data).toMatchObject({ total: 4, nextOffset: 3 });
+	});
+
+	it("reuses prepared view cache across consecutive deep-pagination pages of the same snapshot version", async () => {
+		state.snapshotVersion = 42;
+		const first = await GET(new Request("http://localhost/api/sessions?limit=2&offset=0"));
+		const firstBody = await first.json();
+		expect(firstBody.data.sessions.map((session: { path: string }) => path.basename(session.path))).toEqual(["a.jsonl", "b.jsonl"]);
+		expect(firstBody.data).toMatchObject({ total: 4, nextOffset: 2 });
+
+		// 同一快照版本下继续翻页：直接命中缓存视图切片，不重复重建列表也不触发资源预热。
+		const second = await GET(new Request("http://localhost/api/sessions?limit=2&offset=2"));
+		const secondBody = await second.json();
+		expect(secondBody.data.sessions.map((session: { path: string }) => path.basename(session.path))).toEqual(["c.jsonl", "d.jsonl"]);
+		expect(secondBody.data).toMatchObject({ total: 4, nextOffset: null });
+		expect(state.after).toHaveLength(1);
 	});
 
 	it("passes the search query together with pagination", async () => {
 		await GET(new Request("http://localhost/api/sessions?q=abc&limit=1&offset=0"));
-		expect(state.calls.at(-1)).toEqual({ query: "abc", options: { limit: 1, offset: 0 } });
+		expect(state.calls.at(-1)).toEqual({ query: "abc", options: undefined });
 	});
 
 	it("keeps archive filtering before pagination instead of delegating it to the reader", async () => {

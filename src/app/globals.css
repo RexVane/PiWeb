@@ -1492,6 +1492,10 @@ html[data-pw-background] *::after {
 	transform-origin: top right;
 	animation: pw-overview-popover-in 160ms var(--isx-ease) both;
 }
+.popover.pw-overview-popover[data-leaving="true"] {
+	pointer-events: none;
+	animation: pw-overview-popover-out 130ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
 .popover.pw-overview-popover > [data-testid="overview-panel"] {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -1506,6 +1510,22 @@ html[data-pw-background] *::after {
 	to {
 		opacity: 1;
 		transform: none;
+	}
+}
+@keyframes pw-overview-popover-out {
+	from {
+		opacity: 1;
+		transform: none;
+	}
+	to {
+		opacity: 0;
+		transform: translateY(-4px) scale(0.985);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.popover.pw-overview-popover,
+	.popover.pw-overview-popover[data-leaving="true"] {
+		animation: none;
 	}
 }
 

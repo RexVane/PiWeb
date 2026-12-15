@@ -90,18 +90,23 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 			};
 			subscriber = (seq: number, json: string) => {
 				write(`id: ${sseEventId(m, seq)}\ndata: ${json}\n\n`);
-				if (json.includes('"state":"disposed"')) close();
+				if (json.startsWith('{"type":"status",') && json.includes('"state":"disposed"')) close();
 				else if (!closed && poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			};
 			const send = subscriber;
 
+			if (req.signal.aborted) {
+				close();
+				return;
+			}
+			req.signal.addEventListener("abort", close, { once: true });
+
 			if (poll) pollTimer = setTimeout(close, POLL_HOLD_MS);
 			else {
 				ping = setInterval(() => write(`event: ping\ndata: {"ts":${Date.now()}}\n\n`), 15_000);
+				ping.unref?.();
 				write(`retry: 2000\n\n`);
 			}
-
-			req.signal.addEventListener("abort", close, { once: true });
 
 			// 自动重连优先从环形缓冲续放；缓冲断档时才回退到完整快照。
 			if (lastEventId !== undefined && subscribe(m, send, lastEventId)) return;

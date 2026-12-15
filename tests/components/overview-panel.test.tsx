@@ -704,8 +704,102 @@ describe("OverviewPanel", () => {
 		fireEvent.click(taskRow.querySelector("button")!);
 		expect(onOpenTerminal).toHaveBeenCalledWith("term-bg-1");
 
-		fireEvent.click(screen.getByTestId("overview-bg-stop-term-bg-1"));
+		// 运行中的后台任务采用两击二次确认停止，防误杀
+		const stopBtn = screen.getByTestId("overview-bg-stop-term-bg-1");
+		fireEvent.click(stopBtn);
+		expect(deleteCalls).toEqual([]);
+		expect(stopBtn.getAttribute("data-stop-state")).toBe("armed");
+		expect(stopBtn.textContent).toBe("停止");
+
+		fireEvent.click(stopBtn);
 		await waitFor(() => expect(deleteCalls).toEqual(["term-bg-1"]));
 		await waitFor(() => expect(screen.queryByTestId("overview-bg-tasks")).toBeNull());
+	});
+
+	it("shows stopping and error states without dropping the terminal row when DELETE fails", async () => {
+		let resolveDelete!: (res: Response) => void;
+		const deletePromise = new Promise<Response>((resolve) => {
+			resolveDelete = resolve;
+		});
+		const terminalInfo = {
+			id: "term-bg-fail",
+			sessionPath: "/session-bg-fail",
+			cwd: "/workspace/bg",
+			title: "long-job",
+			shell: { name: "zsh", path: "/bin/zsh", family: "posix" as const },
+			pid: 5151,
+			cols: 80,
+			rows: 24,
+			state: "running" as const,
+			lifecycle: "alive" as const,
+			exitCode: null,
+			startedAt: Date.now() - 5000,
+			lastActivity: Date.now(),
+			attachments: 1,
+			controllerId: null,
+			processName: "long-job",
+		};
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.startsWith("/api/terminal/term-bg-fail") && init?.method === "DELETE") {
+				return deletePromise;
+			}
+			if (url.startsWith("/api/terminal")) {
+				return new Response(JSON.stringify({
+					success: true,
+					data: {
+						support: { available: true, platform: "darwin", reason: null },
+						environment: { platform: "darwin", hostLabel: "macOS", shellFamily: "posix" },
+						shells: [],
+						defaultShell: null,
+						terminals: [terminalInfo],
+						cleanup: [],
+					},
+				}), { status: 200, headers: { "Content-Type": "application/json" } });
+			}
+			if (url.startsWith("/api/git/status")) {
+				return new Response(JSON.stringify({
+					success: true,
+					data: { available: true, isRepo: true, root: "/workspace/bg", branch: "main", files: [] },
+				}), { status: 200, headers: { "Content-Type": "application/json" } });
+			}
+			return new Response(JSON.stringify({
+				success: true,
+				data: { available: false, isRepo: false, root: null, current: null, detached: false, local: [], remote: [] },
+			}), { status: 200, headers: { "Content-Type": "application/json" } });
+		}));
+
+		render(
+			<I18nProvider initialLang="zh">
+				<OverviewPanel
+					cwd="/workspace/bg"
+					workspaceName="BG"
+					hasSession={true}
+					sessionKey="/session-bg-fail"
+					onClose={() => {}}
+				/>
+			</I18nProvider>,
+		);
+
+		const stopBtn = await screen.findByTestId("overview-bg-stop-term-bg-fail");
+		// Two-click arm -> stop
+		fireEvent.click(stopBtn);
+		expect(stopBtn.getAttribute("data-stop-state")).toBe("armed");
+		fireEvent.click(stopBtn);
+
+		const stoppingNote = await screen.findByTestId("overview-bg-stopping-term-bg-fail");
+		expect(stoppingNote.textContent).toBe("正在停止");
+		// Row stays mounted while stop is in flight
+		expect(screen.getByTestId("overview-bg-task")).toBeTruthy();
+
+		resolveDelete(new Response(JSON.stringify({ success: false, error: "permission denied" }), {
+			status: 500,
+			headers: { "Content-Type": "application/json" },
+		}));
+
+		const failedNote = await screen.findByTestId("overview-bg-stop-failed-term-bg-fail");
+		expect(failedNote.textContent).toBe("无法停止");
+		// Row remains visible because termination failed
+		expect(screen.getByTestId("overview-bg-task")).toBeTruthy();
 	});
 });

@@ -117,16 +117,27 @@ export const BranchSelector = memo(function BranchSelector({
 		return () => controller.abort();
 	}, [cwd, refreshKey, loadBranches]);
 
+	const currentBranch = data?.current?.trim() || "";
+	const visible = Boolean(cwd && data?.isRepo && (data.detached || currentBranch));
+
 	useEffect(() => {
-		if (!open) {
+		if (!visible && open) {
+			setOpen(false);
+		}
+	}, [visible, open, setOpen]);
+
+	useEffect(() => {
+		if (!open || !visible) {
 			setError(null);
 			setResolvedPlacement(placement);
 			setPortalPos(null);
 			return;
 		}
 		setResolvedPlacement(placement);
-		void loadBranches();
-	}, [open, placement, loadBranches]);
+		const controller = new AbortController();
+		void loadBranches(controller.signal);
+		return () => controller.abort();
+	}, [open, visible, placement, loadBranches]);
 
 	const closeMenu = useCallback(() => {
 		setOpen(false);
@@ -134,7 +145,7 @@ export const BranchSelector = memo(function BranchSelector({
 	}, [setOpen]);
 
 	useEffect(() => {
-		if (!open) return;
+		if (!open || !visible) return;
 		const outside = (event: Event) => {
 			const target = event.target as Node | null;
 			if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) {
@@ -156,7 +167,7 @@ export const BranchSelector = memo(function BranchSelector({
 			document.removeEventListener("mousedown", outside);
 			document.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [open, setOpen, closeMenu]);
+	}, [open, visible, setOpen, closeMenu]);
 
 	useLayoutEffect(() => {
 		if (!open || !menuRef.current) return;
@@ -228,11 +239,11 @@ export const BranchSelector = memo(function BranchSelector({
 		};
 	}, [open, portal, placement, resolvedPlacement, data?.local.length, data?.remote.length, error]);
 
-	if (!cwd || !data?.isRepo) return null;
+	if (!visible || !data) return null;
 
 	const currentLabel = data.detached
 		? (data.headCommit ? `${t.gitDetached} (${data.headCommit})` : t.gitDetached)
-		: (data.current ?? "—");
+		: currentBranch;
 
 	const switchBranch = async (branch: GitBranchEntry) => {
 		if (busy) return;
@@ -240,15 +251,17 @@ export const BranchSelector = memo(function BranchSelector({
 			closeMenu();
 			return;
 		}
+		const targetCwd = cwd;
 		setBusy(true);
 		setError(null);
 		try {
 			const res = await fetch("/api/git", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action: "switchBranch", cwd, branch: branch.name, kind: branch.kind }),
+				body: JSON.stringify({ action: "switchBranch", cwd: targetCwd, branch: branch.name, kind: branch.kind }),
 			});
 			const json = await res.json();
+			if (prevCwdRef.current !== targetCwd) return;
 			if (!res.ok || !json?.success) {
 				setError(json?.error || t.toastError);
 				return;
@@ -257,9 +270,10 @@ export const BranchSelector = memo(function BranchSelector({
 			onBranchChanged?.();
 			closeMenu();
 		} catch (err: unknown) {
+			if (prevCwdRef.current !== targetCwd) return;
 			setError(err instanceof Error ? err.message : t.toastError);
 		} finally {
-			setBusy(false);
+			if (prevCwdRef.current === targetCwd) setBusy(false);
 		}
 	};
 
@@ -396,7 +410,7 @@ export const BranchSelector = memo(function BranchSelector({
 				data-testid="composer-branch-btn"
 				data-open={open ? "true" : undefined}
 				disabled={disabled}
-				aria-haspopup="listbox"
+				aria-haspopup="dialog"
 				aria-expanded={open}
 				title={`${t.gitBranch}: ${currentLabel}`}
 				aria-label={`${t.gitBranch}: ${currentLabel}`}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAgentDir } from "@/lib/pi";
 import { registerCwds } from "@/lib/workspace-store";
+import { invalidateSessionListCache } from "@/lib/session-reader";
 import { IMPORT_SOURCES, type ExternalSessionSummary, type ImportSource } from "@/lib/session-import/types";
 import { importSessions, scanAllSources, type ImportOutcome, type ImportReport, type ImportSelection } from "@/lib/session-import";
 import { importedKey } from "@/lib/session-import/writer";
@@ -103,6 +104,7 @@ export async function POST(req: Request) {
 							send({ type: "progress", done, total, outcome: safeOutcome });
 						} });
 						if (report.workspaces.length) await registerCwds(report.workspaces, { restoreRemoved: true });
+						invalidateSessionListCache();
 						send({ type: "result", success: true, data: publicReport(report) });
 					} catch (error) {
 						const failure = apiError(error, "导入中断，请检查来源数据和文件权限后重试；已完成的会话已保留。");
@@ -123,6 +125,7 @@ export async function POST(req: Request) {
 	try {
 		const report = await importSessions(selection, { agentDir: getAgentDir(), signal: req.signal });
 		if (report.workspaces.length) await registerCwds(report.workspaces, { restoreRemoved: true });
+		invalidateSessionListCache();
 		return NextResponse.json({ success: true, data: publicReport(report) });
 	} catch (error) {
 		return NextResponse.json({ success: false, ...apiError(error, "导入失败，请检查来源数据和文件权限后重试；已完成的会话已保留。") }, { status: 500 });

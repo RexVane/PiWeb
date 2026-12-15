@@ -57,6 +57,7 @@ export async function GET(req: Request) {
 			if (poll) pollTimer = setTimeout(close, POLL_HOLD_MS);
 			else {
 				ping = setInterval(() => write(`event: ping\ndata: {"ts":${Date.now()}}\n\n`), 15_000);
+				ping.unref?.();
 				write(`retry: 2000\n\n`);
 			}
 
@@ -75,7 +76,7 @@ export async function GET(req: Request) {
 			}
 			unsubscribe = sub.unsubscribe;
 			if (!sub.ok) {
-				write(`event: resync\ndata: {"ts":${Date.now()}}\n\n`);
+				write(`id: ${manager.epoch}.${manager.currentSeq}\nevent: resync\ndata: {"type":"resync","ts":${Date.now()}}\n\n`);
 				if (closed) return;
 				if (poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			}
@@ -87,8 +88,8 @@ export async function GET(req: Request) {
 
 	return new Response(stream, {
 		headers: {
-			"Content-Type": "text/event-stream; charset=utf-8",
-			"Cache-Control": "no-cache, no-transform",
+			"Content-Type": poll ? "text/plain; charset=utf-8" : "text/event-stream; charset=utf-8",
+			"Cache-Control": poll ? "no-cache" : "no-cache, no-transform",
 			Connection: "keep-alive",
 			"X-Accel-Buffering": "no",
 		},

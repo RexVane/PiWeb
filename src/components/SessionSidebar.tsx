@@ -95,6 +95,7 @@ function SessionSidebarImpl({
 	pinnedPaths = [],
 	addedWorkspaces,
 	removedWorkspaces = [],
+	missingWorkspaces = [],
 	currentPath,
 	groupBy,
 	orderBy,
@@ -138,6 +139,7 @@ function SessionSidebarImpl({
 	pinnedPaths?: string[];
 	addedWorkspaces: string[];
 	removedWorkspaces?: string[];
+	missingWorkspaces?: string[];
 	currentPath: string | null;
 	groupBy: GroupBy;
 	orderBy: OrderBy;
@@ -171,6 +173,7 @@ function SessionSidebarImpl({
 	/** 已启用的资源面板（placement=panel）：在侧栏各占一项，点开在主区域渲染 */
 }) {
 	const { t, lang } = useI18n();
+	const missingSet = useMemo(() => new Set(missingWorkspaces.map(normPath)), [missingWorkspaces]);
 	const [q, setQ] = useState("");
 	const deferredQ = useDeferredValue(q);
 	const [searchOpen, setSearchOpen] = useState(false);
@@ -704,6 +707,7 @@ function SessionSidebarImpl({
 
 	const workspaceRow = (g: WorkspaceGroup) => {
 		const isUngrouped = g.cwd === "__ungrouped__";
+		const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
 		const open = openSet.has(g.cwd);
 		const isCurrent = !isUngrouped && !!currentCwd && normPath(g.cwd) === normPath(currentCwd);
 		// 草稿新会话属于哪个分组：路径匹配的工作区，否则归未分组
@@ -719,6 +723,8 @@ function SessionSidebarImpl({
 		return (
 			<div key={g.cwd} className="relative">
 				<div
+					data-workspace-missing={isMissing ? "true" : undefined}
+					data-no-invert={isMissing ? "true" : undefined}
 					className="isx-menu-item group relative flex items-center rounded-lg"
 					style={{
 						background: open || isCurrent ? "var(--dsw-hover)" : "transparent",
@@ -731,11 +737,16 @@ function SessionSidebarImpl({
 						marginBottom: 2,
 					}}
 				>
-					<button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => toggleOpen(g.cwd)} title={displayName}>
+					<button
+						className="flex min-w-0 flex-1 items-center gap-2 text-left"
+						style={isMissing ? { opacity: 0.42, color: "var(--dsw-label-caption)" } : undefined}
+						onClick={() => toggleOpen(g.cwd)}
+						title={isMissing ? `${displayName} · ${t.workspaceMissing} (${g.cwd})` : displayName}
+					>
 						<span
 							className="isx-menu-sub"
 							style={{
-								color: "var(--dsw-label-tertiary)",
+								color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)",
 								display: "inline-flex",
 								transform: open ? "rotate(90deg)" : "none",
 								transition: "transform 180ms var(--isx-ease)",
@@ -744,12 +755,23 @@ function SessionSidebarImpl({
 						>
 							<IconTriangleRightFill14 size={11} />
 						</span>
-						<span className="isx-menu-icon" style={{ color: isCurrent ? "var(--dsw-accent)" : "var(--dsw-label-tertiary)", display: "inline-flex", flex: "none" }}>
+						<span
+							className="isx-menu-icon"
+							style={{
+								color: isMissing ? "var(--dsw-label-caption)" : isCurrent ? "var(--dsw-accent)" : "var(--dsw-label-tertiary)",
+								display: "inline-flex",
+								flex: "none",
+							}}
+						>
 							{open ? <IconFolderOpenOutline16 size={15} /> : <IconFolderClose16 size={15} />}
 						</span>
 						<span
 							className="isx-menu-shift truncate"
-							style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: isCurrent ? 500 : 400 }}
+							style={{
+								fontSize: "var(--dsh-ui-font-sm)",
+								fontWeight: isCurrent && !isMissing ? 500 : 400,
+								...(isMissing ? { color: "var(--dsw-label-caption)" } : {}),
+							}}
 						>
 							{displayName}
 						</span>
@@ -772,14 +794,16 @@ function SessionSidebarImpl({
 								<IconEllipsisOutline16 size={14} />
 							</button>
 						)}
-						<button
-							className="icon-btn"
-							style={{ width: 22, height: 22 }}
-							title={isUngrouped ? t.newChat : t.newSessionHere}
-							onClick={() => (isUngrouped ? onNew() : onNewInWorkspace(g.cwd))}
-						>
-							<IconPlusOutline16 size={14} />
-						</button>
+						{!isMissing && (
+							<button
+								className="icon-btn"
+								style={{ width: 22, height: 22 }}
+								title={isUngrouped ? t.newChat : t.newSessionHere}
+								onClick={() => (isUngrouped ? onNew() : onNewInWorkspace(g.cwd))}
+							>
+								<IconPlusOutline16 size={14} />
+							</button>
+						)}
 					</span>
 				</div>
 				{!isUngrouped && rowMenu === g.cwd && (
@@ -985,26 +1009,34 @@ function SessionSidebarImpl({
 					)
 				) : searchOpen ? (
 					// 空查询：工作区平铺（照 dsh 截图）
-					[...workspaceGroups, ...(ungroupedGroup ? [ungroupedGroup] : [])].map((g) => (
-						<div
-							key={g.cwd}
-							className="isx-menu-item flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2"
-							onClick={() => {
-								setSearchOpen(false);
-								toggleOpen(g.cwd);
-							}}
-							title={g.cwd === "__ungrouped__" ? (t.ungrouped || "未分组") : g.cwd}
-						>
-							<span className="isx-menu-icon" style={{ color: "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-								<IconFolderClose16 size={15} />
-							</span>
-							<span className="isx-menu-shift truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
-								{g.cwd === "__ungrouped__"
-									? (t.ungrouped || "未分组")
-									: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd))}
-							</span>
-						</div>
-					))
+					[...workspaceGroups, ...(ungroupedGroup ? [ungroupedGroup] : [])].map((g) => {
+						const isUngrouped = g.cwd === "__ungrouped__";
+						const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
+						const label = isUngrouped
+							? (t.ungrouped || "未分组")
+							: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd));
+						return (
+							<div
+								key={g.cwd}
+								data-workspace-missing={isMissing ? "true" : undefined}
+								data-no-invert={isMissing ? "true" : undefined}
+								className="isx-menu-item flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2"
+								style={isMissing ? { opacity: 0.42, color: "var(--dsw-label-caption)" } : undefined}
+								onClick={() => {
+									setSearchOpen(false);
+									toggleOpen(g.cwd);
+								}}
+								title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
+							>
+								<span className="isx-menu-icon" style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
+									<IconFolderClose16 size={15} />
+								</span>
+								<span className="isx-menu-shift truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
+									{label}
+								</span>
+							</div>
+						);
+					})
 				) : groupBy === "workspace" ? (
 					// 按工作区分组
 					workspaceGroups.length === 0 && !ungroupedGroup ? (
@@ -1040,18 +1072,29 @@ function SessionSidebarImpl({
 								</div>
 							)}
 							{(flatSessions.length === 0
-						? [...workspaceGroups, ...(ungroupedGroup ? [ungroupedGroup] : [])].map((g) => (
-								<div key={g.cwd} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2" title={g.cwd}>
-									<span style={{ color: "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-										<IconFolderClose16 size={15} />
-									</span>
-									<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
-										{g.cwd === "__ungrouped__"
-											? (t.ungrouped || "未分组")
-											: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd))}
-									</span>
-								</div>
-						  ))
+						? [...workspaceGroups, ...(ungroupedGroup ? [ungroupedGroup] : [])].map((g) => {
+								const isUngrouped = g.cwd === "__ungrouped__";
+								const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
+								const label = isUngrouped
+									? (t.ungrouped || "未分组")
+									: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd));
+								return (
+									<div
+										key={g.cwd}
+										data-workspace-missing={isMissing ? "true" : undefined}
+										className="flex items-center gap-2.5 rounded-lg px-2.5 py-2"
+										style={isMissing ? { opacity: 0.42, color: "var(--dsw-label-caption)" } : undefined}
+										title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
+									>
+										<span style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
+											<IconFolderClose16 size={15} />
+										</span>
+										<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
+											{label}
+										</span>
+									</div>
+								);
+						  })
 						: flatSessions.map((s) => sessionRow(s, false)))}
 							</>
 					)}

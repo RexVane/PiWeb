@@ -2069,7 +2069,11 @@ function shutdownSession(session: AgentSession): Promise<void> {
 		} catch (error) {
 			console.warn("[piweb] Session disposal failed", error instanceof Error ? error.name : "UnknownError");
 		}
-		await releaseSessionModelRuntime(session.modelRuntime).catch((error) => console.warn("[piweb] Model runtime cleanup failed", error));
+		try {
+			await releaseSessionModelRuntime(session.modelRuntime);
+		} catch (error) {
+			console.warn("[piweb] Model runtime cleanup failed", error);
+		}
 	});
 	shuttingDown.set(session, done);
 	return done;
@@ -2419,9 +2423,11 @@ export function disposeSession(m: Managed): Promise<void> {
 	})();
 	disposalTasks.set(m, task);
 	pathDisposals.set(m.sessionPath, task);
-	void task.then(() => {
-		if (pathDisposals.get(m.sessionPath) === task) pathDisposals.delete(m.sessionPath);
-	}, (error) => console.warn("[piweb] Session cleanup failed", error));
+	void task
+		.catch((error) => console.warn("[piweb] Session cleanup failed", error))
+		.finally(() => {
+			if (pathDisposals.get(m.sessionPath) === task) pathDisposals.delete(m.sessionPath);
+		});
 	return task;
 }
 
@@ -3787,3 +3793,18 @@ registerActiveSessionRuntime({
 		return true;
 	},
 });
+
+const AGENT_SHUTDOWN_KEY = Symbol.for("piweb.agentShutdownRegistered");
+if (!(globalThis as Record<PropertyKey, unknown>)[AGENT_SHUTDOWN_KEY]) {
+	(globalThis as Record<PropertyKey, unknown>)[AGENT_SHUTDOWN_KEY] = true;
+	void import("./graceful-shutdown")
+		.then(({ registerShutdownHook }) => {
+			registerShutdownHook(
+				async () => {
+					await Promise.allSettled([...sessions.values()].map((managed) => disposeSession(managed)));
+				},
+				{ name: "agent-sessions" },
+			);
+		})
+		.catch(() => undefined);
+}

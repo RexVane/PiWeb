@@ -7,16 +7,36 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getAgentDir } from "./agent-paths";
-import { samePath } from "./path-boundary";
+import { BoundaryError, isPathInside, samePath } from "./path-boundary";
 
 export function noWorkspaceDirPath(agentDir = getAgentDir()): string {
 	return path.join(agentDir, "scratch");
 }
 
+async function assertManagedDir(dir: string, agentDir: string): Promise<string> {
+	try {
+		await fs.mkdir(dir, { recursive: true });
+	} catch (error: unknown) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code === "EEXIST" || code === "ENOTDIR") {
+			throw new BoundaryError("managed workspace path is not a directory");
+		}
+		throw error;
+	}
+	const realAgent = await fs.realpath(agentDir).catch(() => path.resolve(agentDir));
+	const realDir = await fs.realpath(dir).catch(() => path.resolve(dir));
+	if (!isPathInside(realAgent, realDir)) {
+		throw new BoundaryError("managed workspace path escapes Pi agent directory");
+	}
+	const stat = await fs.stat(realDir);
+	if (!stat.isDirectory()) {
+		throw new BoundaryError("managed workspace path is not a directory");
+	}
+	return realDir;
+}
+
 export async function ensureNoWorkspaceDir(agentDir = getAgentDir()): Promise<string> {
-	const dir = noWorkspaceDirPath(agentDir);
-	await fs.mkdir(dir, { recursive: true });
-	return fs.realpath(dir).catch(() => path.resolve(dir));
+	return assertManagedDir(noWorkspaceDirPath(agentDir), agentDir);
 }
 
 export async function resolveNoWorkspaceDir(agentDir = getAgentDir()): Promise<string> {
@@ -32,8 +52,7 @@ export async function isNoWorkspaceDir(cwd: string | null | undefined, agentDir 
 }
 
 export async function createVirtualWorkspaceDir(name: string, agentDir = getAgentDir()): Promise<string> {
-	const root = path.join(agentDir, "workspaces");
-	await fs.mkdir(root, { recursive: true });
+	const root = await assertManagedDir(path.join(agentDir, "workspaces"), agentDir);
 	const asciiSlug = name
 		.trim()
 		.toLowerCase()
@@ -42,6 +61,5 @@ export async function createVirtualWorkspaceDir(name: string, agentDir = getAgen
 		.slice(0, 32);
 	const folder = `${asciiSlug || "workspace"}-${randomUUID().slice(0, 8)}`;
 	const dir = path.join(root, folder);
-	await fs.mkdir(dir, { recursive: true });
-	return fs.realpath(dir).catch(() => path.resolve(dir));
+	return assertManagedDir(dir, agentDir);
 }

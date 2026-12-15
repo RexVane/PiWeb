@@ -35,6 +35,8 @@ export const CLEANUP_RETRY_MS = 60 * 1000;
 export const FLUSH_MS = 16;
 export const TITLE_LIMIT = 120;
 const EVENT_BUFFER_CAP = 512;
+const EVENT_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
+const MAX_PENDING_CHARS = 512 * 1024;
 const CLOSED_ID_CAP = 1000;
 
 export class TerminalError extends Error {
@@ -113,6 +115,7 @@ interface TerminalRecord {
 	readonly serialize: SerializeAddonType;
 	readonly attachments: Map<string, number>;
 	readonly disposers: PtyDisposable[];
+	exitDisposer?: PtyDisposable;
 	title: string;
 	cols: number;
 	rows: number;
@@ -147,11 +150,16 @@ export class TerminalManager {
 	private readonly reserved = new Set<string>();
 	private readonly failures = new Map<string, CleanupFailure>();
 	private readonly subscribers = new Set<TerminalSubscriber>();
-	private readonly eventBuffer: Array<{ seq: number; event: TerminalBusEvent }> = [];
+	private readonly eventBuffer: Array<{ seq: number; bytes: number; event: TerminalBusEvent }> = [];
+	private eventBufferBytes = 0;
 	private readonly reaper: ReturnType<typeof setInterval> | null;
 	private readonly idleTimeoutMs: number;
 	readonly epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 	private busSeq = 0;
+
+	get currentSeq(): number {
+		return this.busSeq;
+	}
 	private module: PtyModule | null | undefined = undefined;
 	private failure: string | null = null;
 
@@ -302,6 +310,9 @@ export class TerminalManager {
 					if (record.closed) return;
 					this.touch(record);
 					record.pending += data;
+					if (record.pending.length > MAX_PENDING_CHARS) {
+						record.pending = record.pending.slice(-MAX_PENDING_CHARS);
+					}
 					if (record.flush === null) {
 						record.flush = setTimeout(() => {
 							record.flush = null;
@@ -312,26 +323,30 @@ export class TerminalManager {
 				}),
 			);
 
-			record.disposers.push(
-				proc.onExit(({ exitCode }) => {
-					exited = true;
-					record.exited = true;
-					if (record.closed) return;
-					if (record.flush !== null) {
-						clearTimeout(record.flush);
-						record.flush = null;
-					}
-					record.state = "exited";
-					record.exitCode = exitCode;
-					record.controllerId = undefined;
-					record.attachments.clear();
-					void (async () => {
-						await this.flushOutput(record);
-						await record.outputChain;
-						this.publishState(record);
-					})();
-				}),
-			);
+			record.exitDisposer = proc.onExit(({ exitCode }) => {
+				exited = true;
+				record.exited = true;
+				try {
+					record.exitDisposer?.dispose();
+				} catch {
+					// Already disposed.
+				}
+				record.exitDisposer = undefined;
+				if (record.closed) return;
+				if (record.flush !== null) {
+					clearTimeout(record.flush);
+					record.flush = null;
+				}
+				record.state = "exited";
+				record.exitCode = exitCode;
+				record.controllerId = undefined;
+				record.attachments.clear();
+				void (async () => {
+					await this.flushOutput(record);
+					await record.outputChain;
+					this.publishState(record);
+				})();
+			});
 
 			this.terminals.set(id, record);
 			registered = true;
@@ -459,7 +474,7 @@ export class TerminalManager {
 		}
 	}
 
-	close(id: string): boolean {
+	close(id: string, options?: { immediate?: boolean }): boolean {
 		const record = this.terminals.get(id);
 		if (record === undefined) return false;
 		this.terminals.delete(id);
@@ -469,18 +484,28 @@ export class TerminalManager {
 		}
 		this.closedIds.add(id);
 		record.closed = true;
+		record.pending = "";
 		record.controllerId = undefined;
 		record.attachments.clear();
 		if (record.flush !== null) {
 			clearTimeout(record.flush);
 			record.flush = null;
 		}
+		// 回收已关终端占用的大块输出缓存，避免环形缓冲滞留已结束终端的高水位内存。
+		for (let i = this.eventBuffer.length - 1; i >= 0; i -= 1) {
+			const entry = this.eventBuffer[i]!;
+			if (entry.event.type === "terminal_output" && entry.event.terminalId === id) {
+				this.eventBufferBytes = Math.max(0, this.eventBufferBytes - entry.bytes);
+				this.eventBuffer.splice(i, 1);
+			}
+		}
 		this.emit({
 			type: "terminal_closed",
 			terminalId: id,
 			sessionPath: record.sessionPath,
 		});
-		this.disposeLater(record);
+		if (options?.immediate) this.disposeRecordNow(record);
+		else this.disposeLater(record);
 		return true;
 	}
 
@@ -515,7 +540,7 @@ export class TerminalManager {
 		for (const failure of this.failures.values()) {
 			if (failure.timer !== null) clearTimeout(failure.timer);
 		}
-		for (const id of [...this.terminals.keys()]) this.close(id);
+		for (const id of [...this.terminals.keys()]) this.close(id, { immediate: true });
 	}
 
 	reap(now = this.now()): void {
@@ -599,8 +624,16 @@ export class TerminalManager {
 	private emit(event: TerminalBusEvent): void {
 		const seq = ++this.busSeq;
 		const stamped = { ...event, busSeq: seq };
-		this.eventBuffer.push({ seq, event: stamped });
-		while (this.eventBuffer.length > EVENT_BUFFER_CAP) this.eventBuffer.shift();
+		const bytes = event.type === "terminal_output" ? Buffer.byteLength(event.data, "utf8") : 256;
+		this.eventBuffer.push({ seq, bytes, event: stamped });
+		this.eventBufferBytes += bytes;
+		while (
+			this.eventBuffer.length > EVENT_BUFFER_CAP
+			|| (this.eventBuffer.length > 1 && this.eventBufferBytes > EVENT_BUFFER_MAX_BYTES)
+		) {
+			const dropped = this.eventBuffer.shift();
+			if (dropped) this.eventBufferBytes = Math.max(0, this.eventBufferBytes - dropped.bytes);
+		}
 		for (const subscriber of [...this.subscribers]) {
 			try {
 				subscriber(seq, stamped);
@@ -610,28 +643,40 @@ export class TerminalManager {
 		}
 	}
 
-	private disposeLater(record: TerminalRecord): void {
-		void (async () => {
-			await record.outputChain.catch(() => undefined);
-			for (const disposer of record.disposers) {
-				try {
-					disposer.dispose();
-				} catch {
-					// Already disposed on process exit.
-				}
-			}
-			if (record.state === "running" && !record.exited) {
-				try {
-					terminatePtyProcess(record);
-				} catch (err) {
-					this.recordCleanupFailure(record, err);
-				}
-			}
+	private disposeRecordNow(record: TerminalRecord): void {
+		for (const disposer of record.disposers) {
 			try {
-				record.screen.dispose();
+				disposer.dispose();
+			} catch {
+				// Already disposed on process exit.
+			}
+		}
+		// 保留 exitDisposer 直到进程退出或强杀超时，确保 record.exited 能准确更新，避免向已复用 PID 误发 SIGKILL。
+		if (record.state === "running" && !record.exited) {
+			try {
+				terminatePtyProcess(record);
+			} catch (err) {
+				this.recordCleanupFailure(record, err);
+			}
+		} else {
+			try {
+				record.exitDisposer?.dispose();
 			} catch {
 				// Already disposed.
 			}
+			record.exitDisposer = undefined;
+		}
+		try {
+			record.screen.dispose();
+		} catch {
+			// Already disposed.
+		}
+	}
+
+	private disposeLater(record: TerminalRecord): void {
+		void (async () => {
+			await record.outputChain.catch(() => undefined);
+			this.disposeRecordNow(record);
 		})();
 	}
 
@@ -687,7 +732,7 @@ export class TerminalManager {
 	}
 }
 
-function terminatePtyHandle(proc: PtyProcess, isExited: () => boolean): void {
+function terminatePtyHandle(proc: PtyProcess, isExited: () => boolean, onEscalationDone?: () => void): void {
 	const pid = proc.pid;
 	proc.kill();
 	if (process.platform !== "win32" && typeof pid === "number" && pid > 0) {
@@ -697,24 +742,33 @@ function terminatePtyHandle(proc: PtyProcess, isExited: () => boolean): void {
 			// Process group already gone or same leader already signaled.
 		}
 		const escalate = setTimeout(() => {
-			if (isExited()) return;
-			try {
-				process.kill(-pid, "SIGKILL");
-			} catch {
-				// Group gone.
+			if (!isExited()) {
+				try {
+					process.kill(-pid, "SIGKILL");
+				} catch {
+					// Group gone.
+				}
+				try {
+					proc.kill("SIGKILL");
+				} catch {
+					// Process gone.
+				}
 			}
-			try {
-				proc.kill("SIGKILL");
-			} catch {
-				// Process gone.
-			}
+			onEscalationDone?.();
 		}, 1500);
 		escalate.unref?.();
 	}
 }
 
 function terminatePtyProcess(record: TerminalRecord): void {
-	terminatePtyHandle(record.proc, () => record.exited);
+	terminatePtyHandle(record.proc, () => record.exited, () => {
+		try {
+			record.exitDisposer?.dispose();
+		} catch {
+			// Already disposed.
+		}
+		record.exitDisposer = undefined;
+	});
 }
 
 function readForegroundProcess(record: TerminalRecord): string | undefined {

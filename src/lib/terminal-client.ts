@@ -54,7 +54,21 @@ type InputBatch = {
 };
 const pendingInputById = new Map<string, InputBatch[]>();
 const activeInputPumpById = new Map<string, Promise<void>>();
+const inflightRefreshByScope = new Map<string, Promise<{
+	support: TerminalSupport;
+	environment: TerminalEnvironment;
+	shells: TerminalShell[];
+	defaultShell: TerminalShell | null;
+	terminals: TerminalInfo[];
+	cleanup: TerminalCleanupFailure[];
+}>>();
+const scopeMutationSeq = new Map<string, number>();
 let streamRefCount = 0;
+
+function bumpScopeMutation(scopeKey: string): void {
+	if (!scopeKey) return;
+	scopeMutationSeq.set(scopeKey, (scopeMutationSeq.get(scopeKey) ?? 0) + 1);
+}
 let stopStream: (() => void) | null = null;
 let hadStreamOpen = false;
 
@@ -104,6 +118,8 @@ export function resetTerminalClientState(): void {
 	}
 	pendingInputById.clear();
 	activeInputPumpById.clear();
+	inflightRefreshByScope.clear();
+	scopeMutationSeq.clear();
 	notifyStore();
 }
 
@@ -230,8 +246,12 @@ function startTerminalStream(): () => void {
 	const url = "/api/terminal/events";
 	const processPayload = (raw: string) => {
 		try {
-			const event = JSON.parse(raw) as TerminalBusEvent;
-			if (event && typeof event.type === "string") handleBusEvent(event);
+			const event = JSON.parse(raw) as TerminalBusEvent | { type?: string };
+			if (event?.type === "resync") {
+				emitResync();
+				return;
+			}
+			if (event && typeof event.type === "string") handleBusEvent(event as TerminalBusEvent);
 		} catch {
 			// Ignore malformed frames.
 		}
@@ -255,7 +275,7 @@ function startTerminalStream(): () => void {
 		hadStreamOpen = true;
 	};
 	es.onmessage = (evt) => processPayload(evt.data);
-	es.addEventListener("resync", () => emitResync());
+	es.addEventListener?.("resync", () => emitResync());
 	return () => es.close();
 }
 
@@ -289,55 +309,71 @@ export async function refreshTerminalState(options: { sessionPath: string; cwd: 
 	terminals: TerminalInfo[];
 	cleanup: TerminalCleanupFailure[];
 }> {
-	const params = new URLSearchParams();
-	if (options.sessionPath) params.set("sessionPath", options.sessionPath);
-	if (options.cwd) params.set("cwd", options.cwd);
-	const res = await fetch(`/api/terminal?${params.toString()}`, { cache: "no-store" });
-	const data = await unwrapResponse<{
-		support?: TerminalSupport;
-		environment?: TerminalEnvironment;
-		shells?: TerminalShell[];
-		defaultShell?: TerminalShell | null;
-		terminals?: TerminalInfo[];
-		cleanup?: TerminalCleanupFailure[];
-	}>(res);
-	const terminals = Array.isArray(data?.terminals) ? data.terminals : [];
-	const shells = Array.isArray(data?.shells) ? data.shells : [];
-	const cleanup = Array.isArray(data?.cleanup) ? data.cleanup : [];
-	const normalized = {
-		support: data?.support ?? null,
-		environment: data?.environment ?? null,
-		shells,
-		defaultShell: data?.defaultShell ?? null,
-		terminals,
-		cleanup,
-	};
-	updateState((prev) => {
-		const currentActive = prev.activeIdByScope[options.scopeKey];
-		const stillPresent = currentActive && terminals.some((item) => item.id === currentActive);
-		const nextActive = { ...prev.activeIdByScope };
-		if (stillPresent) nextActive[options.scopeKey] = currentActive;
-		else if (terminals.length > 0) nextActive[options.scopeKey] = terminals[0]!.id;
-		else delete nextActive[options.scopeKey];
+	const inflight = inflightRefreshByScope.get(options.scopeKey);
+	if (inflight) return inflight;
+	const startSeq = scopeMutationSeq.get(options.scopeKey) ?? 0;
+	const request = (async () => {
+		const params = new URLSearchParams();
+		if (options.sessionPath) params.set("sessionPath", options.sessionPath);
+		if (options.cwd) params.set("cwd", options.cwd);
+		const res = await fetch(`/api/terminal?${params.toString()}`, { cache: "no-store" });
+		const data = await unwrapResponse<{
+			support?: TerminalSupport;
+			environment?: TerminalEnvironment;
+			shells?: TerminalShell[];
+			defaultShell?: TerminalShell | null;
+			terminals?: TerminalInfo[];
+			cleanup?: TerminalCleanupFailure[];
+		}>(res);
+		const terminals = Array.isArray(data?.terminals) ? data.terminals : [];
+		const shells = Array.isArray(data?.shells) ? data.shells : [];
+		const cleanup = Array.isArray(data?.cleanup) ? data.cleanup : [];
+		const normalized = {
+			support: data?.support ?? null,
+			environment: data?.environment ?? null,
+			shells,
+			defaultShell: data?.defaultShell ?? null,
+			terminals,
+			cleanup,
+		};
+		// 若请求在途期间该作用域发生过新建/关闭变更，避免旧快照覆盖新状态。
+		if ((scopeMutationSeq.get(options.scopeKey) ?? 0) === startSeq) {
+			updateState((prev) => {
+				const currentActive = prev.activeIdByScope[options.scopeKey];
+				const stillPresent = currentActive && terminals.some((item) => item.id === currentActive);
+				const nextActive = { ...prev.activeIdByScope };
+				if (stillPresent) nextActive[options.scopeKey] = currentActive;
+				else if (terminals.length > 0) nextActive[options.scopeKey] = terminals[0]!.id;
+				else delete nextActive[options.scopeKey];
+				return {
+					...prev,
+					support: normalized.support ?? prev.support,
+					environment: normalized.environment ?? prev.environment,
+					shells: normalized.shells,
+					defaultShell: normalized.defaultShell,
+					cleanup: normalized.cleanup,
+					byScope: { ...prev.byScope, [options.scopeKey]: terminals },
+					activeIdByScope: nextActive,
+				};
+			});
+		}
 		return {
-			...prev,
-			support: normalized.support ?? prev.support,
-			environment: normalized.environment ?? prev.environment,
+			support: normalized.support ?? { available: false },
+			environment: normalized.environment ?? { cwd: options.cwd, maxCols: 500, maxRows: 200, maxInputBytes: 65536, scrollback: 1000 },
 			shells: normalized.shells,
 			defaultShell: normalized.defaultShell,
+			terminals,
 			cleanup: normalized.cleanup,
-			byScope: { ...prev.byScope, [options.scopeKey]: terminals },
-			activeIdByScope: nextActive,
 		};
-	});
-	return {
-		support: normalized.support ?? { available: false },
-		environment: normalized.environment ?? { cwd: options.cwd, maxCols: 500, maxRows: 200, maxInputBytes: 65536, scrollback: 1000 },
-		shells: normalized.shells,
-		defaultShell: normalized.defaultShell,
-		terminals,
-		cleanup: normalized.cleanup,
-	};
+	})();
+	inflightRefreshByScope.set(options.scopeKey, request);
+	try {
+		return await request;
+	} finally {
+		if (inflightRefreshByScope.get(options.scopeKey) === request) {
+			inflightRefreshByScope.delete(options.scopeKey);
+		}
+	}
 }
 
 export async function createTerminalTab(input: {
@@ -360,6 +396,7 @@ export async function createTerminalTab(input: {
 		}),
 	});
 	const { terminal } = await unwrapResponse<{ terminal: TerminalInfo }>(res);
+	bumpScopeMutation(terminal.sessionPath);
 	updateState((prev) => {
 		const list = prev.byScope[terminal.sessionPath] ?? [];
 		const nextList = list.some((item) => item.id === terminal.id) ? list : [...list, terminal];
@@ -495,18 +532,37 @@ export async function renameTerminalTab(id: string, title: string): Promise<Term
 }
 
 /** Close a terminal tab and immediately terminate its shell process on the host. */
-export async function closeTerminalTab(scopeKey: string, id: string): Promise<boolean> {
-	const willBeEmpty = terminalsForScope(currentState, scopeKey).filter((item) => item.id !== id).length === 0;
-	updateState((prev) => ({
-		...prev,
-		suppressedAutoOpenByScope: willBeEmpty
-			? { ...prev.suppressedAutoOpenByScope, [scopeKey]: true }
-			: prev.suppressedAutoOpenByScope,
-	}));
-	removeTerminalInfo(scopeKey, id);
-	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE" });
-	const { closed } = await unwrapResponse<{ closed: boolean }>(res);
-	return closed;
+export async function closeTerminalTab(
+	scopeKey: string,
+	id: string,
+	options?: { optimistic?: boolean },
+): Promise<boolean> {
+	const optimistic = options?.optimistic !== false;
+	const previousInfo = terminalsForScope(currentState, scopeKey).find((item) => item.id === id);
+	const commitRemoval = () => {
+		bumpScopeMutation(scopeKey);
+		const willBeEmpty = terminalsForScope(currentState, scopeKey).filter((item) => item.id !== id).length === 0;
+		updateState((prev) => ({
+			...prev,
+			suppressedAutoOpenByScope: willBeEmpty
+				? { ...prev.suppressedAutoOpenByScope, [scopeKey]: true }
+				: prev.suppressedAutoOpenByScope,
+		}));
+		removeTerminalInfo(scopeKey, id);
+	};
+	if (optimistic) commitRemoval();
+	try {
+		const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE" });
+		const { closed } = await unwrapResponse<{ closed: boolean }>(res);
+		if (!optimistic) commitRemoval();
+		return closed;
+	} catch (error) {
+		if (optimistic && previousInfo) {
+			bumpScopeMutation(scopeKey);
+			upsertTerminalInfo(previousInfo);
+		}
+		throw error;
+	}
 }
 
 export function detachTerminal(id: string, attachmentId: string): void {

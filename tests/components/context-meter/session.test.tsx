@@ -30,10 +30,11 @@ const snapshot = (messages: unknown[] = []) => ({
 	contextUsage: null,
 });
 async function open(name: string, messages: unknown[] = []) {
-	const count = EventSourceFixture.instances.length;
+	const agentStreams = () => EventSourceFixture.instances.filter((es) => es.url.startsWith("/api/agent/") && es.url.endsWith("/events"));
+	const count = agentStreams().length;
 	fireEvent.click(screen.getByRole("button", { name }));
-	await waitFor(() => expect(EventSourceFixture.instances.length).toBe(count + 1));
-	const stream = EventSourceFixture.instances.at(-1)!;
+	await waitFor(() => expect(agentStreams().length).toBe(count + 1));
+	const stream = agentStreams().at(-1)!;
 	await act(async () => stream.emit({ type: "snapshot", snapshot: snapshot(messages) }));
 	return stream;
 }

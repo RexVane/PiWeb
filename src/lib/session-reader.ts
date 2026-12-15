@@ -306,8 +306,9 @@ async function scanSessions(): Promise<SessionSummary[]> {
 		try {
 			for (const f of await fs.readdir(directory)) if (f.endsWith(".jsonl")) files.push(path.join(directory, f));
 		} catch (error) {
-			// 目录在扫描期间被删掉是正常并发，按空处理；其它错误（权限、IO）上报
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			// 目录在扫描期间被删掉或指向普通文件/循环符号链接时按空跳过；其它错误（权限、IO）上报
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return;
 			logSessionScanFailure("会话子目录", directory, error);
 			throw error;
 		}
@@ -356,8 +357,31 @@ async function scanSessions(): Promise<SessionSummary[]> {
 	return out;
 }
 
-/** 列表短缓存：多标签每 3 秒各轮询一次，1.2 秒 TTL 吸收并发请求 */
-let listCache: { at: number; source: string; list: SessionSummary[] } | null = null;
+/** 列表短缓存：多标签每 3 秒各轮询一次，1.2 秒 TTL 吸收并发请求与深分页连续切片。 */
+interface SessionListCache {
+	at: number;
+	source: string;
+	version: number;
+	/** 已按 modified desc + path asc 排好序的全量会话列表，查询与分页直接复用，不再重复排序。 */
+	sorted: SessionSummary[];
+	/** 同代缓存下的搜索过滤结果（天然保留顺序），上限 16 个避免内存增长。 */
+	queries: Map<string, SessionSummary[]>;
+}
+
+const LIST_CACHE_TTL_MS = 1200;
+const QUERY_CACHE_MAX = 16;
+let listCache: SessionListCache | null = null;
+let listCacheVersion = 0;
+
+/** 删除或导入会话后立即失效列表短缓存，避免 1.2s 内轮询把已删会话复活到侧栏。 */
+export function invalidateSessionListCache(sessionPath?: string): void {
+	listCache = null;
+	listCacheVersion += 1;
+	if (sessionPath) {
+		summaryCache.delete(sessionPath);
+		summaryCache.delete(path.resolve(sessionPath));
+	}
+}
 
 export interface SessionListOptions {
 	/** 跳过排序后的前 N 条；只在传了 limit 时生效 */
@@ -366,39 +390,71 @@ export interface SessionListOptions {
 	limit?: number;
 }
 
-export async function listSessions(query?: string, options: SessionListOptions = {}): Promise<SessionSummary[]> {
+export interface SessionListSnapshot {
+	readonly list: readonly SessionSummary[];
+	readonly version: number;
+	readonly source: string;
+}
+
+async function getSortedSessionCache(): Promise<SessionListCache> {
 	const source = indexPath();
-	let list: SessionSummary[];
-	if (listCache && listCache.source === source && Date.now() - listCache.at < 1200) {
-		list = listCache.list;
-	} else {
-		if (scanning && scanSource !== source) await scanning;
-		await loadIndex();
-		scanSource = source;
-		scanning ??= scanSessions().finally(() => { scanning = null; scanSource = null; });
-		list = await scanning;
-		listCache = { at: Date.now(), source, list };
-		// 顺带看看开着的会话有没有被终端 pi 写过（见 agent-manager syncWithDisk）
-		syncLoadedSessionsFromDisk();
+	if (listCache && listCache.source === source && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
+		return listCache;
 	}
-	if (query?.trim()) {
-		const q = query.trim().toLowerCase();
-		list = list.filter(
-			(s) =>
-				s.name?.toLowerCase().includes(q) ||
-				s.firstMessage.toLowerCase().includes(q) ||
-				s.cwd.toLowerCase().includes(q),
-		);
+	if (scanning && scanSource !== source) await scanning;
+	await loadIndex();
+	scanSource = source;
+	scanning ??= scanSessions().finally(() => { scanning = null; scanSource = null; });
+	const raw = await scanning;
+	// 同一时间戳的会话按路径定序：扫描是并发的，顺序不固定会让 ETag 抖动、侧栏顺序跳动。
+	// 只在入缓存时排一次，后续分页和并发轮询直接 O(limit) 切片。
+	const sorted = [...raw].sort((a, b) => b.modified.localeCompare(a.modified) || a.path.localeCompare(b.path));
+	listCache = { at: Date.now(), source, version: ++listCacheVersion, sorted, queries: new Map() };
+	// 顺带看看开着的会话有没有被终端 pi 写过（见 agent-manager syncWithDisk）
+	syncLoadedSessionsFromDisk();
+	return listCache;
+}
+
+function filterCachedSessions(cache: SessionListCache, query?: string): readonly SessionSummary[] {
+	const q = query?.trim().toLowerCase() ?? "";
+	if (!q) return cache.sorted;
+	const hit = cache.queries.get(q);
+	if (hit) return hit;
+	// cache.sorted 已排好序，filter 天然保持原序，无需再次 O(N log N) 排序。
+	const filtered = cache.sorted.filter(
+		(s) =>
+			s.name?.toLowerCase().includes(q) ||
+			s.firstMessage.toLowerCase().includes(q) ||
+			s.cwd.toLowerCase().includes(q),
+	);
+	if (cache.queries.size >= QUERY_CACHE_MAX) {
+		const oldest = cache.queries.keys().next().value;
+		if (oldest !== undefined) cache.queries.delete(oldest);
 	}
-	// 同一时间戳的会话按路径定序：扫描是并发的，顺序不固定会让 ETag 抖动、侧栏顺序跳动
-	list = [...list].sort((a, b) => b.modified.localeCompare(a.modified) || a.path.localeCompare(b.path));
+	cache.queries.set(q, filtered);
+	return filtered;
+}
+
+/** 返回带版本号的只读已排序快照，供 /api/sessions 在深分页时直接复用缓存切片。 */
+export async function listSessionsSnapshot(query?: string): Promise<SessionListSnapshot> {
+	const cache = await getSortedSessionCache();
+	return {
+		list: filterCachedSessions(cache, query),
+		version: cache.version,
+		source: cache.source,
+	};
+}
+
+export async function listSessions(query?: string, options: SessionListOptions = {}): Promise<SessionSummary[]> {
+	const cache = await getSortedSessionCache();
+	const matched = filterCachedSessions(cache, query);
 	const { limit, offset } = options;
 	// 分页是可选的：不传 limit 时返回全量（老调用方语义），只在调用方显式要一页时才截断。
 	// 参数非法时整段忽略（退化成全量），不静默返回一个不完整的列表。
-	if (limit === undefined) return list;
+	if (limit === undefined) return matched.slice();
 	const start = offset ?? 0;
-	if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(start) || start < 0) return list;
-	return list.slice(start, start + limit);
+	if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(start) || start < 0) return matched.slice();
+	return matched.slice(start, start + limit);
 }
 
 export async function deleteSession(sessionPath: string): Promise<void | { warning: string }> {
@@ -426,6 +482,8 @@ export async function deleteSession(sessionPath: string): Promise<void | { warni
 	const removed = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
 	if (!isPathInside(realRoot, removed)) throw new BoundaryError("session path escapes the Pi session store");
 	await moveToTrash(removed, { managedRoot: realRoot, expectedLink: stat.isSymbolicLink(), expectedKind: "file", expectedCanonical: stat.isSymbolicLink() ? undefined : realTarget, expectedIdentity: { dev: stat.dev, ino: stat.ino } });
+	invalidateSessionListCache(removed);
+	invalidateSessionListCache(target);
 	if (uploads.length) {
 		try { await removeUnreferencedUploads(uploads); }
 		catch { return { warning: "会话已移到系统回收站，但部分附件未能回收，已保留原文件。" }; }
@@ -474,6 +532,8 @@ export async function permanentlyDeleteSession(sessionPath: string): Promise<voi
 		}
 		await fs.unlink(source);
 	});
+	invalidateSessionListCache(removed);
+	invalidateSessionListCache(target);
 	if (uploads.length) {
 		// 附件可能是用户贴图 / 上传的唯一副本：会话记录永久删除后，仅被它引用的附件仍进系统回收站。
 		try { await removeUnreferencedUploads(uploads); }

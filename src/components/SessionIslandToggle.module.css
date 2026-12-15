@@ -1,0 +1,299 @@
+/* 顶栏「会话岛（Session Island）」开关 + 边框流光样式：
+ * - 空闲或面板展开时：30×30 方角图标按钮
+ * - 有进行中任务且面板收起时：平滑展开为胶囊（单类显示 图标+标题+数量；多类省略标题并用竖线分隔）
+ * - 只要有任务运行中，圆角边框持续播放顺时针渐变流光（面板打开后缩回图标时仍保留流光）
+ */
+
+.trigger {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	height: 30px;
+	min-width: 30px;
+	padding: 0;
+	gap: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	cursor: pointer;
+	user-select: none;
+	--motion: 400ms cubic-bezier(0.2, 0, 0, 1);
+	transition:
+		background 180ms ease,
+		color 180ms ease,
+		transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.trigger:hover:not(:disabled) {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.trigger:active:not(:disabled) {
+	transform: scale(0.96);
+}
+
+.trigger[data-running] {
+	color: var(--dsw-label-primary);
+}
+
+.trigger[aria-expanded="true"] {
+	color: var(--dsw-label-primary);
+	background: var(--dsw-active);
+}
+
+@media (hover: hover) {
+	.trigger[aria-expanded="true"]:hover:not(:disabled) {
+		color: var(--dsw-label-primary);
+		background: var(--dsw-active);
+	}
+}
+
+/* 可收缩列：使用 1fr <-> 0fr 网格列驱动宽度、位移与显隐同步过渡。 */
+.collapse {
+	display: grid;
+	grid-template-columns: 1fr;
+	overflow-x: clip;
+	transition: grid-template-columns var(--motion);
+}
+
+.collapse > * {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 0;
+	white-space: nowrap;
+	transition:
+		padding var(--motion),
+		opacity var(--motion),
+		visibility var(--motion);
+}
+
+.collapse > * > * {
+	flex: none;
+}
+
+.collapse[data-collapsed] {
+	grid-template-columns: 0fr;
+}
+
+.collapse[data-collapsed] > * {
+	padding-inline: 0;
+	opacity: 0;
+	visibility: hidden;
+}
+
+/* 默认图标：15px 图标 + 两侧 7.5px 内边距 = 30px 精确方框。 */
+.glyph > * {
+	padding-inline: 7.5px;
+}
+
+.glyph svg {
+	transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.trigger:hover:not(:disabled) .glyph svg {
+	transform: scale(1.1);
+}
+
+/* 单个活动分区：图标 + （单类运行时）标题 + 数量。 */
+.part > * {
+	position: relative;
+	padding-inline: 9px;
+	font-size: 12.5px;
+	line-height: 1;
+}
+
+@starting-style {
+	.part {
+		grid-template-columns: 0fr;
+	}
+
+	.part > * {
+		padding-inline: 0;
+		opacity: 0;
+	}
+}
+
+/* 多类活动同时展示时，在后续可见分区左侧淡入 0.5px 竖向分隔线。 */
+.part > *::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 0.5px;
+	height: 11px;
+	background: var(--dsw-border-l3);
+	opacity: 0;
+	transition: opacity var(--motion);
+}
+
+.part:not([data-collapsed]) ~ .part > *::before {
+	opacity: 1;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	color: var(--dsw-label-secondary);
+}
+
+.part[data-part-id="attention"] .icon {
+	color: var(--dsw-warn);
+}
+
+.title > * {
+	padding-inline-start: 5px;
+	font-weight: 450;
+	color: var(--dsw-label-primary);
+}
+
+/* 窄屏顶栏保留图标与数字，隐藏标题文字防止挤占空间。 */
+@media (max-width: 767px) {
+	.title {
+		display: none;
+	}
+}
+
+/* 等宽数字列：位数增减时同步平滑过渡宽度。 */
+.count {
+	width: calc(var(--digits) * 1ch);
+	margin-inline-start: 5px;
+	font-size: 12px;
+	font-weight: 550;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	color: var(--dsw-label-primary);
+	transition:
+		width var(--motion),
+		margin var(--motion);
+}
+
+.count:empty {
+	margin-inline-start: 0;
+}
+
+/* 数字变化时轻弹强调一次。 */
+.count > span {
+	display: inline-block;
+	animation: pw-island-count-emphasize 520ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes pw-island-count-emphasize {
+	from {
+		transform: scale(1.26);
+	}
+}
+
+.collapse[data-collapsed] .count > span {
+	animation: none;
+}
+
+/* 边框流光层：静息细描边 + 沿圆角矩形边界循环流动的渐隐彗星光束。 */
+.glow {
+	position: absolute;
+	inset: 0;
+	overflow: clip;
+	border-radius: inherit;
+	color: var(--dsw-label-primary);
+	box-shadow: inset 0 0 0 1px var(--pw-island-hairline, var(--dsw-border-l2));
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity var(--motion);
+}
+
+.trigger[data-running] .glow {
+	opacity: 1;
+}
+
+:global([data-ds-dark-theme]) .glow {
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .glow {
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+	}
+
+	:global(:root:not([data-ds-light-theme])) .track {
+		opacity: 0.68;
+	}
+}
+
+/* 1.25px 环形遮罩：光珠仅在边框环上显示，不侵入按钮内部内容区。 */
+.track {
+	--ring: 1.25px;
+	display: none;
+	box-sizing: border-box;
+	position: absolute;
+	inset: 0;
+	padding: var(--ring);
+	overflow: clip;
+	border-radius: inherit;
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask:
+		linear-gradient(#000 0 0) content-box exclude,
+		linear-gradient(#000 0 0);
+	mask-composite: exclude;
+	opacity: 0.56;
+}
+
+:global([data-ds-dark-theme]) .track {
+	opacity: 0.68;
+}
+
+.track[data-active] {
+	display: block;
+}
+
+.beadHead,
+.beadTail {
+	position: absolute;
+	top: 0;
+	left: 0;
+	aspect-ratio: 1;
+	border-radius: 50%;
+}
+
+.beadHead {
+	background: currentColor;
+}
+
+.beadTail {
+	background: radial-gradient(closest-side, currentColor 0%, transparent 100%);
+}
+
+/* 减少动态效果：取消弹性过渡与流光动画，仅保留静息边框指示。 */
+@media (prefers-reduced-motion: reduce) {
+	.trigger {
+		--motion: 0s;
+		transition: none;
+	}
+
+	.count > span {
+		animation: none;
+	}
+
+	.track[data-active] {
+		display: none;
+	}
+}
+
+/* 移动端与触屏设备对齐 44px 触控靶心，避免与全局 button min-height 冲突造成 30×44 拉伸。 */
+@media (max-width: 840px), (pointer: coarse) {
+	.trigger {
+		min-width: 44px;
+		height: 44px;
+	}
+
+	.glyph > * {
+		padding-inline: 14.5px;
+	}
+}

@@ -12,7 +12,14 @@ export { BoundaryError, isPathInside, samePath } from "./path-boundary";
 export async function resolveSessionPath(id: string, options?: { allowPending?: boolean }): Promise<string> {
 	if (!isSessionId(id)) throw new BoundaryError("invalid session id");
 	const decoded = decodeSessionId(id);
+	if (decoded.length === 0 || decoded.length > 4096 || decoded.includes("\0")) {
+		throw new BoundaryError("invalid session path");
+	}
 	if (!path.isAbsolute(decoded) || path.extname(decoded).toLowerCase() !== ".jsonl") {
+		throw new BoundaryError("invalid session path");
+	}
+	const normalized = path.resolve(decoded);
+	if (path.extname(normalized).toLowerCase() !== ".jsonl") {
 		throw new BoundaryError("invalid session path");
 	}
 
@@ -20,7 +27,7 @@ export async function resolveSessionPath(id: string, options?: { allowPending?: 
 	const realRoot = await fs.realpath(sessionsRoot).catch(() => path.resolve(sessionsRoot));
 	// Compare canonical paths, not spellings: Windows short paths and junctions
 	// can give the same store several legitimate absolute names.
-	const realFile = await fs.realpath(decoded).catch((error: NodeJS.ErrnoException) => {
+	const realFile = await fs.realpath(normalized).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") return null;
 		throw error;
 	});
@@ -28,26 +35,29 @@ export async function resolveSessionPath(id: string, options?: { allowPending?: 
 		if (!isPathInside(realRoot, realFile)) throw new BoundaryError("session path escapes the Pi session store");
 		const stat = await fs.stat(realFile);
 		if (!stat.isFile()) throw new BoundaryError("session is not a file");
-		return options?.allowPending ? decoded : realFile;
+		return options?.allowPending ? normalized : realFile;
 	}
 	if (!options?.allowPending) throw new BoundaryError("session not found");
 
 	// SessionManager creates files lazily. The nearest existing parent must
-	// resolve inside the store; an outside link remains forbidden.
-	let parent = path.dirname(decoded);
+	// resolve inside the store AND the normalized target below it must stay inside.
+	let parent = path.dirname(normalized);
 	for (;;) {
 		const realParent = await fs.realpath(parent).catch((error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") return null;
 			throw error;
 		});
 		if (realParent) {
-			if (isPathInside(realRoot, realParent)) return decoded;
+			const pendingTarget = path.join(realParent, path.relative(parent, normalized));
+			if (isPathInside(realRoot, realParent) && isPathInside(realRoot, pendingTarget)) {
+				return normalized;
+			}
 			// Pi 1.8 also creates the session store itself lazily. When the walk stops at an
 			// existing ancestor of the store, every segment below it is missing and cannot be
 			// a link, so a path lexically inside the store stays inside it once created.
-			if (isPathInside(parent, sessionsRoot) && isPathInside(sessionsRoot, decoded)) {
+			if (isPathInside(parent, sessionsRoot) && isPathInside(sessionsRoot, normalized)) {
 				const pendingRoot = path.join(realParent, path.relative(parent, sessionsRoot));
-				if (isPathInside(pendingRoot, path.join(realParent, path.relative(parent, decoded)))) return decoded;
+				if (isPathInside(pendingRoot, pendingTarget)) return normalized;
 			}
 			throw new BoundaryError("session path escapes the Pi session store");
 		}
@@ -101,7 +111,7 @@ async function assertStrictWorkspace(real: string): Promise<void> {
 }
 
 export async function resolveWorkspacePath(value: unknown): Promise<string> {
-	if (typeof value !== "string" || value.trim().length === 0 || value.length > 4096) {
+	if (typeof value !== "string" || value.trim().length === 0 || value.length > 4096 || value.includes("\0")) {
 		throw new BoundaryError("invalid workspace path");
 	}
 	if (isNoWorkspaceSentinel(value.trim())) {

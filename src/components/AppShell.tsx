@@ -17,6 +17,8 @@ import { ExtensionDialogHost, ExtensionNotices, ExtensionWidgets } from "@/compo
 import { UpdateNotice } from "@/components/update/UpdateNotice";
 import dynamic from "next/dynamic";
 import { SessionSidebar, type WorkspaceView } from "@/components/SessionSidebar";
+import { SessionIslandToggle } from "@/components/SessionIslandToggle";
+import type { OverviewAttentionDialog } from "@/components/OverviewPanel";
 import type { DrawerSection } from "@/components/DrawerPanel";
 import { preserveChatReadingPosition } from "@/components/chat/reading-anchor";
 import { canonicalDraftPath, knownWorkspaceCwds, sameWorkspacePath } from "@/lib/workspace-path";
@@ -66,7 +68,6 @@ import {
 	IconChevronDown14,
 	IconCloseOutline14,
 	IconFolderClose16,
-	IconOverviewOutline16,
 	IconPanelLeftOutline16,
 	IconPanelRightOutline16,
 	IconPlusOutline16,
@@ -114,6 +115,7 @@ const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steeri
 const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
 const EMPTY_OVERVIEW_MESSAGES: WebMessage[] = [];
 const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
+const EMPTY_OVERVIEW_ATTENTION: OverviewAttentionDialog[] = [];
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 
@@ -175,6 +177,7 @@ export function AppShell() {
 		models,
 		addedWorkspaces,
 		removedWorkspaces,
+		missingWorkspaces = [],
 		noWorkspaceDir = "",
 		getWorkspaceName: rawGetWorkspaceName,
 		createWorkspace,
@@ -346,6 +349,7 @@ export function AppShell() {
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	/** 顶栏概述悬浮卡片（Popover 下拉浮层，独立于右抽屉与轨迹详情，不挤压中间聊天区） */
 	const [overviewOpen, setOverviewOpen] = useState(false);
+	const [overviewRendered, setOverviewRendered] = useState(false);
 	const overviewPopoverId = useId();
 	const overviewAnchorRef = useRef<HTMLDivElement>(null);
 	const overviewBtnRef = useRef<HTMLButtonElement>(null);
@@ -436,18 +440,23 @@ export function AppShell() {
 			? NO_WORKSPACE_CWD
 			: activeSessionRecord?.cwd || activeSnapshotCwd || pendingSessionCwd || ""
 		: heroCwd;
-	useEffect(() => { setModelCwd?.(resourceCwd); }, [resourceCwd, setModelCwd]);
-	// 补全不能等历史快照或 session_start/MCP：按工作区单独发现并缓存，切会话/改设置时后台刷新。
+	const isWorkspaceMissing = useCallback(
+		(target: string | null | undefined) => Boolean(target && !isNoWorkspaceSentinel(target) && missingWorkspaces.some((m) => samePath(m, target))),
+		[missingWorkspaces],
+	);
+	const effectiveResourceCwd = isWorkspaceMissing(resourceCwd) ? "" : resourceCwd;
+	useEffect(() => { setModelCwd?.(effectiveResourceCwd); }, [effectiveResourceCwd, setModelCwd]);
+	// 补全不能等历史快照或 session_start/MCP：按工作区单独发现并缓存，切会话/改设置时后台刷新（已知不存在的目录不发无意义请求）。
 	useEffect(() => {
-		if (!resourceCwd) return;
+		if (!effectiveResourceCwd) return;
 		let stale = false;
-		fetch(`/api/agent/resources?cwd=${encodeURIComponent(resourceCwd)}`, { cache: "no-store" })
+		fetch(`/api/agent/resources?cwd=${encodeURIComponent(effectiveResourceCwd)}`, { cache: "no-store" })
 			.then((r) => r.json() as Promise<{ success?: boolean; data?: WorkspaceCommands; error?: string }>)
 			.then((json) => {
 				if (stale) return;
 				if (!json.success || !json.data) throw new Error(json.error || "Failed to load workspace resources");
 				const data = json.data;
-				setWorkspaceResources((previous) => ({ ...previous, [resourceCwd]: data }));
+				setWorkspaceResources((previous) => ({ ...previous, [effectiveResourceCwd]: data }));
 			})
 			.catch((error) => {
 				if (!stale) setError(error instanceof Error ? error.message : String(error));
@@ -455,7 +464,7 @@ export function AppShell() {
 		return () => {
 			stale = true;
 		};
-	}, [currentId, resourceCwd, settingsOpen, resourcesVersion, workspaceRefreshNonce, setError]);
+	}, [currentId, effectiveResourceCwd, settingsOpen, resourcesVersion, workspaceRefreshNonce, setError]);
 	/** 右侧抽屉开关(项目栏降级成抽屉入口后,它是"最右一列是否打开"唯一的开关) */
 	const toggleDrawer = useCallback((next?: boolean) => {
 		preserveChatReadingPosition();
@@ -523,8 +532,8 @@ export function AppShell() {
 		const mq = window.matchMedia("(prefers-color-scheme: dark)");
 		mq.addEventListener("change", sync);
 		const onStorage = (e: StorageEvent) => {
-			// 配色或亮暗任一变化都重放（跨标签同步）
-			if (e.key === "piweb.pebrelTheme" || e.key === "piweb.theme") sync();
+			// 配色、亮暗任一变化或 storage 清空都重放（跨标签同步）
+			if (e.key === null || e.key === "piweb.pebrelTheme" || e.key === "piweb.theme") sync();
 		};
 		window.addEventListener("storage", onStorage);
 		return () => {
@@ -813,17 +822,19 @@ export function AppShell() {
 	}, []);
 	const getWorkspaceName = rawGetWorkspaceName;
 	const startNewSessionInCurrentWorkspace = useCallback(() => {
-		// 对齐 dsh startSession：新会话默认落在当前会话的工作区（无文件夹会话继续保持无文件夹模式）
+		// 对齐 dsh startSession：新会话默认落在当前会话的可用工作区（跳过本地已删除目录；无文件夹会话继续保持无文件夹模式）
 		if (activeSessionIsNoWorkspace) {
 			setHeroCwd(NO_WORKSPACE_CWD);
 		} else {
 			const cur = currentPath ? sessions.find((s) => samePath(s.path, currentPath))?.cwd : undefined;
-			setHeroCwd(cur || heroCwd || knownCwds[0] || "");
+			const firstAlive = knownCwds.find((c) => !isWorkspaceMissing(c)) ?? "";
+			const pick = [cur, heroCwd, firstAlive].find((candidate) => Boolean(candidate) && !isWorkspaceMissing(candidate)) ?? "";
+			setHeroCwd(pick);
 		}
 		closeSession();
 		setActiveView("chat");
 		setMobileSidebarOpen(false);
-	}, [activeSessionIsNoWorkspace, sessions, currentPath, heroCwd, knownCwds, closeSession]);
+	}, [activeSessionIsNoWorkspace, sessions, currentPath, heroCwd, knownCwds, isWorkspaceMissing, closeSession]);
 	const startNewSessionInWorkspace = useCallback((cwd: string) => {
 		// dsh 惰性新建：只预选工作区进草稿态，发送第一条消息才真正创建会话
 		setHeroCwd(cwd);
@@ -895,10 +906,14 @@ export function AppShell() {
 
 	// Hero 发送：先完整应用新会话预设，再发第一条消息。
 	const startHeroSession = async (command: Record<string, unknown>) => {
-		// 启动不预选工作区：未选择就发送时明确提示，而不是静默落到第一个工作区
+		// 启动不预选工作区：未选择或目录已删除时明确提示，不发无效 400 请求
 		const cwd = heroCwd.trim();
 		if (!cwd) {
 			setError(t.pickWorkspaceFirst);
+			return { success: false };
+		}
+		if (isWorkspaceMissing(cwd)) {
+			setError(`${t.workspaceMissing}: ${cwd}`);
 			return { success: false };
 		}
 		// 没选模型不建会话：输入框本来就禁用，这里再拦一次；模型一律显式下发，不让 SDK 自选
@@ -1029,15 +1044,19 @@ export function AppShell() {
 		currentPath?.split(/[\\/]/).pop() ||
 		"pi";
 
-	// 项目栏/文件查看器的工作区：当前会话的工作区优先，无文件夹会话与无文件夹 Hero 返回空串
+	// 项目栏/文件查看器的工作区：当前会话的工作区优先，无文件夹会话与无文件夹 Hero 返回空串，回落时跳过已删除工作区
+	const firstAliveWorkspace = useMemo(
+		() => knownCwds.find((c) => !isWorkspaceMissing(c)) ?? "",
+		[knownCwds, isWorkspaceMissing],
+	);
 	const panelCwd = activeSessionIsNoWorkspace || (!currentId && isNoWorkspaceSentinel(heroCwd))
 		? ""
 		: (
 			currentSession?.cwd
 			|| (!isNoWorkspacePath(activeSnapshotCwd) ? activeSnapshotCwd : "")
 			|| (!isNoWorkspacePath(pendingSessionCwd) ? pendingSessionCwd : "")
-			|| (!isNoWorkspacePath(heroCwd) ? heroCwd : "")
-			|| knownCwds[0]
+			|| (!isNoWorkspacePath(heroCwd) && !isWorkspaceMissing(heroCwd) ? heroCwd : "")
+			|| firstAliveWorkspace
 			|| ""
 		);
 
@@ -1235,17 +1254,21 @@ export function AppShell() {
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+			const activeInsideExtensionCard = Boolean(
+				document.activeElement instanceof Element && document.activeElement.closest(".pw-extension-card"),
+			);
 			if (
 				settingsOpen
 				|| viewer.state.open
 				|| dirPickerOpen
-				|| state.extensionDialogs.length > 0
+				|| activeInsideExtensionCard
 				|| document.querySelector('[data-overview-branch-menu="true"]')
 				|| document.querySelector('[role="dialog"][aria-modal="true"]')
 			) {
 				return;
 			}
 			event.preventDefault();
+			event.stopImmediatePropagation();
 			closeOverviewPopover();
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -1253,7 +1276,7 @@ export function AppShell() {
 		document.addEventListener("pointerup", scheduleReset);
 		document.addEventListener("dragend", scheduleReset);
 		document.addEventListener("click", onOutsideClick);
-		document.addEventListener("keydown", onKeyDown);
+		document.addEventListener("keydown", onKeyDown, true);
 		return () => {
 			if (resetTimer) clearTimeout(resetTimer);
 			document.removeEventListener("pointerdown", onPointerDown);
@@ -1261,9 +1284,9 @@ export function AppShell() {
 			document.removeEventListener("pointerup", scheduleReset);
 			document.removeEventListener("dragend", scheduleReset);
 			document.removeEventListener("click", onOutsideClick);
-			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("keydown", onKeyDown, true);
 		};
-	}, [overviewOpen, settingsOpen, viewer.state.open, dirPickerOpen, state.extensionDialogs.length, closeOverviewPopover]);
+	}, [overviewOpen, settingsOpen, viewer.state.open, dirPickerOpen, closeOverviewPopover]);
 
 	useLayoutEffect(() => {
 		if (!overviewOpen) return;
@@ -1339,6 +1362,24 @@ export function AppShell() {
 	// 抽屉里的一个入口,不再单独占一列,所以是 3 列而不是 4 列。
 	// JSX 里各列的渲染顺序必须与这里严格一致,否则网格会把内容摆错列。
 	// 最右一列只有一条宽度(rightWidth):详情栏与抽屉合并后不再各占一列。
+	useEffect(() => {
+		if (overviewOpen) {
+			setOverviewRendered(true);
+			return;
+		}
+		if (!overviewRendered) return;
+		const reduced =
+			typeof window !== "undefined"
+			&& typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (reduced) {
+			setOverviewRendered(false);
+			return;
+		}
+		const timer = setTimeout(() => setOverviewRendered(false), 145);
+		return () => clearTimeout(timer);
+	}, [overviewOpen, overviewRendered]);
+
 	const openOverviewTerminal = useCallback((terminalId?: string) => {
 		if (terminalId) {
 			const scopeKey = normalizeTerminalScopeKey(currentPath ?? "", panelCwd);
@@ -1347,36 +1388,50 @@ export function AppShell() {
 		openDrawerSection("terminal");
 	}, [currentPath, openDrawerSection, panelCwd]);
 
+	const focusAttentionDialog = useCallback(() => {
+		setOverviewOpen(false);
+		requestAnimationFrame(() => {
+			const target = document.querySelector<HTMLElement>(".pw-extension-card button, .pw-extension-card input, .pw-extension-card textarea");
+			target?.focus();
+			target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		});
+	}, []);
+
+	const overviewTools = currentId ? state.tools : EMPTY_OVERVIEW_TOOLS;
+	const overviewAttentionDialogs = currentId ? state.extensionDialogs : EMPTY_OVERVIEW_ATTENTION;
 	const rightColumnVisible = activeView === "chat" && (Boolean(selected) || drawerOpen);
 	const drawerActive = drawerOpen && !selected;
 	const overviewToggle = (
-		<button
+		<SessionIslandToggle
 			ref={overviewBtnRef}
-			type="button"
-			className="icon-btn"
-			style={{ width: 30, height: 30, background: overviewOpen ? "var(--dsw-active)" : undefined }}
-			title={t.overviewPanel}
-			aria-label={t.overviewPanel}
-			aria-haspopup="dialog"
-			aria-expanded={overviewOpen}
-			aria-controls={overviewOpen ? overviewPopoverId : undefined}
-			data-testid="overview-toggle"
-			onMouseEnter={preloadOverview}
-			onFocus={preloadOverview}
-			onClick={() => setOverviewOpen((cur) => !cur)}
-		>
-			<IconOverviewOutline16 size={15} />
-		</button>
+			open={overviewOpen}
+			controlsId={overviewPopoverId}
+			sessionKey={currentPath ?? ""}
+			cwd={panelCwd}
+			tools={overviewTools}
+			attentionCount={overviewAttentionDialogs.length}
+			onPreload={preloadOverview}
+			onToggle={() => setOverviewOpen((cur) => !cur)}
+		/>
 	);
+	const overviewLeaving = !overviewOpen && overviewRendered;
 	const overviewPopover = (
 		<div
 			ref={overviewPopoverRef}
-			id={overviewPopoverId}
-			role="dialog"
-			aria-label={t.overviewPanel}
-			data-testid="overview-popover"
+			id={overviewOpen ? overviewPopoverId : undefined}
+			role={overviewOpen ? "dialog" : undefined}
+			aria-label={overviewOpen ? t.overviewPanel : undefined}
+			aria-hidden={overviewLeaving ? true : undefined}
+			inert={overviewLeaving || undefined}
+			data-testid={overviewOpen ? "overview-popover" : undefined}
+			data-leaving={overviewLeaving ? "true" : undefined}
 			className="popover pw-overview-popover absolute top-full z-[95] mt-2 flex w-[288px] max-w-[calc(100vw-24px)] flex-col"
 			style={{ right: "var(--overview-popover-right, 0px)" }}
+			onAnimationEnd={(event) => {
+				if (overviewLeaving && event.target === event.currentTarget && event.animationName === "pw-overview-popover-out") {
+					setOverviewRendered(false);
+				}
+			}}
 		>
 			<OverviewPanel
 				cwd={panelCwd}
@@ -1384,11 +1439,14 @@ export function AppShell() {
 				hasSession={Boolean(currentPath)}
 				sessionKey={currentPath ?? ""}
 				messages={currentId ? state.messages : EMPTY_OVERVIEW_MESSAGES}
-				tools={currentId ? state.tools : EMPTY_OVERVIEW_TOOLS}
+				tools={overviewTools}
+				attentionDialogs={overviewAttentionDialogs}
 				gitRefreshKey={panelRefreshKey}
+				active={overviewOpen}
 				onOpenFile={openOverviewFile}
 				onOpenGitDiff={openOverviewDiffInViewer}
 				onOpenTerminal={openOverviewTerminal}
+				onFocusAttention={focusAttentionDialog}
 				onClose={closeOverviewPopover}
 			/>
 		</div>
@@ -1416,7 +1474,7 @@ export function AppShell() {
 		<div className="flex shrink-0 items-center gap-1">
 			<div ref={overviewAnchorRef} className="relative">
 				{overviewToggle}
-				{overviewOpen && overviewPopover}
+				{(overviewOpen || overviewRendered) && overviewPopover}
 			</div>
 			{drawerToggle}
 		</div>
@@ -1500,6 +1558,7 @@ export function AppShell() {
 					pinnedPaths={pinnedSessionPaths}
 					addedWorkspaces={addedWorkspaces}
 					removedWorkspaces={removedWorkspaces}
+					missingWorkspaces={missingWorkspaces}
 					currentPath={currentPath}
 					groupBy={groupBy}
 					orderBy={orderBy}
@@ -1580,6 +1639,7 @@ export function AppShell() {
 							cwd={heroCwd}
 							setCwd={setHeroCwd}
 							knownCwds={knownCwds}
+							missingWorkspaces={missingWorkspaces}
 							getWorkspaceName={getWorkspaceName}
 							onSend={heroSend}
 							models={modelChoices}
@@ -1876,6 +1936,7 @@ function Hero({
 	cwd,
 	setCwd,
 	knownCwds,
+	missingWorkspaces = [],
 	getWorkspaceName,
 	onSend,
 	models,
@@ -1907,6 +1968,7 @@ function Hero({
 	cwd: string;
 	setCwd: (v: string) => void;
 	knownCwds: string[];
+	missingWorkspaces?: string[];
 	getWorkspaceName?: (cwd: string) => string;
 	onSend: (text: string, images: ImageAttachment[]) => Promise<{ success: boolean }>;
 	models: ModelChoice[];
@@ -1992,6 +2054,10 @@ function Hero({
 	}, [wsMenu]);
 
 	const noFolderActive = isNoWorkspaceSentinel(cwd);
+	const isMissingCwd = useCallback(
+		(target: string) => Boolean(target) && missingWorkspaces.some((m) => samePath(m, target)),
+		[missingWorkspaces],
+	);
 	const currentLabel = noFolderActive
 		? t.workWithoutFolder
 		: cwd
@@ -2031,7 +2097,16 @@ function Hero({
 			<div className="w-full flex flex-col items-stretch mx-auto" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
 				<div ref={menuRef} className="mb-3 flex items-center gap-3" style={{ paddingLeft: 7 }}>
 					<div className="relative">
-						<button ref={triggerRef} className="hero-chip" data-open={wsMenu} aria-expanded={wsMenu} onClick={() => setWsMenu((v) => !v)}>
+						<button
+							ref={triggerRef}
+							className="hero-chip"
+							data-open={wsMenu}
+							data-workspace-missing={!noFolderActive && isMissingCwd(cwd) ? "true" : undefined}
+							aria-expanded={wsMenu}
+							title={!noFolderActive && isMissingCwd(cwd) ? `${cwd} · ${t.workspaceMissing}` : undefined}
+							style={!noFolderActive && isMissingCwd(cwd) ? { opacity: 0.48, color: "var(--dsw-label-caption)" } : undefined}
+							onClick={() => setWsMenu((v) => !v)}
+						>
 							{noFolderActive
 								? <IconCloseOutline14 className="hero-chip-icon" size={14} />
 								: <IconFolderClose16 className="hero-chip-icon" size={16} />}
@@ -2067,30 +2142,36 @@ function Hero({
 									{filteredCwds.map((c) => {
 										const itemLabel = getWorkspaceName ? getWorkspaceName(c) : basename(c);
 										const active = Boolean(cwd) && !noFolderActive && samePath(cwd, c);
+										const missing = isMissingCwd(c);
 										const parentHint = (duplicateNames.get(itemLabel) ?? 0) > 1 ? parentDirName(c) : "";
 										return (
 											<button
 												key={c}
-												title={c}
+												type="button"
+												disabled={missing}
+												title={missing ? `${c} · ${t.workspaceMissing}` : c}
+												data-workspace-missing={missing ? "true" : undefined}
 												aria-current={active ? "true" : undefined}
-												className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
+												className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed"
 												style={{
 													fontSize: "var(--dsh-ui-font-sm)",
 													background: active ? "var(--dsw-active)" : "transparent",
-													color: "var(--dsw-label-primary)",
+													color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-primary)",
+													opacity: missing ? 0.45 : undefined,
 												}}
 												onMouseEnter={(e) => {
-													if (!active) e.currentTarget.style.background = "var(--dsw-hover)";
+													if (!active && !missing) e.currentTarget.style.background = "var(--dsw-hover)";
 												}}
 												onMouseLeave={(e) => {
-													if (!active) e.currentTarget.style.background = "transparent";
+													if (!active && !missing) e.currentTarget.style.background = "transparent";
 												}}
 												onClick={() => {
+													if (missing) return;
 													setCwd(c);
 													setWsMenu(false);
 												}}
 											>
-												<IconFolderClose16 size={14} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
+												<IconFolderClose16 size={14} style={{ flex: "none", color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)" }} />
 												<span className="min-w-0 flex-1 truncate">
 													{itemLabel}
 													{parentHint && (
@@ -2099,7 +2180,7 @@ function Hero({
 														</span>
 													)}
 												</span>
-												{active && <IconCheckOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-primary)" }} />}
+												{active && <IconCheckOutline14 size={13} style={{ flex: "none", color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-primary)" }} />}
 											</button>
 										);
 									})}

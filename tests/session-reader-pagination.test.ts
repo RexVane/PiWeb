@@ -98,6 +98,34 @@ describe("listSessions pagination (D4)", () => {
 			expect(await listSessions(undefined, options)).toEqual(all);
 		}
 	});
+
+	it("reuses the pre-sorted snapshot and query cache across deep pagination pages and busts on invalidation", async () => {
+		for (let minute = 1; minute <= 6; minute += 1) await putSession(`s${minute}.jsonl`, minute, minute % 2 === 0 ? "even target" : "odd item");
+		const { invalidateSessionListCache, listSessions, listSessionsSnapshot } = await import("../src/lib/session-reader");
+		const readdirSpy = vi.spyOn(fs, "readdir");
+
+		const snap1 = await listSessionsSnapshot();
+		const scansAfterFirst = readdirSpy.mock.calls.length;
+		expect(scansAfterFirst).toBeGreaterThan(0);
+
+		const snap2 = await listSessionsSnapshot();
+		expect(snap2.version).toBe(snap1.version);
+		expect(snap2.list).toBe(snap1.list);
+
+		// Consecutive search query pagination reuses the same cached filtered array without rescanning
+		const qSnap1 = await listSessionsSnapshot("even");
+		const qSnap2 = await listSessionsSnapshot("even");
+		expect(qSnap2.list).toBe(qSnap1.list);
+		expect((await listSessions("even", { limit: 2, offset: 0 })).map((s) => path.basename(s.path))).toEqual(["s6.jsonl", "s4.jsonl"]);
+		expect((await listSessions("even", { limit: 2, offset: 2 })).map((s) => path.basename(s.path))).toEqual(["s2.jsonl"]);
+		expect(readdirSpy.mock.calls.length).toBe(scansAfterFirst);
+
+		// Explicit invalidation forces a fresh scan and bumps snapshot version
+		invalidateSessionListCache();
+		const snap3 = await listSessionsSnapshot();
+		expect(snap3.version).toBeGreaterThan(snap1.version);
+		expect(readdirSpy.mock.calls.length).toBeGreaterThan(scansAfterFirst);
+	});
 });
 
 describe("session scan failure handling (K3)", () => {

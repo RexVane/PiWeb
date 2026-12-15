@@ -1,0 +1,234 @@
+/* 摘要面板交互与动效样式：区块展开过渡、活动行微交互、两击确认停止胶囊与左侧悬停详情卡。 */
+
+.sectionBody {
+	animation: pw-overview-section-reveal 160ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes pw-overview-section-reveal {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.taskRow {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-inline: -6px;
+	padding-right: 4px;
+	border-radius: 8px;
+	min-height: 28px;
+	transition: background-color 140ms ease;
+}
+
+.taskRow:hover,
+.taskRow:focus-within {
+	background: var(--dsw-hover);
+}
+
+.taskMainBtn {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 6px;
+	text-align: left;
+	cursor: pointer;
+	border: 0;
+	background: transparent;
+}
+
+.taskTrailing {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex: none;
+	gap: 4px;
+}
+
+.taskTime {
+	font-size: 11px;
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	transition: opacity 130ms ease;
+}
+
+.taskStatusNote {
+	font-size: 11px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+}
+
+.taskStatusError {
+	font-size: 11px;
+	color: var(--dsw-danger);
+	white-space: nowrap;
+}
+
+/* 停止按钮：桌面端悬停/聚焦或进入二次确认态时浮现，触屏端常驻可见。 */
+.stopBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	height: 20px;
+	min-width: 20px;
+	padding: 0 3px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--dsw-label-tertiary);
+	cursor: pointer;
+	transition:
+		opacity 140ms ease,
+		background-color 140ms ease,
+		color 140ms ease,
+		padding 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.stopBtn:hover {
+	background: var(--dsw-active);
+	color: var(--dsw-label-primary);
+}
+
+.stopBtn[data-stop-state="armed"] {
+	padding: 0 7px;
+	font-size: 11px;
+	font-weight: 550;
+	line-height: 1;
+	color: var(--dsw-danger);
+	background: color-mix(in srgb, var(--dsw-danger) 12%, transparent);
+}
+
+.stopBtn[data-stop-state="armed"]:hover {
+	background: color-mix(in srgb, var(--dsw-danger) 18%, transparent);
+}
+
+@media (hover: hover) {
+	.stopBtn[data-stop-state="idle"] {
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	.taskRow:hover .stopBtn[data-stop-state="idle"],
+	.taskRow:focus-within .stopBtn[data-stop-state="idle"] {
+		opacity: 0.85;
+		pointer-events: auto;
+	}
+
+	/* 当桌面端悬停展示停止按钮或二次确认态时，平滑淡出时间文本避免拥挤。 */
+	.taskRow[data-has-stop="true"]:hover .taskTime,
+	.taskRow[data-has-stop="true"]:focus-within .taskTime,
+	.taskRow[data-stop-armed="true"] .taskTime {
+		display: none;
+	}
+}
+
+.taskRow[data-stop-armed="true"] .taskTime {
+	display: none;
+}
+
+/* 左侧悬停详情卡（通过 Portal 挂载到 body，避免被摘要卡片 overflow:hidden 裁切）。 */
+.hoverCard {
+	position: fixed;
+	z-index: 120;
+	width: 256px;
+	max-width: calc(100vw - 24px);
+	padding: 10px 12px;
+	border-radius: 14px;
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l2);
+	box-shadow:
+		0 10px 28px rgba(0, 0, 0, 0.14),
+		0 2px 6px rgba(0, 0, 0, 0.06);
+	color: var(--dsw-label-primary);
+	pointer-events: none;
+	animation: pw-overview-hover-card-in 130ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes pw-overview-hover-card-in {
+	from {
+		opacity: 0;
+		transform: translateX(4px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0) scale(1);
+	}
+}
+
+.hoverTitle {
+	font-size: 12.5px;
+	font-weight: 560;
+	line-height: 1.4;
+	color: var(--dsw-label-primary);
+	word-break: break-word;
+}
+
+.hoverStatus {
+	margin-top: 5px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 11.5px;
+	color: var(--dsw-label-secondary);
+}
+
+.hoverStatusDot {
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	flex: none;
+}
+
+.hoverCode {
+	margin-top: 7px;
+	padding: 6px 8px;
+	border-radius: 8px;
+	background: var(--dsw-hover);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	line-height: 1.45;
+	color: var(--dsw-label-secondary);
+	word-break: break-all;
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.hoverMeta {
+	margin-top: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-size: 11px;
+	color: var(--dsw-label-caption);
+	word-break: break-all;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sectionBody,
+	.hoverCard {
+		animation: none;
+	}
+}
+
+/* 触屏/窄屏下显式收口行内停止按钮尺寸，避免继承全局 button 44px 撑高整行。 */
+@media (max-width: 840px), (pointer: coarse) {
+	.stopBtn {
+		min-width: 32px;
+		min-height: 32px;
+		height: 32px;
+	}
+}

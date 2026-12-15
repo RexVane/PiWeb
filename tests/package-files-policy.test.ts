@@ -10,11 +10,21 @@ describe("published package file policy", () => {
 		// Covers both .next/trace and .next/trace-build.
 		expect(manifest.files).toContain("!.next/trace*");
 	});
-	it("excludes the lint toolchain and CI-only scripts from the installed artifact", () => {
+	it("excludes README screenshot assets from the published npm tarball", () => {
+		expect(manifest.files).not.toContain("assets");
+	});
+	it("excludes the testing helpers and dev-only scripts from the installed artifact", () => {
 		const scripts = manifest.files.indexOf("scripts");
 		expect(scripts).toBeGreaterThanOrEqual(0);
-		for (const name of ["lint", "check-skips.mjs", "prepare-sdk-tools.mjs"]) {
-			expect(manifest.files.indexOf(`!scripts/testing/${name}`)).toBeGreaterThan(scripts);
+		for (const excluded of [
+			"!scripts/testing",
+			"!scripts/apply-global.mjs",
+			"!scripts/dev.mjs",
+			"!scripts/sync-file-icons.mjs",
+			"!scripts/sync-provider-icons.mjs",
+			"!scripts/verify-package.mjs",
+		]) {
+			expect(manifest.files.indexOf(excluded)).toBeGreaterThan(scripts);
 		}
 	});
 	it("ships the third-party license notice that the npm tarball cannot discover automatically", async () => {

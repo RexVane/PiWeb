@@ -32,6 +32,28 @@ describe("BranchSelector", () => {
 		expect(screen.queryByTestId("composer-branch-btn")).toBeNull();
 	});
 
+	it("stays hidden when repository has no active branch and is not detached", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					success: true,
+					data: { available: true, isRepo: true, root: "/tmp/empty-repo", current: null, detached: false, local: [], remote: [] },
+				}),
+			}),
+		);
+
+		render(
+			<I18nProvider initialLang="zh">
+				<BranchSelector cwd="/tmp/empty-repo" />
+			</I18nProvider>,
+		);
+
+		await waitFor(() => expect(fetch).toHaveBeenCalled());
+		expect(screen.queryByTestId("composer-branch-btn")).toBeNull();
+	});
+
 	it("shows current branch and supports switching and creating branches", async () => {
 		const payloadAfterSwitch = {
 			available: true,
@@ -244,5 +266,65 @@ describe("BranchSelector", () => {
 		fireEvent.click(devOption);
 		await waitFor(() => expect(onBranchChanged).toHaveBeenCalledTimes(1));
 		expect(screen.getByTestId("composer-branch-btn").textContent).toContain("dev");
+	});
+
+	it("closes an open branch menu and stops intercepting Escape when switching to a non-git cwd", async () => {
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("no-git")) {
+				return {
+					ok: true,
+					json: async () => ({
+						success: true,
+						data: { available: true, isRepo: false, root: null, current: null, detached: false, local: [], remote: [] },
+					}),
+				};
+			}
+			return {
+				ok: true,
+				json: async () => ({
+					success: true,
+					data: {
+						available: true,
+						isRepo: true,
+						root: "/tmp/repo",
+						current: "main",
+						detached: false,
+						local: [{ name: "main", kind: "local", current: true }],
+						remote: [],
+					},
+				}),
+			};
+		}));
+
+		const windowKeyDown = vi.fn();
+		window.addEventListener("keydown", windowKeyDown);
+		try {
+			const { rerender } = render(
+				<I18nProvider initialLang="zh">
+					<BranchSelector cwd="/tmp/repo" portal />
+				</I18nProvider>,
+			);
+
+			const trigger = await screen.findByTestId("composer-branch-btn");
+			fireEvent.click(trigger);
+			await screen.findByTestId("composer-branch-menu");
+
+			rerender(
+				<I18nProvider initialLang="zh">
+					<BranchSelector cwd="/tmp/no-git" portal />
+				</I18nProvider>,
+			);
+
+			await waitFor(() => {
+				expect(screen.queryByTestId("composer-branch-btn")).toBeNull();
+				expect(screen.queryByTestId("composer-branch-menu")).toBeNull();
+			});
+
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(windowKeyDown).toHaveBeenCalledTimes(1);
+		} finally {
+			window.removeEventListener("keydown", windowKeyDown);
+		}
 	});
 });

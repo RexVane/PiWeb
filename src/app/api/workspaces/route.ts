@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
 	addWorkspace,
 	archiveSession,
+	findMissingWorkspaces,
 	getRemovedWorkspaces,
 	getWorkspaceRegistry,
 	getWorkspaceRecoveryNotice,
@@ -13,8 +14,9 @@ import {
 	unarchiveSession,
 	unpinSession,
 } from "@/lib/workspace-store";
-import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
-import { createVirtualWorkspaceDir } from "@/lib/no-workspace-server";
+import { BoundaryError, resolveSessionPath, resolveWorkspacePath, strictWorkspaceModeEnabled } from "@/lib/path-security";
+import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
+import { createVirtualWorkspaceDir, isNoWorkspaceDir } from "@/lib/no-workspace-server";
 import { isLoopbackHostname } from "@/lib/auth";
 import { apiError } from "@/lib/api-error";
 import path from "node:path";
@@ -48,14 +50,32 @@ async function archiveMutationResponse() {
  * 它等于没有反应——那种情况要让客户端改用应用内目录浏览器（/api/fs）。
  */
 function isLoopbackRequest(req: Request): boolean {
+	if (
+		req.headers.get("x-piweb-remote")
+		|| req.headers.get("x-forwarded-for")
+		|| req.headers.get("forwarded")
+		|| req.headers.get("cf-connecting-ip")
+	) {
+		return false;
+	}
 	const host = req.headers.get("host") ?? new URL(req.url).host;
 	const hostname = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0];
 	return isLoopbackHostname(hostname);
 }
 
+function isSafePathArg(value: string): boolean {
+	return value.trim().length > 0 && value.length <= 4096 && !value.includes("\0");
+}
+
 export async function GET() {
 	try {
-		return json({ success: true, data: await getWorkspaceRegistry() });
+		const registry = await getWorkspaceRegistry();
+		const filtered: string[] = [];
+		for (const cwd of registry.workspaces) {
+			if (!(await isNoWorkspaceDir(cwd))) filtered.push(cwd);
+		}
+		const missingWorkspaces = await findMissingWorkspaces(filtered);
+		return json({ success: true, data: { ...registry, workspaces: filtered, missingWorkspaces } });
 	} catch (err: any) {
 		return json({ success: false, ...apiError(err, "工作区记录读取失败，请重试。") }, { status: 500 });
 	}
@@ -107,7 +127,13 @@ export async function POST(req: Request) {
 		}
 		if (body.action === "add") {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			if (!isSafePathArg(body.path) || isNoWorkspaceSentinel(body.path.trim())) {
+				return json({ success: false, error: "invalid workspace path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
 			const resolved = await resolveWorkspacePath(body.path);
+			if (await isNoWorkspaceDir(resolved)) {
+				return json({ success: false, error: "cannot register scratch directory as workspace", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
 			const added = await addWorkspace(resolved);
 			const customName = body.name?.trim();
 			if (customName && customName !== path.basename(resolved)) {
@@ -117,6 +143,9 @@ export async function POST(req: Request) {
 			return mutationResponse({ ...added, path: resolved });
 		}
 		if (body.action === "createVirtual") {
+			if (strictWorkspaceModeEnabled()) {
+				return json({ success: false, error: "virtual workspace creation is disabled in strict workspace mode", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
 			const customName = body.name?.trim();
 			if (!customName) return json({ success: false, error: "missing name", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 			const dir = await createVirtualWorkspaceDir(customName);
@@ -126,11 +155,13 @@ export async function POST(req: Request) {
 		}
 		if (body.action === "remove") {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			if (!isSafePathArg(body.path)) return json({ success: false, error: "invalid workspace path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 			const r = await removeWorkspace(body.path);
 			return mutationResponse(r);
 		}
 		if (body.action === "rename") {
 			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			if (!isSafePathArg(body.path)) return json({ success: false, error: "invalid workspace path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 			const aliases = await setAlias(body.path, body.name ?? "");
 			return mutationResponse({ aliases });
 		}
@@ -167,8 +198,18 @@ export async function POST(req: Request) {
 			return mutationResponse({ pinnedSessions });
 		}
 		if (body.action === "registerCwds") {
-			if (!Array.isArray(body.cwds)) return json({ success: false, error: "missing cwds", errorCode: "VALIDATION_ERROR" }, { status: 400 });
-			const workspaces = await registerCwds(body.cwds);
+			if (!Array.isArray(body.cwds) || body.cwds.length > 200) {
+				return json({ success: false, error: "invalid cwds", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
+			const validated: string[] = [];
+			for (const entry of body.cwds) {
+				if (!isSafePathArg(entry) || isNoWorkspaceSentinel(entry.trim())) {
+					throw new BoundaryError("invalid workspace path");
+				}
+				const resolved = await resolveWorkspacePath(entry);
+				if (!(await isNoWorkspaceDir(resolved))) validated.push(resolved);
+			}
+			const workspaces = await registerCwds(validated);
 			const removedWorkspaces = await getRemovedWorkspaces();
 			return mutationResponse({ workspaces, removedWorkspaces });
 		}

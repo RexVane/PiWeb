@@ -30,7 +30,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	const language = htmlLangOf(initialLang ?? "zh");
 	return (
 		<html lang={language} suppressHydrationWarning>
-			<head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var r=document.documentElement;var m=localStorage.getItem("piweb.theme");var d=false;if(m==="dark")d=true;else if(m==="system")d=matchMedia("(prefers-color-scheme: dark)").matches;else if(m&&m!=="light")localStorage.setItem("piweb.theme","light");r.setAttribute(d?"data-ds-dark-theme":"data-ds-light-theme","");r.style.colorScheme=d?"dark":"light";var p=localStorage.getItem("piweb.pebrelTheme");if(p==="frost-sky"||p==="nord-paper"||p==="dusk-mist")r.setAttribute("data-pebrel-theme",p);else{if(p)localStorage.setItem("piweb.pebrelTheme","frost-sky");r.setAttribute("data-pebrel-theme","frost-sky");}}catch(e){}})();` }} /></head>
+			<head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var r=document.documentElement;var p=localStorage.getItem("piweb.pebrelTheme");if(p!=="frost-sky"&&p!=="nord-paper"&&p!=="dusk-mist"){if(p)localStorage.setItem("piweb.pebrelTheme","frost-sky");p="frost-sky";}r.setAttribute("data-pebrel-theme",p);var dm=p==="frost-sky"?"light":"dark";var m=localStorage.getItem("piweb.theme");var d=dm==="dark";if(m==="dark")d=true;else if(m==="light")d=false;else if(m==="system")d=matchMedia("(prefers-color-scheme: dark)").matches;else if(m)localStorage.setItem("piweb.theme",dm);r.setAttribute(d?"data-ds-dark-theme":"data-ds-light-theme","");r.style.colorScheme=d?"dark":"light";}catch(e){}})();` }} /></head>
 			<body suppressHydrationWarning>
 				<I18nProvider initialLang={initialLang} initialDict={initialDict}>{children}</I18nProvider>
 				{/* 全局滑行光标：所有文本输入框共用这一个 */}

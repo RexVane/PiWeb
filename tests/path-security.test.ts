@@ -58,4 +58,27 @@ describe("filesystem boundaries", () => {
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	});
+
+	it("rejects .. traversal and NUL bytes in allowPending session paths", async () => {
+		const previous = process.env.PI_CODING_AGENT_DIR;
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "piweb-session-traversal-"));
+		try {
+			const agentDir = path.join(root, "agent");
+			const sessionsDir = path.join(agentDir, "sessions");
+			await fs.mkdir(sessionsDir, { recursive: true });
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+
+			// Non-existent intermediate segment followed by .. escaping out of sessionsDir
+			const escaped = `${sessionsDir}${path.sep}nonexistent${path.sep}..${path.sep}..${path.sep}outside.jsonl`;
+			await expect(resolveSessionPath(encodeSessionId(escaped), { allowPending: true })).rejects.toBeInstanceOf(BoundaryError);
+
+			// NUL byte injection inside session path
+			const withNull = `${sessionsDir}${path.sep}--ws--${path.sep}bad\0.jsonl`;
+			await expect(resolveSessionPath(encodeSessionId(withNull), { allowPending: true })).rejects.toBeInstanceOf(BoundaryError);
+		} finally {
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previous;
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 });

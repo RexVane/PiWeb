@@ -17,8 +17,20 @@ export const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
 export const DEFAULT_PEBREL_THEME: PebrelTheme = 'frost-sky';
 export const DEFAULT_THEME_MODE: ThemeMode = 'light';
 
+/** 各外观首次选择时的默认亮暗模式：素雪晴空默认浅色，另外两套默认深色。 */
+export const PEBREL_THEME_DEFAULT_MODES: Readonly<Record<PebrelTheme, ThemeMode>> = {
+	'frost-sky': 'light',
+	'nord-paper': 'dark',
+	'dusk-mist': 'dark',
+};
+
 const THEME_KEY = 'piweb.pebrelTheme';
 const MODE_KEY = 'piweb.theme';
+const THEME_MODES_KEY = 'piweb.pebrelThemeModes';
+
+export function defaultThemeModeFor(theme: PebrelTheme): ThemeMode {
+	return PEBREL_THEME_DEFAULT_MODES[theme] ?? DEFAULT_THEME_MODE;
+}
 
 export function isPebrelTheme(value: string | null): value is PebrelTheme {
 	return !!value && (PEBREL_THEME_IDS as string[]).includes(value);
@@ -39,15 +51,76 @@ export function loadPebrelTheme(): PebrelTheme {
 	return DEFAULT_PEBREL_THEME;
 }
 
-export function loadThemeMode(): ThemeMode {
-	if (typeof window === 'undefined') return DEFAULT_THEME_MODE;
+export function loadThemeMode(theme?: PebrelTheme): ThemeMode {
+	const fallback = defaultThemeModeFor(theme ?? loadPebrelTheme());
+	if (typeof window === 'undefined') return fallback;
 	try {
 		const saved = localStorage.getItem(MODE_KEY);
 		if (isThemeMode(saved)) return saved;
 	} catch {
 		/* ignore */
 	}
-	return DEFAULT_THEME_MODE;
+	return fallback;
+}
+
+function loadThemeModeMap(): Partial<Record<PebrelTheme, ThemeMode>> {
+	if (typeof window === 'undefined') return {};
+	try {
+		const raw = localStorage.getItem(THEME_MODES_KEY);
+		if (!raw) return {};
+		const parsed: unknown = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+		const result: Partial<Record<PebrelTheme, ThemeMode>> = {};
+		for (const id of PEBREL_THEME_IDS) {
+			const candidate = (parsed as Record<string, unknown>)[id];
+			if (typeof candidate === 'string' && isThemeMode(candidate)) result[id] = candidate;
+		}
+		return result;
+	} catch {
+		return {};
+	}
+}
+
+function saveThemeModeMap(map: Partial<Record<PebrelTheme, ThemeMode>>): void {
+	if (typeof window === 'undefined') return;
+	try {
+		localStorage.setItem(THEME_MODES_KEY, JSON.stringify(map));
+	} catch {
+		/* ignore */
+	}
+}
+
+/**
+ * 切换外观：首次选到某外观时应用该外观的默认亮暗（素雪晴空→浅色，北欧纸墨/暮色微光→深色）；
+ * 用户手动改过亮暗或再次切回该外观时保留用户选择，不再覆盖。
+ */
+export function selectPebrelTheme(
+	nextTheme: PebrelTheme,
+	currentTheme?: PebrelTheme,
+	currentMode?: ThemeMode,
+): { theme: PebrelTheme; mode: ThemeMode } {
+	const resolvedNext: PebrelTheme = isPebrelTheme(nextTheme) ? nextTheme : DEFAULT_PEBREL_THEME;
+	const resolvedCurrent: PebrelTheme = currentTheme && isPebrelTheme(currentTheme) ? currentTheme : loadPebrelTheme();
+	const map = loadThemeModeMap();
+	if (!map[resolvedCurrent]) {
+		map[resolvedCurrent] = currentMode && isThemeMode(currentMode) ? currentMode : loadThemeMode(resolvedCurrent);
+	}
+	const nextMode: ThemeMode = map[resolvedNext] ?? defaultThemeModeFor(resolvedNext);
+	map[resolvedNext] = nextMode;
+	saveThemeModeMap(map);
+	applyPebrelTheme(resolvedNext, nextMode);
+	return { theme: resolvedNext, mode: nextMode };
+}
+
+/** 用户手动切换亮暗模式：同时记在当前外观名下，后续再切外观也不会把此修改重置。 */
+export function selectThemeMode(currentTheme: PebrelTheme, nextMode: ThemeMode): ThemeMode {
+	const resolvedTheme: PebrelTheme = isPebrelTheme(currentTheme) ? currentTheme : loadPebrelTheme();
+	const resolvedMode: ThemeMode = isThemeMode(nextMode) ? nextMode : defaultThemeModeFor(resolvedTheme);
+	const map = loadThemeModeMap();
+	map[resolvedTheme] = resolvedMode;
+	saveThemeModeMap(map);
+	applyPebrelTheme(resolvedTheme, resolvedMode);
+	return resolvedMode;
 }
 
 /** 亮暗模式解析为实际值：system 跟随系统媒体查询（dsh getEffectiveTheme 语义） */
@@ -136,16 +209,21 @@ function syncThemeColorMeta(theme: PebrelTheme, isDark: boolean): void {
 	document.head.appendChild(meta);
 }
 
-export function applyPebrelTheme(theme: PebrelTheme = DEFAULT_PEBREL_THEME, mode?: ThemeMode): void {
+export function applyPebrelTheme(
+	theme: PebrelTheme = DEFAULT_PEBREL_THEME,
+	mode?: ThemeMode,
+	options?: { persist?: boolean },
+): void {
 	if (typeof window === 'undefined') return;
 	const resolved: PebrelTheme = isPebrelTheme(theme) ? theme : DEFAULT_PEBREL_THEME;
-	const effectiveMode = mode ?? loadThemeMode();
+	const effectiveMode = mode ?? loadThemeMode(resolved);
 	document.documentElement.setAttribute('data-pebrel-theme', resolved);
 	document.body?.setAttribute('data-pebrel-theme', resolved);
 	applyLightDark(effectiveMode);
 	syncThemeColorMeta(resolved, getEffectiveMode(effectiveMode) === 'dark');
 	applyFontSize();
 	clearRetiredFontPreferences();
+	if (options?.persist === false) return;
 	try {
 		localStorage.setItem(THEME_KEY, resolved);
 		localStorage.setItem(MODE_KEY, effectiveMode);
@@ -154,7 +232,8 @@ export function applyPebrelTheme(theme: PebrelTheme = DEFAULT_PEBREL_THEME, mode
 	}
 }
 
-/** 系统亮暗变化 / 跨标签同步时重放当前外观 */
+/** 系统亮暗变化 / 跨标签同步时重放当前外观（只读不回写，避免覆盖另一标签的配对写入） */
 export function syncPebrelTheme(): void {
-	applyPebrelTheme(loadPebrelTheme(), loadThemeMode());
+	const theme = loadPebrelTheme();
+	applyPebrelTheme(theme, loadThemeMode(theme), { persist: false });
 }

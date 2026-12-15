@@ -182,7 +182,7 @@ export function writeBuildInventory(root, value) {
 	fs.writeFileSync(requiredPath, JSON.stringify({ ...required, piwebInventory: 1 }));
 	const inventory = { schema: 1, buildId: readLocalFile(root, `${buildDir}/BUILD_ID`, 1024).trim(), files: runtimeFiles(root, buildDir) };
 	const target = assertLocalPath(root, `${buildDir}/${BUILD_INVENTORY}`);
-	fs.writeFileSync(target, `${JSON.stringify(inventory)}\n`, { mode: 0o600 });
+	fs.writeFileSync(target, `${JSON.stringify(inventory)}\n`, { mode: 0o644 });
 	return inventory;
 }
 

@@ -665,6 +665,7 @@ export function usePiWeb() {
 	const [modelCwd, setModelCwd] = useState("");
 	const [addedWorkspaces, setAddedWorkspaces] = useState<string[]>([]);
 	const [removedWorkspaces, setRemovedWorkspaces] = useState<string[]>([]);
+	const [missingWorkspaces, setMissingWorkspaces] = useState<string[]>([]);
 	/** 应用内目录浏览器：是否打开，以及等待用户选择的那次调用 */
 	const [dirPickerOpen, setDirPickerOpen] = useState(false);
 	const dirPickResolve = useRef<((path: string | null) => void) | null>(null);
@@ -747,6 +748,7 @@ export function usePiWeb() {
 				setWorkspaceRegistryWarning(typeof j.data.error === "string" ? j.data.error : typeof j.data.warning === "string" ? j.data.warning : null);
 				if (Array.isArray(j.data.workspaces)) setAddedWorkspaces(j.data.workspaces);
 				if (Array.isArray(j.data.removedWorkspaces)) setRemovedWorkspaces(j.data.removedWorkspaces);
+				if (Array.isArray(j.data.missingWorkspaces)) setMissingWorkspaces(j.data.missingWorkspaces);
 				if (j.data.aliases && typeof j.data.aliases === "object") setWorkspaceAliases(j.data.aliases);
 				if (Array.isArray(j.data.archivedSessions)) setArchivedSessionPaths(j.data.archivedSessions);
 				setArchivedAt(j.data.archivedAt ?? {});
@@ -1083,6 +1085,7 @@ export function usePiWeb() {
 				reconcile();
 				const registry = j.data.workspaceRegistry;
 				if (typeof j.data.noWorkspaceDir === "string") setNoWorkspaceDir(j.data.noWorkspaceDir);
+				if (Array.isArray(j.data.missingWorkspaces)) setMissingWorkspaces(j.data.missingWorkspaces);
 				if (registry) {
 					workspaceRegistryLoaded.current = true;
 					setWorkspaceRegistryWarning(typeof registry.error === "string" ? registry.error : typeof registry.warning === "string" ? registry.warning : null);
@@ -1476,7 +1479,8 @@ export function usePiWeb() {
 
 	// Hero / 新会话草稿页没有会话 SSE：订阅工作区资源与设置变更流，外部改 .pi/settings.json 等立即同步
 	useEffect(() => {
-		if (currentId || !modelCwd || typeof window === "undefined") return;
+		const isMissingModelCwd = Boolean(modelCwd && missingWorkspaces.some((m) => pathKey(m) === pathKey(modelCwd)));
+		if (currentId || !modelCwd || isMissingModelCwd || typeof window === "undefined") return;
 		const polling = usesEventPolling(window.location.hostname);
 		if (!polling && typeof EventSource === "undefined") return;
 		const url = `/api/agent/resources?cwd=${encodeURIComponent(modelCwd)}&stream=1`;
@@ -1529,7 +1533,7 @@ export function usePiWeb() {
 			stream?.close();
 			stream = null;
 		};
-	}, [currentId, modelCwd, refreshModels]);
+	}, [currentId, modelCwd, missingWorkspaces, refreshModels]);
 
 	const sendCommand = useCallback(async (cmd: Record<string, unknown>, id?: string, options?: { shouldReportError?: () => boolean }): Promise<any> => {
 		const target = id ?? currentId;
@@ -1873,6 +1877,7 @@ export function usePiWeb() {
 		models,
 		addedWorkspaces,
 		removedWorkspaces,
+		missingWorkspaces,
 		workspaceAliases,
 		noWorkspaceDir,
 		getWorkspaceName,

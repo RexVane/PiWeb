@@ -12,7 +12,7 @@ import { CopyCommand } from "@/components/update/CopyCommand";
 import { checkUpdate, loadUpdates, runUpdate, useUpdates, type UpdateTarget } from "@/components/update/update-store";
 import { useI18n } from "@/i18n";
 import { LANGUAGES, type Lang } from "@/lib/lang";
-import { applyPebrelTheme, DEFAULT_PEBREL_THEME, DEFAULT_THEME_MODE, loadPebrelTheme, loadThemeMode, type PebrelTheme, type ThemeMode } from "@/lib/theme";
+import { DEFAULT_PEBREL_THEME, DEFAULT_THEME_MODE, loadPebrelTheme, loadThemeMode, selectPebrelTheme, selectThemeMode, type PebrelTheme, type ThemeMode } from "@/lib/theme";
 import type { PiSettings } from "@/lib/pi-settings";
 import { FontSizeStepper, Row, SelectOption } from "./SharedControls";
 
@@ -89,8 +89,11 @@ export function GeneralSection({
 	};
 
 	useEffect(() => {
-		setTheme(loadPebrelTheme());
-		setThemeMode(loadThemeMode());
+		const syncThemeState = () => {
+			setTheme(loadPebrelTheme());
+			setThemeMode(loadThemeMode());
+		};
+		syncThemeState();
 		const fs = parseInt(safeLocalStorage.getItem("piweb.fontSize") ?? "14", 10);
 		if (!Number.isNaN(fs)) setFontSize(fs);
 		const chatFs = parseInt(safeLocalStorage.getItem("piweb.chatFontSize") ?? "14", 10);
@@ -98,17 +101,25 @@ export function GeneralSection({
 		setEnterBehavior(getEnterBehavior());
 		setNotifySupport(attentionNotifySupport());
 		void loadRemoteSettings();
+		const onStorage = (event: StorageEvent) => {
+			if (event.key === null || event.key === "piweb.pebrelTheme" || event.key === "piweb.theme" || event.key === "piweb.pebrelThemeModes") {
+				syncThemeState();
+			}
+		};
+		window.addEventListener("storage", onStorage);
+		return () => window.removeEventListener("storage", onStorage);
 	}, []);
 
 	const pickTheme = (p: PebrelTheme) => {
-		setTheme(p);
-		applyPebrelTheme(p, themeMode);
+		const next = selectPebrelTheme(p, theme, themeMode);
+		setTheme(next.theme);
+		setThemeMode(next.mode);
 	};
 
-	/** 亮暗三选一（light / dark / system），与配色主题独立 */
+	/** 亮暗三选一（light / dark / system），记忆在当前外观下不被后续切换覆盖 */
 	const pickThemeMode = (m: ThemeMode) => {
-		setThemeMode(m);
-		applyPebrelTheme(theme, m);
+		const nextMode = selectThemeMode(theme, m);
+		setThemeMode(nextMode);
 	};
 
 	/** 界面字号：body/导航/标签等（与 theme.ts applyFontSize 同一套变量，改完即生效并持久化） */

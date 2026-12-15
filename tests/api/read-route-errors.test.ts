@@ -5,9 +5,9 @@ vi.mock("@/lib/files-service", async (original) => ({ ...(await original<typeof 
 vi.mock("@/lib/git-service", () => ({ gitInfo: deps.info, gitDiff: deps.diff, gitShow: deps.show }));
 vi.mock("@/lib/session-reader", () => ({ listSessions: deps.sessions, readSession: deps.cold, deleteSession: vi.fn() }));
 vi.mock("@/lib/agent-manager", () => ({ activeStatus: () => ({}), warmSessionResources: vi.fn(), disposeSessionPath: vi.fn() }));
-vi.mock("@/lib/workspace-store", () => ({ canonicalWorkspacePath: async (cwd: string) => cwd, getWorkspaceRegistry: deps.registry, getWorkspaceRecoveryNotice: deps.recovery, addWorkspace: deps.add,
+vi.mock("@/lib/workspace-store", () => ({ canonicalWorkspacePath: async (cwd: string) => cwd, findMissingWorkspaces: vi.fn().mockResolvedValue([]), getWorkspaceRegistry: deps.registry, getWorkspaceRecoveryNotice: deps.recovery, addWorkspace: deps.add,
 	forgetSession: vi.fn(), archiveSession: vi.fn(), unarchiveSession: vi.fn(), getPinnedSessions: vi.fn(), getRemovedWorkspaces: vi.fn(), pickFolderNative: vi.fn(), pinSession: vi.fn(), registerCwds: vi.fn(), removeWorkspace: vi.fn(), setAlias: vi.fn(), unpinSession: vi.fn() }));
-vi.mock("@/lib/path-security", () => ({ BoundaryError: class BoundaryError extends Error {}, resolveSessionPath: deps.resolve, resolveWorkspacePath: async (cwd: string) => cwd }));
+vi.mock("@/lib/path-security", () => ({ BoundaryError: class BoundaryError extends Error {}, resolveSessionPath: deps.resolve, resolveWorkspacePath: async (cwd: string) => cwd, strictWorkspaceModeEnabled: () => false }));
 import { BoundaryError } from "@/lib/path-security";
 import { GET as files, POST as filePost } from "@/app/api/files/route";
 import { GET as git } from "@/app/api/git/route";
@@ -58,7 +58,9 @@ it("malformed file actions are classified as invalid JSON rather than an interna
 });
 
 it("workspace responses hide internal paths and are never stored on success or failure", async () => {
-	expect((await workspaces()).headers.get("Cache-Control")).toContain("no-store");
+	const okRes = await workspaces();
+	expect(okRes.status).toBe(200);
+	expect(okRes.headers.get("Cache-Control")).toContain("no-store");
 	deps.registry.mockRejectedValue(Object.assign(new Error("EACCES C:\\private\\records"), { code: "EACCES" }));
 	const response = await workspaces();
 	expect(response.status).toBe(500);

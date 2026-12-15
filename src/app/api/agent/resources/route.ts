@@ -46,13 +46,20 @@ function streamWorkspaceChanges(req: Request, cwd: string, poll: boolean): Respo
 				if (poll && !batchTimer) batchTimer = setTimeout(close, POLL_BATCH_MS);
 			};
 
+			if (req.signal.aborted) {
+				close();
+				return;
+			}
 			req.signal.addEventListener("abort", close, { once: true });
 			try {
 				await primeWorkspaceWatch(cwd);
 			} catch {
 				/* discovery errors still allow watching for subsequent fixes */
 			}
-			if (closed) return;
+			if (closed || req.signal.aborted) {
+				close();
+				return;
+			}
 			const currentVersion = workspaceChangeVersion(cwd);
 			if (!poll) {
 				ping = setInterval(() => write(`event: ping\ndata: {"ts":${Date.now()}}\n\n`), 15_000);

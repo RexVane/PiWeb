@@ -158,6 +158,66 @@ export async function canonicalWorkspacePath(value: string, { fresh = false }: {
 	return real;
 }
 
+const MISSING_CHECK_TTL_MS = 3000;
+const MISSING_CHECK_CONCURRENCY = 8;
+const MISSING_CHECK_TIMEOUT_MS = 1500;
+const missingWorkspaceCache = new Map<string, { at: number; missing: boolean }>();
+
+async function isDirectoryMissing(cwd: string): Promise<boolean> {
+	const key = pathKey(cwd);
+	const cached = missingWorkspaceCache.get(key);
+	const now = Date.now();
+	if (cached && now - cached.at < MISSING_CHECK_TTL_MS) return cached.missing;
+
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const checkPromise = fs.stat(cwd).then(
+		(st) => !st.isDirectory(),
+		(error: unknown) => {
+			const code = (error as NodeJS.ErrnoException | null)?.code;
+			return code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP";
+		},
+	);
+	const timeoutPromise = new Promise<boolean>((resolve) => {
+		timer = setTimeout(() => resolve(false), MISSING_CHECK_TIMEOUT_MS);
+		timer.unref?.();
+	});
+	const missing = await Promise.race([checkPromise, timeoutPromise]);
+	if (timer) clearTimeout(timer);
+	missingWorkspaceCache.delete(key);
+	missingWorkspaceCache.set(key, { at: Date.now(), missing });
+	while (missingWorkspaceCache.size > 1000) {
+		missingWorkspaceCache.delete(missingWorkspaceCache.keys().next().value!);
+	}
+	return missing;
+}
+
+/** 检测本地磁盘上已不存在（被删除、断链或不再是目录）的工作区路径；权限/超时等瞬时异常不误判。 */
+export async function findMissingWorkspaces(cwds: readonly string[]): Promise<string[]> {
+	const unique: string[] = [];
+	const seen = new Set<string>();
+	for (const cwd of cwds) {
+		if (!cwd) continue;
+		const key = pathKey(cwd);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		unique.push(cwd);
+	}
+	if (unique.length === 0) return [];
+	const results = new Array<string | null>(unique.length).fill(null);
+	let cursor = 0;
+	const workerCount = Math.min(MISSING_CHECK_CONCURRENCY, unique.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (cursor < unique.length) {
+				const idx = cursor++;
+				const target = unique[idx]!;
+				if (await isDirectoryMissing(target)) results[idx] = target;
+			}
+		}),
+	);
+	return results.filter((item): item is string => item !== null);
+}
+
 /** 只规范工作区身份，不改变会话文件路径。去重保留首次出现的位置，读取不改写注册表。 */
 async function normalizeWorkspaces(data: WorkspaceFile, fresh = false): Promise<WorkspaceFile> {
 	const paths = new Map<string, string>();
@@ -270,6 +330,7 @@ async function mutate<T>(change: (data: WorkspaceFile, target: string) => Promis
 	return withSettingsWriteLock(target, () => withExternalSettingsLock(target, async () => {
 		try {
 			canonicalPaths.clear();
+			missingWorkspaceCache.clear();
 			let data: WorkspaceFile;
 			try { data = await readFile(target); }
 			catch (error) {
@@ -631,9 +692,12 @@ export async function registerCwds(cwds: string[], { restoreRemoved = false }: {
 	if (!missing) return current.workspaces;
 
 	return mutate(async (data, writeTarget) => {
+		const freshCwds = await Promise.all(
+			cwds.filter((cwd) => typeof cwd === "string" && cwd).map((cwd) => canonicalWorkspacePath(cwd, { fresh: true })),
+		);
 		let changed = false;
 		if (restoreRemoved) {
-			const requestedKeys = new Set(normalizedCwds.map(pathKey));
+			const requestedKeys = new Set(freshCwds.map(pathKey));
 			const previous = data.removedWorkspaces ?? [];
 			const next = previous.filter((cwd) => !requestedKeys.has(pathKey(cwd)));
 			if (next.length !== previous.length) {
@@ -644,7 +708,7 @@ export async function registerCwds(cwds: string[], { restoreRemoved = false }: {
 		const removed = new Set((data.removedWorkspaces ?? []).map(pathKey));
 		const existingKeys = new Set(data.workspaces.map(pathKey));
 
-		for (const norm of normalizedCwds) {
+		for (const norm of freshCwds) {
 			const key = pathKey(norm);
 			if (!removed.has(key) && !existingKeys.has(key)) {
 				data.workspaces.push(norm);

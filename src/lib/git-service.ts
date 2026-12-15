@@ -190,8 +190,11 @@ async function runGitCommand(
 			env: gitEnvironment(cwd, false),
 			stdio: [opts.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
 		});
+		const MAX_CMD_OUTPUT_BYTES = 2 * 1024 * 1024;
 		const outChunks: Buffer[] = [];
 		const errChunks: Buffer[] = [];
+		let outBytes = 0;
+		let errBytes = 0;
 		let settled = false;
 		let abortError: Error | undefined;
 		let killEscalation: ReturnType<typeof setTimeout> | undefined;
@@ -219,8 +222,18 @@ async function runGitCommand(
 			}, 2_000);
 			killEscalation.unref?.();
 		}, timeoutMs);
-		child.stdout?.on("data", (chunk: Buffer) => outChunks.push(chunk));
-		child.stderr?.on("data", (chunk: Buffer) => errChunks.push(chunk));
+		child.stdout?.on("data", (chunk: Buffer) => {
+			if (outBytes >= MAX_CMD_OUTPUT_BYTES) return;
+			const take = outBytes + chunk.length > MAX_CMD_OUTPUT_BYTES ? chunk.subarray(0, MAX_CMD_OUTPUT_BYTES - outBytes) : chunk;
+			outChunks.push(take);
+			outBytes += take.length;
+		});
+		child.stderr?.on("data", (chunk: Buffer) => {
+			if (errBytes >= MAX_CMD_OUTPUT_BYTES) return;
+			const take = errBytes + chunk.length > MAX_CMD_OUTPUT_BYTES ? chunk.subarray(0, MAX_CMD_OUTPUT_BYTES - errBytes) : chunk;
+			errChunks.push(take);
+			errBytes += take.length;
+		});
 		child.on("error", (err) => finish(abortError ?? err));
 		child.on("close", (code) => {
 			if (abortError) finish(abortError);
@@ -1001,14 +1014,19 @@ export async function gitBranches(cwdValue: unknown): Promise<GitBranchesResult>
 	let detached = false;
 	let headCommit: string | undefined;
 	if (!current) {
-		const abbrev = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim(), () => "");
-		if (abbrev === "HEAD") {
-			detached = true;
-			headCommit = await runGit(root, ["rev-parse", "--short", "HEAD"]).then((s) => s.trim() || undefined, () => undefined);
-		} else if (abbrev) {
-			// 新初始化的空仓库（unborn branch）尚未有 commit，for-each-ref 不会列出，但 HEAD 指向初始分支名
-			current = abbrev;
-			local.push({ name: abbrev, kind: "local", current: true });
+		const symref = await runGit(root, ["symbolic-ref", "--short", "-q", "HEAD"]).then((s) => s.trim(), () => "");
+		if (symref) {
+			// 孤立分支（已有其他分支时允许切回）；零提交空仓库没有任何分支可切，保持 current = null 让按钮自动隐藏。
+			if (local.length > 0 || remote.length > 0) {
+				current = symref;
+				local.push({ name: symref, kind: "local", current: true });
+			}
+		} else {
+			const abbrev = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim(), () => "");
+			if (abbrev === "HEAD") {
+				detached = true;
+				headCommit = await runGit(root, ["rev-parse", "--short", "HEAD"]).then((s) => s.trim() || undefined, () => undefined);
+			}
 		}
 	}
 
