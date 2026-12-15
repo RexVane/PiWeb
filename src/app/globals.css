@@ -836,10 +836,13 @@ html[data-pw-background] *::after {
 	gap: 6px;
 	min-height: 32px;
 	height: max(32px, calc(32px + var(--dsh-content-font-delta)));
+	max-width: 100%;
 	padding: 0 13px;
 	border-radius: 25px;
 	border: 1.5px solid var(--dsw-border-l2);
 	font-size: var(--dsh-ui-font-sm);
+	line-height: 1;
+	white-space: nowrap;
 	color: var(--dsw-label-primary);
 	transition: background 0.24s var(--isx-ease), border-color 0.24s var(--isx-ease),
 		transform 0.2s var(--isx-ease);

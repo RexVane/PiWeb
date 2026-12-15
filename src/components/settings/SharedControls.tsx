@@ -133,13 +133,13 @@ export function SelectOption({
 			? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, cursor: "pointer", textAlign: "left" as const }
 			: undefined;
 	return (
-		<div className="relative" onKeyDown={keyboard.onKeyDown}>
+		<div className={variant === "chip" ? "relative max-w-full flex-none" : "relative"} onKeyDown={keyboard.onKeyDown}>
 			<button ref={anchorRef} type="button" className={triggerClass} style={triggerStyle} data-open={open} disabled={disabled} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => open ? keyboard.closeMenu() : keyboard.openMenu()}>
-				<span className="flex items-center gap-2">
+				<span className="flex min-w-0 items-center gap-2">
 					{current?.dotColor && <span className="inline-block flex-none rounded-full" aria-hidden="true" style={{ width: 8, height: 8, background: current.dotColor }} />}
-					<span>{current?.label ?? value}</span>
+					<span className="truncate whitespace-nowrap">{current?.label ?? value}</span>
 				</span>
-				<span className="chevron">
+				<span className="chevron flex-none">
 					<IconChevronDown14 size={14} />
 				</span>
 			</button>
