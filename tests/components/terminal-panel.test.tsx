@@ -212,9 +212,15 @@ describe("TerminalPanel", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("auto-starts an interactive terminal, renders its snapshot, and kills the shell when its tab is closed", async () => {
+	it("stays empty on open without auto-spawning, creates terminals on click, and kills the shell when its tab is closed", async () => {
 		render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
 
+		// Opening the terminal panel should never auto-create a shell process.
+		expect(await screen.findByTestId("terminal-empty")).toBeTruthy();
+		expect(createBodies).toHaveLength(0);
+
+		// Explicitly creating the first terminal starts the default shell and renders its snapshot.
+		fireEvent.click(screen.getByTestId("terminal-empty-new-btn"));
 		const firstTab = await screen.findByTestId("terminal-tab-term-1");
 		expect(firstTab.textContent).toContain("zsh");
 		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$"));
@@ -233,7 +239,7 @@ describe("TerminalPanel", () => {
 		expect(screen.queryByTestId("terminal-tab-term-2")).toBeNull();
 		expect(screen.getByTestId("terminal-tab-term-1")).toBeTruthy();
 
-		// Closing the last tab kills its shell and stays empty instead of immediately respawning
+		// Closing the last tab kills its shell and stays empty instead of respawning
 		fireEvent.click(screen.getByTestId("terminal-tab-close-term-1"));
 		await waitFor(() => expect(deleteCalls).toContain("term-1"));
 		expect(await screen.findByTestId("terminal-empty")).toBeTruthy();
@@ -248,6 +254,7 @@ describe("TerminalPanel", () => {
 		Object.defineProperty(navigator, "sendBeacon", { value: beacon, configurable: true });
 
 		const { unmount } = render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
+		fireEvent.click(await screen.findByTestId("terminal-empty-new-btn"));
 		await screen.findByTestId("terminal-tab-term-1");
 		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$"));
 
@@ -258,6 +265,7 @@ describe("TerminalPanel", () => {
 
 	it("displays active workspace directory and deduplicates double IME commits without blocking intentional repeats", async () => {
 		render(<TerminalPanel cwd="/Users/demo/Agent/PiWeb" sessionPath="/session-1" onClose={() => {}} />);
+		fireEvent.click(await screen.findByTestId("terminal-empty-new-btn"));
 		await screen.findByTestId("terminal-tab-term-1");
 		await waitFor(() => expect(xtermMocks.onDataHandlers.length).toBeGreaterThan(0));
 
@@ -326,6 +334,7 @@ describe("TerminalPanel", () => {
 			});
 
 		render(<TerminalPanel cwd="/workspace" sessionPath="/session-1" onClose={() => {}} />);
+		fireEvent.click(await screen.findByTestId("terminal-empty-new-btn"));
 		await screen.findByTestId("terminal-tab-term-1");
 		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$ "));
 

@@ -26,7 +26,6 @@ export interface TerminalClientState {
 	cleanup: TerminalCleanupFailure[];
 	byScope: Record<string, TerminalInfo[]>;
 	activeIdByScope: Record<string, string>;
-	suppressedAutoOpenByScope: Record<string, boolean>;
 }
 
 const EMPTY_TERMINALS: TerminalInfo[] = [];
@@ -39,7 +38,6 @@ const INITIAL_STATE: TerminalClientState = {
 	cleanup: [],
 	byScope: {},
 	activeIdByScope: {},
-	suppressedAutoOpenByScope: {},
 };
 
 let currentState: TerminalClientState = INITIAL_STATE;
@@ -188,15 +186,12 @@ function upsertTerminalInfo(info: TerminalInfo): void {
 		const list = prev.byScope[info.sessionPath] ?? [];
 		const index = list.findIndex((item) => item.id === info.id);
 		const nextList = index === -1 ? [...list, info] : list.map((item, i) => (i === index ? info : item));
-		const nextSuppressed = { ...prev.suppressedAutoOpenByScope };
-		delete nextSuppressed[info.sessionPath];
 		return {
 			...prev,
 			byScope: { ...prev.byScope, [info.sessionPath]: nextList },
 			activeIdByScope: prev.activeIdByScope[info.sessionPath]
 				? prev.activeIdByScope
 				: { ...prev.activeIdByScope, [info.sessionPath]: info.id },
-			suppressedAutoOpenByScope: nextSuppressed,
 		};
 	});
 }
@@ -400,13 +395,10 @@ export async function createTerminalTab(input: {
 	updateState((prev) => {
 		const list = prev.byScope[terminal.sessionPath] ?? [];
 		const nextList = list.some((item) => item.id === terminal.id) ? list : [...list, terminal];
-		const nextSuppressed = { ...prev.suppressedAutoOpenByScope };
-		delete nextSuppressed[terminal.sessionPath];
 		return {
 			...prev,
 			byScope: { ...prev.byScope, [terminal.sessionPath]: nextList },
 			activeIdByScope: { ...prev.activeIdByScope, [terminal.sessionPath]: terminal.id },
-			suppressedAutoOpenByScope: nextSuppressed,
 		};
 	});
 	return terminal;
@@ -541,13 +533,6 @@ export async function closeTerminalTab(
 	const previousInfo = terminalsForScope(currentState, scopeKey).find((item) => item.id === id);
 	const commitRemoval = () => {
 		bumpScopeMutation(scopeKey);
-		const willBeEmpty = terminalsForScope(currentState, scopeKey).filter((item) => item.id !== id).length === 0;
-		updateState((prev) => ({
-			...prev,
-			suppressedAutoOpenByScope: willBeEmpty
-				? { ...prev.suppressedAutoOpenByScope, [scopeKey]: true }
-				: prev.suppressedAutoOpenByScope,
-		}));
 		removeTerminalInfo(scopeKey, id);
 	};
 	if (optimistic) commitRemoval();

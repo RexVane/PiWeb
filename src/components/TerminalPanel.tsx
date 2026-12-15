@@ -8,7 +8,6 @@ import { useI18n } from "@/i18n";
 import {
 	closeTerminalTab,
 	createTerminalTab,
-	getTerminalClientState,
 	refreshTerminalState,
 	retainTerminalStream,
 	setActiveTerminalId,
@@ -54,7 +53,6 @@ export function TerminalPanel({
 	const bodyRef = useRef<HTMLDivElement | null>(null);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
-	const autoOpenedScopeRef = useRef<string | null>(null);
 
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
@@ -98,27 +96,8 @@ export function TerminalPanel({
 			try {
 				const data = await refreshTerminalState({ sessionPath, cwd, scopeKey });
 				if (cancelled) return;
-				if (!selectedShellPath && data.defaultShell?.path) {
-					setSelectedShellPath(data.defaultShell.path);
-				}
-				const suppressed = getTerminalClientState().suppressedAutoOpenByScope[scopeKey];
-				if (
-					data.terminals.length === 0
-					&& data.support.available
-					&& cwd
-					&& !suppressed
-					&& autoOpenedScopeRef.current !== scopeKey
-				) {
-					autoOpenedScopeRef.current = scopeKey;
-					const { cols, rows } = estimateDimensions(bodyRef.current);
-					await createTerminalTab({
-						scopeKey,
-						sessionPath,
-						cwd,
-						cols,
-						rows,
-						shellPath: data.defaultShell?.path || undefined,
-					});
+				if (data.defaultShell?.path) {
+					setSelectedShellPath((prev) => prev || data.defaultShell!.path);
 				}
 			} catch (error) {
 				if (!cancelled) {
@@ -132,7 +111,7 @@ export function TerminalPanel({
 		return () => {
 			cancelled = true;
 		};
-	}, [scopeKey, sessionPath, cwd, selectedShellPath, t.terminalFailed]);
+	}, [scopeKey, sessionPath, cwd, t.terminalFailed]);
 
 	const handleCloseTab = useCallback(async (id: string) => {
 		setPanelError(null);
@@ -297,9 +276,9 @@ export function TerminalPanel({
 						scopeKey={scopeKey}
 						onRestart={handleRestartTerminal}
 					/>
-				) : loading ? (
+				) : loading || creating ? (
 					<div className="flex flex-1 items-center justify-center gap-2" style={{ color: "var(--dsw-label-caption)", fontSize: "var(--dsh-ui-font-xs)" }}>
-						<span>{t.terminalStarting}</span>
+						<span>{creating ? t.terminalStarting : t.panelLoading}</span>
 					</div>
 				) : (
 					<div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 text-center" data-testid="terminal-empty">
