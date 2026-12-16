@@ -82,14 +82,12 @@ export function isLocalBypassAllowed(env: Record<string, string | undefined> = p
 }
 
 /**
- * 判定请求是否为可信的本机直连请求：
- *   1. 服务仅监听本机回环（isLocalBypassAllowed）；
- *   2. Authority 为回环主机名（localhost / *.localhost / 127.x.x.x / ::1）；
- *   3. 不携带任何局域网代理（x-piweb-remote）或反代/隧道转发头；
+ * 判定请求头本身是否来自本机回环直连：
+ *   1. Authority 为回环主机名（localhost / *.localhost / 127.x.x.x / ::1）；
+ *   2. 不携带任何局域网代理（x-piweb-remote）或反代/隧道转发头；
  *      若 Next.js 自身为本地请求注入了回环 x-forwarded-* 头，则逐项校验其严格匹配回环与当前 authority。
  */
-export function isLocalDirectRequest(request: Request, env: Record<string, string | undefined> = process.env): boolean {
-	if (!isLocalBypassAllowed(env)) return false;
+export function isLoopbackClientRequest(request: Request): boolean {
 	const authority = requestAuthority(request);
 	if (!authority) return false;
 	let parsed: URL;
@@ -117,6 +115,16 @@ export function isLocalDirectRequest(request: Request, env: Record<string, strin
 	const forwardedPort = request.headers.get("x-forwarded-port");
 	if (forwardedPort !== null && forwardedPort.trim() !== (parsed.port || "80")) return false;
 	return true;
+}
+
+/**
+ * 判定请求是否为可信的本机直连请求：
+ *   1. 服务仅监听本机回环（isLocalBypassAllowed）；
+ *   2. 请求头符合本机回环直连条件（isLoopbackClientRequest）。
+ */
+export function isLocalDirectRequest(request: Request, env: Record<string, string | undefined> = process.env): boolean {
+	if (!isLocalBypassAllowed(env)) return false;
+	return isLoopbackClientRequest(request);
 }
 
 /** 请求的权威（host:port，小写）。带用户信息或解析失败一律无效。 */

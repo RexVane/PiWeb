@@ -17,7 +17,7 @@ import {
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath, strictWorkspaceModeEnabled } from "@/lib/path-security";
 import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
 import { createVirtualWorkspaceDir, isNoWorkspaceDir } from "@/lib/no-workspace-server";
-import { isLoopbackHostname } from "@/lib/auth";
+import { isLoopbackClientRequest } from "@/lib/web-auth";
 import { apiError } from "@/lib/api-error";
 import path from "node:path";
 
@@ -45,22 +45,14 @@ async function archiveMutationResponse() {
 }
 
 /**
- * 请求是否来自本机回环。
+ * 请求是否来自本机回环直连。
  * 原生文件夹对话框只会在运行 PiWeb 的那台机器上弹出，所以对手机/平板这类远程设备
  * 它等于没有反应——那种情况要让客户端改用应用内目录浏览器（/api/fs）。
+ * 复用 web-auth 的 isLoopbackClientRequest：放行 Next.js 为本机回环连接自动注入的
+ * x-forwarded-* 头，同时继续拦截局域网代理、隧道与外网转发请求。
  */
 function isLoopbackRequest(req: Request): boolean {
-	if (
-		req.headers.get("x-piweb-remote")
-		|| req.headers.get("x-forwarded-for")
-		|| req.headers.get("forwarded")
-		|| req.headers.get("cf-connecting-ip")
-	) {
-		return false;
-	}
-	const host = req.headers.get("host") ?? new URL(req.url).host;
-	const hostname = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0];
-	return isLoopbackHostname(hostname);
+	return isLoopbackClientRequest(req);
 }
 
 function isSafePathArg(value: string): boolean {

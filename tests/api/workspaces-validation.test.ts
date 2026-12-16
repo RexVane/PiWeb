@@ -5,9 +5,10 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/workspaces/route";
 import { NO_WORKSPACE_CWD } from "@/lib/no-workspace";
+import * as workspaceStore from "@/lib/workspace-store";
 
 function post(body: unknown): Promise<Response> {
 	return POST(new Request("http://127.0.0.1/api/workspaces", {
@@ -74,5 +75,55 @@ describe("/api/workspaces registerCwds & strict boundary validation", () => {
 
 		const tooManyRes = await post({ action: "registerCwds", cwds: Array.from({ length: 201 }, (_, i) => `/tmp/w-${i}`) });
 		expect(tooManyRes.status).toBe(400);
+	});
+});
+
+describe("/api/workspaces native folder picker loopback detection", () => {
+	it("invokes pickFolderNative when Next.js attaches loopback x-forwarded-* headers on localhost", async () => {
+		const spy = vi.spyOn(workspaceStore, "pickFolderNative").mockResolvedValueOnce({ path: "D:\\proj\\demo", canceled: false });
+		try {
+			const res = await POST(new Request("http://127.0.0.1:30141/api/workspaces", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					host: "127.0.0.1:30141",
+					"x-forwarded-for": "::ffff:127.0.0.1",
+					"x-forwarded-host": "127.0.0.1:30141",
+					"x-forwarded-port": "30141",
+					"x-forwarded-proto": "http",
+				},
+				body: JSON.stringify({ action: "pickDirectory" }),
+			}));
+			expect(res.status).toBe(200);
+			const body = await res.json();
+			expect(body).toEqual({ success: true, data: { path: "D:\\proj\\demo", canceled: false } });
+			expect(spy).toHaveBeenCalledWith("source");
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("falls back to remote directory browser for proxied or tunnelled requests", async () => {
+		const spy = vi.spyOn(workspaceStore, "pickFolderNative");
+		try {
+			for (const headers of [
+				{ "x-piweb-remote": "1" },
+				{ "x-forwarded-for": "192.168.1.25" },
+				{ "x-forwarded-for": "127.0.0.1, 203.0.113.10" },
+				{ "cf-connecting-ip": "203.0.113.11" },
+				{ "x-forwarded-host": "demo.trycloudflare.com", "x-forwarded-proto": "https" },
+			] as Record<string, string>[]) {
+				const res = await POST(new Request("http://127.0.0.1:30141/api/workspaces", {
+					method: "POST",
+					headers: { "content-type": "application/json", host: "127.0.0.1:30141", ...headers },
+					body: JSON.stringify({ action: "pickDirectory" }),
+				}));
+				expect(res.status).toBe(200);
+				expect(await res.json()).toEqual({ success: true, data: { path: null, canceled: false, remote: true } });
+			}
+			expect(spy).not.toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });
