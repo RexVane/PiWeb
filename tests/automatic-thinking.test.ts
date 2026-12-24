@@ -137,6 +137,22 @@ it("does not run background requests in test/offline mode", async () => {
 	await service.settle(); expect(probe).not.toHaveBeenCalled();
 });
 
+it("requires explicit opt-in before scheduling background requests in production", async () => {
+	vi.stubEnv("NODE_ENV", "production");
+	vi.stubEnv("PI_OFFLINE", "0");
+	vi.stubEnv("PIWEB_AUTO_THINKING_PROBE", "");
+	const probe = vi.fn(async () => ({ map }));
+	const disabled = policy({ probe });
+	disabled.resolve(model(), runtime);
+	await disabled.settle();
+	expect(probe).not.toHaveBeenCalled();
+	vi.stubEnv("PIWEB_AUTO_THINKING_PROBE", "1");
+	const enabled = policy({ probe });
+	enabled.resolve(model(), runtime);
+	await enabled.settle();
+	expect(probe).toHaveBeenCalledTimes(1);
+});
+
 it.each(["command-key", "command-header", "oauth"])("does not execute %s authentication during automatic background work", async (kind) => {
 	await fs.writeFile(path.join(root, "models.json"), JSON.stringify({ providers: { custom: { api: "openai-completions", baseUrl: "https://models.invalid/v1",
 		apiKey: kind === "command-key" ? "!must-not-execute" : "offline-key", ...(kind === "command-header" ? { headers: { "X-Key": "!must-not-execute" } } : {}),

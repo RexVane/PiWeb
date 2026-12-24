@@ -1,14 +1,19 @@
 import { realpathSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET as getTerminalEvents } from "../src/app/api/terminal/events/route";
+import { DELETE as closeTerminal } from "../src/app/api/terminal/[id]/route";
+import { POST as attachTerminal } from "../src/app/api/terminal/[id]/attach/route";
 import {
 	buildShellEnv,
 	detectWindowsPty,
 	discoverShells,
+	MAX_INPUT_BYTES,
+	MAX_INPUT_BYTES_PER_SECOND,
 	TerminalError,
 	TerminalManager,
 	type PtyModule,
 	type PtyProcess,
+	type TerminalManagerDeps,
 } from "../src/lib/terminal-manager";
 import type { TerminalBusEvent } from "../src/lib/terminal-types";
 
@@ -67,12 +72,13 @@ describe("TerminalManager", () => {
 		for (const m of managers.splice(0)) m.stop();
 	});
 
-	function createFakeManager(options?: { failPty?: boolean; failKill?: boolean; now?: () => number; idleTimeoutMs?: number }) {
+	function createFakeManager(options?: { failPty?: boolean; failKill?: boolean; now?: () => number; idleTimeoutMs?: number; createScreen?: TerminalManagerDeps["createScreen"] }) {
 		const procs: FakePtyProcess[] = [];
 		const manager = new TerminalManager({
 			reapIntervalMs: 0,
 			now: options?.now,
 			idleTimeoutMs: options?.idleTimeoutMs,
+			createScreen: options?.createScreen,
 			shells: () => [{ path: "/bin/zsh", name: "zsh", args: ["-i"] }],
 			loadModule: options?.failPty
 				? () => null
@@ -133,6 +139,79 @@ describe("TerminalManager", () => {
 
 		// Cannot resurrect a closed terminal id
 		expect(() => manager.create({ id: "t1", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 })).toThrow(/已关闭/);
+	});
+
+	it("bounds input bursts per terminal and recovers after the rate window", async () => {
+		let now = 1000;
+		const { manager, procs } = createFakeManager({ now: () => now });
+		manager.create({ id: "limited", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		await manager.attach("limited", "writer");
+		const data = "x".repeat(MAX_INPUT_BYTES);
+		for (let inputIndex = 0; inputIndex < MAX_INPUT_BYTES_PER_SECOND / MAX_INPUT_BYTES; inputIndex += 1) {
+			manager.write("limited", "writer", data);
+		}
+		expect(() => manager.write("limited", "writer", "x")).toThrow("输入过快");
+		expect(procs[0].written).toHaveLength(MAX_INPUT_BYTES_PER_SECOND / MAX_INPUT_BYTES);
+		now += 1000;
+		expect(() => manager.write("limited", "writer", "next")).not.toThrow();
+	});
+
+	it("bounds queued output while the headless screen is stalled", async () => {
+		const callbacks: Array<() => void> = [];
+		const events: TerminalBusEvent[] = [];
+		const { manager, procs } = createFakeManager({ createScreen: () => ({
+			screen: { write(_data: string, callback: () => void) { callbacks.push(callback); }, resize() {}, dispose() {} } as never,
+			serialize: { serialize: () => "" } as never,
+		}) });
+		manager.subscribe((_sequence, event) => events.push(event));
+		manager.create({ id: "stalled", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		const snapshots = [];
+		for (let outputIndex = 0; outputIndex < 64; outputIndex += 1) {
+			procs[0].emitData("x".repeat(128 * 1024));
+			snapshots.push(manager.snapshot("stalled"));
+		}
+		for (let drainIndex = 0; drainIndex < 200; drainIndex += 1) {
+			for (const callback of callbacks.splice(0)) callback();
+			await Promise.resolve();
+		}
+		await Promise.all(snapshots);
+		const delivered = events.reduce((bytes, event) => bytes + (event.type === "terminal_output" ? Buffer.byteLength(event.data) : 0), 0);
+		expect(delivered).toBeGreaterThan(0);
+		expect(delivered).toBeLessThanOrEqual(3 * 1024 * 1024);
+	});
+
+	it("filters live and replayed events by scope and rejects cross-scope control", async () => {
+		const { manager, procs } = createFakeManager();
+		const events: TerminalBusEvent[] = [];
+		manager.subscribe((_sequence, event) => events.push(event), undefined, "/s1");
+		manager.create({ id: "scoped-a", sessionPath: "/s1", cwd: "/w", cols: 80, rows: 24 });
+		manager.create({ id: "scoped-b", sessionPath: "/s2", cwd: "/w", cols: 80, rows: 24 });
+		procs[0].emitData("scope one\r\n");
+		procs[1].emitData("scope two\r\n");
+		await Promise.all([manager.snapshot("scoped-a"), manager.snapshot("scoped-b")]);
+		expect(events.some((event) => event.type === "terminal_output")).toBe(true);
+		expect(events.every((event) => event.sessionPath === "/s1")).toBe(true);
+		const replayed: TerminalBusEvent[] = [];
+		manager.subscribe((_sequence, event) => replayed.push(event), 0, "/s2").unsubscribe();
+		expect(replayed.every((event) => event.sessionPath === "/s2")).toBe(true);
+		const managerKey = Symbol.for("piweb.terminalManager");
+		const store = globalThis as Record<PropertyKey, unknown>;
+		const previous = store[managerKey];
+		store[managerKey] = manager;
+		try {
+			const context = { params: Promise.resolve({ id: "scoped-a" }) };
+			const wrong = await attachTerminal(new Request("http://localhost/api/terminal/scoped-a/attach", { method: "POST", headers: { "x-piweb-terminal-scope": "/s2" }, body: JSON.stringify({ attachmentId: "other" }) }), context);
+			expect(wrong.status).toBe(403);
+			const missing = await closeTerminal(new Request("http://localhost/api/terminal/scoped-a", { method: "DELETE" }), context);
+			expect(missing.status).toBe(400);
+			const rejected = await closeTerminal(new Request("http://localhost/api/terminal/scoped-a", { method: "DELETE", headers: { "x-piweb-terminal-scope": "/s2" } }), context);
+			expect(rejected.status).toBe(403);
+			expect(manager.list("/s1")).toHaveLength(1);
+			const accepted = await attachTerminal(new Request("http://localhost/api/terminal/scoped-a/attach", { method: "POST", body: JSON.stringify({ attachmentId: "owner", scopeKey: "/s1" }) }), context);
+			expect(accepted.status).toBe(200);
+			const closed = await closeTerminal(new Request("http://localhost/api/terminal/scoped-a", { method: "DELETE", headers: { "x-piweb-terminal-scope": "/s1" } }), context);
+			expect(closed.status).toBe(200);
+		} finally { store[managerKey] = previous; }
 	});
 
 	it("tracks kill failures and retries cleanup on demand", async () => {
@@ -261,7 +340,7 @@ describe("TerminalManager", () => {
 	it("keeps /api/terminal/events SSE stream open after sending retry frame", async () => {
 		const controller = new AbortController();
 		const res = await getTerminalEvents(
-			new Request("http://localhost/api/terminal/events", { signal: controller.signal }),
+			new Request("http://localhost/api/terminal/events?scope=/s1", { signal: controller.signal }),
 		);
 		expect(res.status).toBe(200);
 		const reader = res.body!.getReader();
@@ -374,7 +453,7 @@ describe("TerminalManager", () => {
 			}
 
 			const res = await getTerminalEvents(
-				new Request("http://localhost/api/terminal/events", {
+				new Request("http://localhost/api/terminal/events?scope=/s1", {
 					headers: { "last-event-id": `${manager.epoch}.0` },
 				}),
 			);

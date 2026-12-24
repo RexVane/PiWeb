@@ -145,6 +145,14 @@ describe("update command runner without real subprocesses", () => {
 		killer.emit("close", 1); await stopped;
 		expect(child.kill).toHaveBeenCalledOnce();
 	});
+	it.skipIf(process.platform !== "win32")("treats taskkill exit 128 as the process tree already being gone", async () => {
+		const child = fakeChild(12345), killer = fakeChild(67890);
+		mocks.spawn.mockReturnValue(killer);
+		const stopped = terminateProcessTree(child);
+		killer.emit("close", 128);
+		await expect(stopped).resolves.toBeUndefined();
+		expect(child.kill).not.toHaveBeenCalled();
+	});
 
 	it("terminates only its spawned process tree on timeout before rejecting", async () => {
 		vi.useFakeTimers();

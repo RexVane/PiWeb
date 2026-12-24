@@ -2,7 +2,7 @@
  * 「远程连接」内置插件的控制面。它管两个监听：
  *
  *   1. 局域网入口 —— 手机排版注入代理，默认绑 0.0.0.0（可用 PIWEB_REMOTE_LAN_BIND 覆盖）。默认就该有，手机连同一个 WiFi 就能用。
- *   2. 公网入口 —— cloudflared 快速隧道，指向局域网入口。随服务自动准备，失败后后台重试。
+ *   2. 公网入口 —— cloudflared 快速隧道，指向局域网入口。显式连接后准备，失败后后台重试。
  *
  * 引擎（隧道实现）刻意做成可替换的：`startPublic` 只依赖「起一个进程 + 从输出里抓到
  * https 地址」这两件事，换 ngrok / frp 时改这一个函数即可。
@@ -24,6 +24,7 @@ import { isolatedCommandEnv } from "../../../scripts/update-environment.mjs";
 import { createRequestGuard } from "../../../scripts/http-request-guard.mjs";
 import { APP_ROOT } from "../app-root";
 import { registerShutdownHook } from "../graceful-shutdown";
+import { redactSecrets } from "../secret-redaction";
 
 export const PLUGIN_ID = "builtin-remote";
 export const DEFAULT_LAN_PORT = 30142;
@@ -178,6 +179,7 @@ interface SupervisorState {
 	engineChecked: boolean;
 	automaticRetry?: ReturnType<typeof setInterval>;
 	publicRetryAt?: number;
+	publicEnabled?: boolean;
 }
 
 /**
@@ -405,10 +407,12 @@ export function startLan(port = remoteLanPort(), host = remoteLanBind(), targetP
 	return starting;
 }
 
-/** 自动准备两个入口。局域网可用后立即返回，公网在后台建连，不阻塞服务启动。 */
-export async function ensureRemoteAccess(): Promise<RemoteStatus> {
+/** 准备局域网入口；公网仅在显式连接或 PIWEB_REMOTE_PUBLIC=1 时后台建连。 */
+export async function ensureRemoteAccess(options: { public?: boolean } = {}): Promise<RemoteStatus> {
 	if (remoteBlocked() !== null || !remoteLanEnabled()) return remoteStatus();
 	const current = state();
+	if (options.public === true) current.publicEnabled = true;
+	current.publicEnabled ??= /^(1|true|yes)$/i.test(process.env.PIWEB_REMOTE_PUBLIC ?? "");
 	enableAutomaticRetry();
 	const generation = current.generation;
 	await startLan();
@@ -416,7 +420,7 @@ export async function ensureRemoteAccess(): Promise<RemoteStatus> {
 		await stopLan();
 		return remoteStatus();
 	}
-	if (!current.lan) return remoteStatus();
+	if (!current.lan || !current.publicEnabled) return remoteStatus();
 	if (!current.tunnel && !current.publicStarting && Date.now() >= (current.publicRetryAt ?? 0)) {
 		current.publicRetryAt = Date.now() + REMOTE_RETRY_MS;
 		// 安装好引擎后无需重启 PiWeb；下一次重试重新查找。
@@ -504,6 +508,8 @@ export async function stopLan(): Promise<void> {
  */
 export function startPublic(): Promise<PublicState> {
 	const current = state();
+	if (remoteBlocked() !== null) return Promise.resolve(remoteStatus().public);
+	current.publicEnabled = true;
 	if (remoteBlocked() === null && remoteLanEnabled()) enableAutomaticRetry();
 	if (current.publicStarting) return current.publicStarting;
 	if (current.tunnel) return Promise.resolve(remoteStatus().public);
@@ -524,7 +530,12 @@ function dropTunnel(child: ChildProcess): Promise<void> {
 		current.tunnel = null;
 	}
 	if (child.exitCode !== null || child.killed) return Promise.resolve();
-	const stopping = terminateProcessTree(child).finally(() => current.tunnelStopping?.delete(stopping));
+	// 清理可能在后台触发（超时/退出/重启）：失败只记录，不能留下未处理的拒绝。
+	const stopping = terminateProcessTree(child)
+		.catch((error) => {
+			console.warn("[远程连接] 停止隧道进程失败：", error instanceof Error ? error.message : String(error));
+		})
+		.finally(() => current.tunnelStopping?.delete(stopping));
 	(current.tunnelStopping ??= new Set()).add(stopping);
 	return stopping;
 }
@@ -561,6 +572,11 @@ async function spawnTunnel(): Promise<PublicState> {
 
 	await new Promise<void>((resolve) => {
 		let settled = false;
+		let logTail = "";
+		const failureMessage = (message: string) => {
+			const diagnostic = redactSecrets(logTail.trim()).slice(-2048);
+			return diagnostic ? `${message}\n${diagnostic}` : message;
+		};
 		const finish = () => {
 			if (settled) return;
 			settled = true;
@@ -572,13 +588,12 @@ async function spawnTunnel(): Promise<PublicState> {
 		tunnel.controller!.signal.addEventListener("abort", canceled, { once: true });
 		const timer = setTimeout(() => {
 			// 不收掉的话进程还活着、状态一直是「运行中」却永远没有地址
-			current.publicError = "连接准备超时：隧道没有在 45 秒内完成注册，正在自动重试。";
+			current.publicError = failureMessage("连接准备超时：隧道没有在 45 秒内完成注册，正在自动重试。");
 			dropTunnel(child);
 			finish();
 		}, TUNNEL_TIMEOUT_MS);
 		const catcher = createUrlCatcher();
 		let registered = false;
-		let logTail = "";
 		const scan = (chunk: Buffer) => {
 			if (current.tunnel !== tunnel) return;
 			const text = chunk.toString("utf8");
@@ -592,8 +607,6 @@ async function spawnTunnel(): Promise<PublicState> {
 			}
 			if (!tunnel.url || !registered) return;
 			// 地址创建和隧道注册都完成后再进入探测阶段。
-			child.stdout?.off("data", scan);
-			child.stderr?.off("data", scan);
 			finish();
 		};
 		child.stdout?.on("data", scan);
@@ -605,7 +618,7 @@ async function spawnTunnel(): Promise<PublicState> {
 				markEngineMissing();
 				current.publicError = "找不到 cloudflared：请先安装它（https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/）";
 			} else {
-				current.publicError = error.message;
+				current.publicError = failureMessage(redactSecrets(error.message));
 			}
 			dropTunnel(child);
 			finish();
@@ -615,10 +628,10 @@ async function spawnTunnel(): Promise<PublicState> {
 			const failure = message as { code?: string; message?: string };
 			child.emit("error", Object.assign(new Error(failure.message || "隧道引擎启动失败"), { code: failure.code }));
 		});
-		child.once("exit", (code) => {
+		child.once("exit", (code, signal) => {
 			const active = current.tunnel;
 			if (active?.child === child) {
-				current.publicError = `公网连接中断（code ${code ?? "?"}），正在等待自动重连。`;
+				current.publicError = failureMessage(`公网连接中断（code ${code ?? "?"}${signal ? `, signal ${signal}` : ""}），正在等待自动重连。`);
 				dropTunnel(child);
 				finish();
 			} else {
@@ -639,6 +652,7 @@ async function spawnTunnel(): Promise<PublicState> {
 
 export async function stopPublic(): Promise<void> {
 	const current = state();
+	current.publicEnabled = false;
 	if (current.automaticRetry) clearInterval(current.automaticRetry);
 	current.automaticRetry = undefined;
 	current.generation = (current.generation ?? 0) + 1;

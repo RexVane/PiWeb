@@ -100,8 +100,8 @@ export const SessionIslandToggle = forwardRef<HTMLButtonElement, SessionIslandTo
 	// 维持终端事件流并拉取当前作用域终端，确保摘要收起、右侧抽屉关闭时会话岛仍能实时感知后台任务。
 	useEffect(() => {
 		if (typeof EventSource === "undefined") return;
-		return retainTerminalStream();
-	}, []);
+		return retainTerminalStream(terminalScopeKey);
+	}, [terminalScopeKey]);
 
 	useEffect(() => {
 		if (!terminalScopeKey) return;

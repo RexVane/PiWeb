@@ -59,7 +59,7 @@ export function TerminalPanel({
 	const [selectedShellPath, setSelectedShellPath] = useState("");
 	const [panelError, setPanelError] = useState<string | null>(null);
 
-	useEffect(() => retainTerminalStream(), []);
+	useEffect(() => retainTerminalStream(scopeKey), [scopeKey]);
 
 	const spawnTerminal = useCallback(async (shellOverride?: string) => {
 		if (!cwd) return;

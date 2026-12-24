@@ -760,6 +760,8 @@ export const zhHant: Dict = {
 	remoteLinkCopied: "已複製",
 	remoteConnected: "連線就緒",
 	remoteRetry: "重試連線",
+	remoteOpenPublic: "開啟公網連線",
+	remoteClosePublic: "關閉公網連線",
 	remoteWorking: "啟動中…",
 	remoteUnavailable: "連線暫時無法使用，正在重試…",
 	remoteEngineMissing: "找不到 cloudflared。請安裝後重試，或用 PIWEB_CLOUDFLARED 指定其路徑。",

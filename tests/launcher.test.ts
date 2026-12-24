@@ -296,6 +296,26 @@ describe("validated build output selection", () => {
 });
 
 describe("launcher lifecycle without real child processes", () => {
+	it("launches a scoped installation with its hoisted Next binary", async () => {
+		const prefix = await installation();
+		const root = path.join(prefix, "node_modules", "@rexvane", "piweb");
+		const nextRoot = path.join(prefix, "node_modules", "next");
+		const binary = path.join(nextRoot, "dist", "bin", "next");
+		await fs.mkdir(path.join(root, "node_modules", "vitest"), { recursive: true });
+		await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ name: "pi-web", version: "1.0.0" }));
+		await fs.writeFile(path.join(root, "node_modules", "vitest", "package.json"), "{}");
+		await fs.mkdir(path.dirname(binary), { recursive: true });
+		await fs.writeFile(path.join(nextRoot, "package.json"), JSON.stringify({ name: "next", bin: { next: "./dist/bin/next" } }));
+		await fs.writeFile(binary, "");
+		await productionBuild(root);
+		const child = Object.assign(new EventEmitter(), { kill: vi.fn((_signal?: NodeJS.Signals | number) => true) });
+		const start = vi.fn(() => { setImmediate(() => child.emit("exit", 0)); return child; });
+		const result = await runLauncher({ root, args: ["--no-open"], env: {}, dependencies: { spawn: start, probePort: async () => "free", log: vi.fn() } });
+		expect(result).toBe(0);
+		expect(start.mock.calls[0]).toBeDefined();
+		expect(start).toHaveBeenCalledWith(process.execPath, [binary, "start", "-p", "30141", "-H", "127.0.0.1"], expect.objectContaining({ cwd: root }));
+	});
+
 	it("skips unknown occupied ports and spawns the validated build on the next one", async () => {
 		const root = await installation();
 		await productionBuild(root);

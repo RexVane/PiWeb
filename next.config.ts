@@ -42,6 +42,15 @@ export default (phase: string): NextConfig => {
 	if (phase === PHASE_PRODUCTION_BUILD) isolateHomeFromTracing();
 	const buildDir = development ? ".next-dev-webpack" : resolveBuildOutput(process.cwd(), process.env.PIWEB_BUILD_DIR);
 	return {
+		async headers() {
+			return [{ source: "/:path*", headers: [
+				{ key: "Content-Security-Policy", value: "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'" },
+				{ key: "X-Frame-Options", value: "DENY" },
+				{ key: "X-Content-Type-Options", value: "nosniff" },
+				{ key: "Referrer-Policy", value: "no-referrer" },
+				{ key: "Strict-Transport-Security", value: "max-age=31536000" },
+			] }];
+		},
 		// 不要 next dev 再把「This is NOT the Next.js you know」写进 AGENTS.md。
 		agentRules: false,
 		// Keep dev output separate so `next build` cannot invalidate a running dev server.

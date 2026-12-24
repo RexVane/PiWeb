@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
+import { isSafeOrigin } from "@/lib/auth";
 import { BoundaryError } from "@/lib/path-security";
 import { FileLookupError, listWorkspaceDir, listWorkspaceIndex, openInEditor, parseUploadLength, readUploadFile, readWorkspaceFile, readWorkspaceImage, saveUploadStream } from "@/lib/files-service";
 
@@ -8,6 +9,7 @@ const headers = { "Cache-Control": "private, no-store" };
 
 /** 工作区文件浏览：?cwd=&path=（目录）；?read=1（文本）；?image=1（受保护图片）；?index=1（引用候选）。 */
 export async function GET(req: Request) {
+	if (!isSafeOrigin(req)) return NextResponse.json({ success: false, error: "cross-origin request rejected" }, { status: 403, headers });
 	const url = new URL(req.url);
 	try {
 		if (url.searchParams.get("image") === "1") {
@@ -43,6 +45,7 @@ export async function GET(req: Request) {
 
 /** POST ?action=upload&name= streams bytes; POST { action: "open", cwd, path, line? } opens an editor. */
 export async function POST(req: Request) {
+	if (!isSafeOrigin(req)) return NextResponse.json({ success: false, error: "cross-origin request rejected" }, { status: 403, headers });
 	try {
 		const url = new URL(req.url);
 		if (url.searchParams.get("action") === "upload") {

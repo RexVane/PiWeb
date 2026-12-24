@@ -1,4 +1,4 @@
-import { jsonOk, jsonTerminalError, parseJsonBody, requireNonEmptyString } from "@/lib/terminal-http";
+import { assertTerminalRequestScope, jsonOk, jsonTerminalError, parseJsonBody, requireNonEmptyString } from "@/lib/terminal-http";
 import { getTerminalManager } from "@/lib/terminal-manager";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +7,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 	const { id } = await params;
 	try {
 		const body = await parseJsonBody(req);
+		assertTerminalRequestScope(req, id, body);
 		getTerminalManager().detach(id, requireNonEmptyString(body, "attachmentId"));
 		return jsonOk({ ok: true });
 	} catch (error) {

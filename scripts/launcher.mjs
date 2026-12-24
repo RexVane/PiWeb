@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { acquireFileLock } from "./file-lock.mjs";
 import { runCommand, terminateProcessTreeGracefully } from "./process-runner.mjs";
 import { assertInstallation, readProductionBuild, selectProductionBuild } from "./build-output.mjs";
-import { ensureInstallBuild, isProductionOnlyInstall } from "./install-build.mjs";
+import { ensureInstallBuild, isProductionOnlyInstall, resolveNextBin } from "./install-build.mjs";
 import { readSystemProxy } from "./system-proxy.mjs";
 import { launchTokenIpcPath, launchIpcProof, validLaunchIpcProof } from "./web-auth-protocol.mjs";
 import { lockChildEnvironment } from "./lock-child-env.mjs";
@@ -545,7 +545,7 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 	const loginBase = options.publicUrl ?? url;
 	const authOn = authenticationEnabled(plan.env.PI_WEB_AUTH);
 	const warn = dependencies.warn ?? console.warn;
-	const next = path.join(plan.root, "node_modules", "next", "dist", "bin", "next");
+	const next = resolveNextBin(plan.root) ?? path.join(plan.root, "node_modules", "next", "dist", "bin", "next");
 
 	function prepareChildEnv(currentPlan, isRestart) {
 		currentPlan.env.PIWEB_PORT = String(port);

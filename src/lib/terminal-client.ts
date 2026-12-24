@@ -61,14 +61,12 @@ const inflightRefreshByScope = new Map<string, Promise<{
 	cleanup: TerminalCleanupFailure[];
 }>>();
 const scopeMutationSeq = new Map<string, number>();
-let streamRefCount = 0;
+const streamsByScope = new Map<string, { references: number; stop: () => void }>();
 
 function bumpScopeMutation(scopeKey: string): void {
 	if (!scopeKey) return;
 	scopeMutationSeq.set(scopeKey, (scopeMutationSeq.get(scopeKey) ?? 0) + 1);
 }
-let stopStream: (() => void) | null = null;
-let hadStreamOpen = false;
 
 function notifyStore(): void {
 	for (const listener of [...storeListeners]) listener();
@@ -101,10 +99,8 @@ export function terminalsForScope(state: TerminalClientState, scopeKey: string):
 }
 
 export function resetTerminalClientState(): void {
-	stopStream?.();
-	stopStream = null;
-	streamRefCount = 0;
-	hadStreamOpen = false;
+	for (const stream of streamsByScope.values()) stream.stop();
+	streamsByScope.clear();
 	currentState = INITIAL_STATE;
 	outputListeners.clear();
 	resyncListeners.clear();
@@ -222,23 +218,26 @@ export function setActiveTerminalId(scopeKey: string, id: string): void {
 	}));
 }
 
-export function retainTerminalStream(): () => void {
-	streamRefCount += 1;
-	if (!stopStream && typeof window !== "undefined") {
-		stopStream = startTerminalStream();
-	}
+export function retainTerminalStream(scopeKey: string): () => void {
+	if (!scopeKey || typeof window === "undefined") return () => {};
+	const stream = streamsByScope.get(scopeKey) ?? { references: 0, stop: startTerminalStream(scopeKey) };
+	stream.references += 1;
+	streamsByScope.set(scopeKey, stream);
+	let released = false;
 	return () => {
-		streamRefCount = Math.max(0, streamRefCount - 1);
-		if (streamRefCount === 0) {
-			stopStream?.();
-			stopStream = null;
-			hadStreamOpen = false;
+		if (released) return;
+		released = true;
+		stream.references = Math.max(0, stream.references - 1);
+		if (stream.references === 0) {
+			stream.stop();
+			if (streamsByScope.get(scopeKey) === stream) streamsByScope.delete(scopeKey);
 		}
 	};
 }
 
-function startTerminalStream(): () => void {
-	const url = "/api/terminal/events";
+function startTerminalStream(scopeKey: string): () => void {
+	const url = `/api/terminal/events?${new URLSearchParams({ scope: scopeKey })}`;
+	let hadStreamOpen = false;
 	const processPayload = (raw: string) => {
 		try {
 			const event = JSON.parse(raw) as TerminalBusEvent | { type?: string };
@@ -246,9 +245,9 @@ function startTerminalStream(): () => void {
 				emitResync();
 				return;
 			}
-			if (event && typeof event.type === "string") handleBusEvent(event as TerminalBusEvent);
+			if (event && typeof event.type === "string" && "sessionPath" in event && event.sessionPath === scopeKey) handleBusEvent(event as TerminalBusEvent);
 		} catch {
-			// Ignore malformed frames.
+			emitResync();
 		}
 	};
 
@@ -407,7 +406,7 @@ export async function createTerminalTab(input: {
 export async function attachTerminal(id: string, attachmentId: string): Promise<TerminalSnapshot> {
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/attach`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: terminalRequestHeaders(id),
 		body: JSON.stringify({ attachmentId }),
 	});
 	const snapshot = await unwrapResponse<TerminalSnapshot>(res);
@@ -416,7 +415,7 @@ export async function attachTerminal(id: string, attachmentId: string): Promise<
 }
 
 export async function fetchTerminalSnapshot(id: string): Promise<TerminalSnapshot> {
-	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/snapshot`, { cache: "no-store" });
+	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/snapshot`, { cache: "no-store", headers: terminalRequestHeaders(id) });
 	const snapshot = await unwrapResponse<TerminalSnapshot>(res);
 	upsertTerminalInfo(snapshot.info);
 	return snapshot;
@@ -425,7 +424,7 @@ export async function fetchTerminalSnapshot(id: string): Promise<TerminalSnapsho
 async function sendTerminalInputRequest(id: string, attachmentId: string, data: string): Promise<void> {
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/input`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: terminalRequestHeaders(id),
 		body: JSON.stringify({ attachmentId, data }),
 	});
 	await unwrapResponse<{ ok: boolean }>(res);
@@ -497,7 +496,7 @@ export function writeTerminalInput(id: string, attachmentId: string, data: strin
 export async function resizeTerminal(id: string, attachmentId: string, cols: number, rows: number): Promise<void> {
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/resize`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: terminalRequestHeaders(id),
 		body: JSON.stringify({ attachmentId, cols, rows }),
 	});
 	await unwrapResponse<{ ok: boolean }>(res);
@@ -506,7 +505,7 @@ export async function resizeTerminal(id: string, attachmentId: string, cols: num
 export async function heartbeatTerminal(id: string, attachmentId: string): Promise<void> {
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/heartbeat`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: terminalRequestHeaders(id),
 		body: JSON.stringify({ attachmentId }),
 	});
 	await unwrapResponse<{ ok: boolean }>(res);
@@ -515,7 +514,7 @@ export async function heartbeatTerminal(id: string, attachmentId: string): Promi
 export async function renameTerminalTab(id: string, title: string): Promise<TerminalInfo> {
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, {
 		method: "PATCH",
-		headers: { "Content-Type": "application/json" },
+		headers: terminalRequestHeaders(id),
 		body: JSON.stringify({ title }),
 	});
 	const { terminal } = await unwrapResponse<{ terminal: TerminalInfo }>(res);
@@ -537,7 +536,7 @@ export async function closeTerminalTab(
 	};
 	if (optimistic) commitRemoval();
 	try {
-		const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE" });
+		const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE", headers: terminalRequestHeaders(id, scopeKey) });
 		const { closed } = await unwrapResponse<{ closed: boolean }>(res);
 		if (!optimistic) commitRemoval();
 		return closed;
@@ -550,9 +549,9 @@ export async function closeTerminalTab(
 	}
 }
 
-export function detachTerminal(id: string, attachmentId: string): void {
+export function detachTerminal(id: string, attachmentId: string, scopeKey = terminalScopeOf(id)): void {
 	const url = `/api/terminal/${encodeURIComponent(id)}/detach`;
-	const body = JSON.stringify({ attachmentId });
+	const body = JSON.stringify({ attachmentId, scopeKey });
 	if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
 		const blob = new Blob([body], { type: "application/json" });
 		if (navigator.sendBeacon(url, blob)) return;
@@ -563,4 +562,15 @@ export function detachTerminal(id: string, attachmentId: string): void {
 		body,
 		keepalive: true,
 	}).catch(() => {});
+}
+
+function terminalScopeOf(id: string): string {
+	for (const [scopeKey, terminals] of Object.entries(currentState.byScope)) {
+		if (terminals.some((terminal) => terminal.id === id)) return scopeKey;
+	}
+	return "";
+}
+
+function terminalRequestHeaders(id: string, scopeKey = terminalScopeOf(id)): Record<string, string> {
+	return { "Content-Type": "application/json", "X-PiWeb-Terminal-Scope": encodeURIComponent(scopeKey) };
 }

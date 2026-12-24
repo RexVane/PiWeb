@@ -20,6 +20,8 @@ import {
 	createToolSearchExtension,
 	hasTrustRequiringProjectResources,
 	loadProjectContextFiles,
+	migrateSessionEntries,
+	parseSessionEntries,
 } from "@earendil-works/pi-coding-agent";
 import { encodeSessionId, decodeSessionId, isSessionId, getAgentDir } from "./agent-paths";
 
@@ -656,9 +658,33 @@ export function getPackageManager(cwd: string): DefaultPackageManager {
 /** 会话 JSONL 绝对路径 ↔ URL 安全 id */
 export { encodeSessionId, decodeSessionId, isSessionId };
 
-/** 打开已有会话（不启动 agent，仅读文件树） */
+/** 打开已有会话（不启动 agent，不修改 JSONL；未完成的末行禁止追加） */
 export function openSessionManager(sessionPath: string, sessionDir?: string): SessionManager {
-	const manager = SessionManager.open(sessionPath, sessionDir);
+	if (!fs.existsSync(sessionPath)) return SessionManager.open(sessionPath, sessionDir);
+	const entries = parseSessionEntries(fs.readFileSync(sessionPath, "utf8"))
+		.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry));
+	const header = entries[0];
+	if (header?.type !== "session" || typeof header.id !== "string" || !header.id) {
+		throw new Error(`Session file is not a valid Pi session: ${sessionPath}`);
+	}
+	migrateSessionEntries(entries);
+	const cwd = typeof header.cwd === "string" && header.cwd ? header.cwd : process.cwd();
+	const manager = Reflect.construct(SessionManager, [cwd, sessionDir, sessionPath, true, undefined, entries]) as SessionManager;
+	const persist = manager._persist.bind(manager);
+	manager._persist = (entry) => {
+		const file = manager.getSessionFile();
+		if (file && fs.existsSync(file)) {
+			const descriptor = fs.openSync(file, "r");
+			try {
+				const size = fs.fstatSync(descriptor).size;
+				const last = Buffer.alloc(1);
+				if (size > 0 && (fs.readSync(descriptor, last, 0, 1, size - 1) !== 1 || last[0] !== 10)) {
+					throw new Error("会话文件仍在写入，等待完整记录落盘后重试。");
+				}
+			} finally { fs.closeSync(descriptor); }
+		}
+		persist(entry);
+	};
 	// Old imports may lack assistant.usage; the SDK's request preflight dereferences
 	// usage.totalTokens. Repair memory only, preserving disk IDs, branches and appended turns.
 	repairImportedAssistantUsage(manager.getEntries());

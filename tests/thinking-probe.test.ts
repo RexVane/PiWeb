@@ -166,4 +166,11 @@ describe("probeThinkingLevels", () => {
 		await probeThinkingLevels({ baseUrl: "https://x.test/v1/", modelId: "m", headers: { Authorization: "Bearer k" }, fetchImpl, paceMs: 0, samples: 1 });
 		for (const call of fetchImpl.mock.calls) expect(String(call[0])).toBe("https://x.test/v1/chat/completions");
 	});
+
+	it("disables redirects and stops an oversized control response before more requests", async () => {
+		const fetchImpl = vi.fn(async () => new Response("x".repeat(4 * 1024 * 1024 + 1), { status: 200 }));
+		await expect(probeThinkingLevels({ baseUrl: "https://x.test/v1", modelId: "m", fetchImpl, paceMs: 0 })).rejects.toThrow("4 MiB");
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		expect(fetchImpl).toHaveBeenCalledWith("https://x.test/v1/chat/completions", expect.objectContaining({ redirect: "error" }));
+	});
 });

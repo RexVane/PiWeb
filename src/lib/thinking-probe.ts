@@ -9,6 +9,7 @@
  * 纯函数部分（指纹、分析、校验）不引入 node 专用模块，客户端测试可直接导入。
  */
 import { THINKING_LEVELS } from "./thinking-level";
+import { redactSecrets } from "./secret-redaction";
 
 /** 探测用的档位值：off 在请求里对应 "none"（pi-ai 通用 openai 分支的 off 缺省值） */
 export const PROBE_OFF_VALUE = "none";
@@ -18,6 +19,7 @@ export const PROBE_LEVEL_VALUES = THINKING_LEVELS.filter((level) => level !== "o
 const BEHAVIOR_LEVELS = ["low", "medium", "high"] as const;
 const ACCEPTANCE_MAX_TOKENS = 16;
 const BEHAVIOR_MAX_TOKENS = 2000;
+const MAX_PROBE_RESPONSE_BYTES = 4 * 1024 * 1024;
 const BEHAVIOR_PROMPT =
 	"A train travels 120 km at 80 km/h, then 90 km at 45 km/h, waits 15 minutes, then returns the whole way at 100 km/h. What is the average speed for the entire round trip including the wait? Show every step, then give the final number.";
 
@@ -223,9 +225,10 @@ async function completionsCall(options: ThinkingProbeOptions, body: Record<strin
 			headers,
 			body: JSON.stringify(payload),
 			cache: "no-store",
+			redirect: "error",
 			signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(options.signal ? [options.signal] : [])]),
 		});
-		const text = await response.text();
+		const text = await readProbeResponse(response);
 		let parsed: Record<string, unknown> | null = null;
 		try { parsed = JSON.parse(text) as Record<string, unknown>; } catch { /* 非 JSON 响应按无指纹处理 */ }
 		const usage = parsed?.usage;
@@ -242,8 +245,30 @@ async function completionsCall(options: ThinkingProbeOptions, body: Record<strin
 		};
 	} catch (error) {
 		if (options.signal?.aborted) throw error;
-		return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		return { ok: false, error: redactSecrets(error instanceof Error ? error.message : String(error)) };
 	}
+}
+
+async function readProbeResponse(response: Response): Promise<string> {
+	if (Number(response.headers.get("content-length")) > MAX_PROBE_RESPONSE_BYTES) {
+		await response.body?.cancel();
+		throw new Error("探测响应过大（上限 4 MiB）");
+	}
+	if (!response.body) return "";
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let bytes = 0;
+	let text = "";
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > MAX_PROBE_RESPONSE_BYTES) throw new Error("探测响应过大（上限 4 MiB）");
+			text += decoder.decode(value, { stream: true });
+		}
+		return text + decoder.decode();
+	} finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
 function attemptOf(level: string, phase: ThinkingProbeAttempt["phase"], raw: RawAttempt, startedAt: number, behavior: boolean): ThinkingProbeAttempt {

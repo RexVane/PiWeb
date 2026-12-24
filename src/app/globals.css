@@ -1319,7 +1319,7 @@ html[data-pw-background] *::after {
 	padding-left: 4px;
 }
 
-/* 3. 主输入卡 Composer（Iconsax .con-input + 底部发光短横条 ::after） */
+/* 3. 主输入卡 Composer（Iconsax .con-input） */
 .isx-composer {
 	position: relative;
 	border-radius: var(--pw-radius-panel) !important;
@@ -1329,29 +1329,11 @@ html[data-pw-background] *::after {
 	transition: border-color 0.28s var(--isx-ease), box-shadow 0.28s var(--isx-ease),
 		transform 0.25s var(--isx-ease);
 }
-.isx-composer::after {
-	content: "";
-	position: absolute;
-	bottom: -1px;
-	left: 34px;
-	width: 22px;
-	height: 2px;
-	border-radius: 2px;
-	background: var(--dsw-label-primary);
-	opacity: 0.55;
-	transition: width 0.32s var(--isx-ease), opacity 0.28s var(--isx-ease), background 0.28s var(--isx-ease);
-	pointer-events: none;
-}
 .isx-composer:hover {
 	border-color: var(--dsw-border-l3);
 }
 .isx-composer:focus-within {
 	border-color: color-mix(in srgb, var(--dsw-accent) 60%, var(--dsw-border-l2));
-}
-.isx-composer:focus-within::after {
-	width: 58px;
-	opacity: 1;
-	background: var(--dsw-accent);
 }
 
 /* 4. 展示与设置卡片（Iconsax .sec11 .card：20px 圆角 + 1px 描边 + 左下角 20×2px 标志短横条） */

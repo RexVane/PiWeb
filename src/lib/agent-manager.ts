@@ -53,7 +53,7 @@ import { recycleTemporaryDirectory } from "./recycle-temporary";
 import { projectedContextUsage } from "./session/metrics";
 import { TrajLedger, buildTrajectoryFromEntries, toolStepPreview, toTrajTokens } from "./trajectory";
 import { sanitizeToolOutput } from "./text-sanitize";
-import { redactJsonl } from "./secret-redaction";
+import { redactJsonl, redactSecrets } from "./secret-redaction";
 import { isAbortMessage, isCancellationError } from "./chat/cancellation";
 import { isClaudeTaskNotification } from "./chat/task-notification";
 import { SessionDiskTracker } from "./session-disk-sync";
@@ -1968,7 +1968,15 @@ export async function ensureSession(m: Managed): Promise<AgentSession> {
 }
 
 function isManagedBusy(m: Managed, ownSubmission = false): boolean {
+	recoverSettledStop(m);
 	return (!ownSubmission && m.promptSubmitting) || m.resourceReloading || m.runActive || m.commandRunning === true || !!m.stopping || m.stopFailed === true || m.bashActive === true || !!(m.session && !m.session.isIdle);
+}
+
+function recoverSettledStop(m: Managed): void {
+	if (m.stopFailed && !m.stopping && !m.commandRunning && !m.bashActive && m.session?.isIdle) {
+		m.stopFailed = false;
+		m.runActive = false;
+	}
 }
 
 /** SDK 注册即激活的规则：direct / model-only 曝光、且没有写 defaultActive: false */
@@ -2122,6 +2130,7 @@ async function waitWhileReloading(m: Managed, ownSubmission = false): Promise<st
 
 /** Reserve before waiting on any reload or session creation. */
 async function claimSubmission(m: Managed): Promise<string | null> {
+	recoverSettledStop(m);
 	if (m.promptSubmitting || m.commandRunning || m.bashActive || m.stopping || m.stopFailed || (m.resourceReloading && !reloadTasks.has(m))) return "session is busy accepting another command";
 	m.promptSubmitting = true;
 	m.submissionCancelled = false;
@@ -3258,7 +3267,7 @@ async function submitPrompt(
 			// 消息确实会发出去，不能报「未受理」——否则界面报错，消息随后照样出现。真正的拒绝只会是 rejection。
 			if (!accepted) resolve({ ok: true, data: { accepted: true } });
 		}, (error) => {
-			const message = String(error?.message ?? error);
+			const message = redactSecrets(String(error?.message ?? error));
 			if (accepted && isCancellationError(error)) return;
 			if (accepted) publish(m, { type: "error", message, ts: Date.now() });
 			else resolve({ ok: false, error: message });

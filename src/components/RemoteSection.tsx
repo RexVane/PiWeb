@@ -34,6 +34,7 @@ export function RemoteSection() {
 	const [refresh, setRefresh] = useState(0);
 	const [copied, setCopied] = useState<"" | "ok" | "fail">("");
 	const [confirmSignOut, setConfirmSignOut] = useState(false);
+	const [connecting, setConnecting] = useState(false);
 	const alive = useRef(true);
 
 	useEffect(() => {
@@ -45,7 +46,6 @@ export function RemoteSection() {
 	useEffect(() => {
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let connected = false;
 		const poll = async () => {
 			let nextPoll = 3_000;
 			const request = async (url: string, body?: object) => {
@@ -74,11 +74,7 @@ export function RemoteSection() {
 			};
 			let stopPolling = false;
 			try {
-				let next = await request("/api/remote") as RemoteStatus;
-				if (!next.blocked && !connected) {
-					next = await request("/api/remote", { action: "connect" }) as RemoteStatus;
-					connected = true;
-				}
+				const next = await request("/api/remote") as RemoteStatus;
 				if (controller.signal.aborted) return;
 				setStatus(next);
 				setError("");
@@ -116,6 +112,20 @@ export function RemoteSection() {
 		const timer = setTimeout(() => setConfirmSignOut(false), 4_000);
 		return () => clearTimeout(timer);
 	}, [confirmSignOut]);
+
+	const togglePublic = async () => {
+		setConnecting(true);
+		setError("");
+		try {
+			const response = await fetch("/api/remote", { method: "POST", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: status?.public.running ? "stop" : "connect" }), signal: AbortSignal.timeout(15_000) });
+			const result = await response.json();
+			if (!response.ok || !result.success) throw new Error(result.error || t.remoteFailed);
+			if (alive.current) { setStatus(result.data); setRefresh((value) => value + 1); }
+		} catch (failure) {
+			if (alive.current) setError(failure instanceof Error ? failure.message : t.remoteFailed);
+		} finally { if (alive.current) setConnecting(false); }
+	};
 
 	const signOutAll = async () => {
 		if (!confirmSignOut) { setConfirmSignOut(true); return; }
@@ -167,6 +177,9 @@ export function RemoteSection() {
 			</div> : error ? <button type="button" className="btn-outline" onClick={() => setRefresh((value) => value + 1)}>{t.remoteRetry}</button> : null}
 		</div>}
 
+		{status && !blocked ? <button type="button" className="btn-outline self-start" disabled={connecting} onClick={() => void togglePublic()}>
+			{connecting ? t.remoteWorking : status.public.running ? t.remoteClosePublic : t.remoteOpenPublic}
+		</button> : null}
 		{status && !blocked ? <div className="flex items-center gap-2" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-secondary)" }}>
 			<Dot ready={publicReady || lanReady} />{publicReady || lanReady ? t.remoteConnected : status.public.error || status.lan.error ? t.remoteUnavailable : t.remoteWorking}
 		</div> : null}

@@ -527,8 +527,8 @@ export const OverviewPanel = memo(function OverviewPanel({
 
 	useEffect(() => {
 		if (typeof EventSource === "undefined") return;
-		return retainTerminalStream();
-	}, []);
+		return retainTerminalStream(terminalScopeKey);
+	}, [terminalScopeKey]);
 
 	useEffect(() => {
 		if (!active || !terminalScopeKey) return;

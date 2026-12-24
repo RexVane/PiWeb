@@ -17,7 +17,7 @@ export async function GET(req: Request) {
 			shells,
 			defaultShell: shells[0] ?? null,
 			terminals: scopeKey ? manager.list(scopeKey) : [],
-			cleanup: manager.cleanupFailures(),
+			cleanup: manager.cleanupFailures().filter((failure) => failure.sessionPath === scopeKey),
 		});
 	} catch (error) {
 		return jsonTerminalError(error, "读取终端列表失败，请重试。");

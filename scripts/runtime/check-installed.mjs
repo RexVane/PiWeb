@@ -5,12 +5,60 @@ import path from "node:path";
 import http from "node:http";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import next from "next";
 import { isMainModule } from "../entrypoint.mjs";
 import { PI_RUNTIME_PACKAGES, verifyPiRuntimePins } from "./pi-packages.mjs";
 import { installRequestGuard, MAX_BODY_BYTES, MAX_UPLOAD_BODY_BYTES } from "../http-request-guard.mjs";
 import { readCurrentLaunchToken } from "../launcher.mjs";
 import { decodeSessionCookie } from "../web-auth-protocol.mjs";
+import { terminateProcessTreeGracefully } from "../process-runner.mjs";
+
+async function checkLauncherStartup(root) {
+	const reserved = net.createServer();
+	await new Promise((resolve, reject) => { reserved.once("error", reject); reserved.listen(0, "127.0.0.1", resolve); });
+	const port = reserved.address().port;
+	await new Promise((resolve) => reserved.close(resolve));
+	const child = spawn(process.execPath, [path.join(root, "bin", "piweb.js"), "--no-open", "-p", String(port)], {
+		cwd: root, env: { ...process.env, PIWEB_REMOTE_LAN: "0", PI_WEB_REQUIRE_LOCAL_AUTH: "1" },
+		stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32",
+	});
+	let logTail = "";
+	let launchError;
+	const capture = (chunk) => { logTail = (logTail + chunk.toString("utf8")).slice(-4096); };
+	child.stdout.on("data", capture);
+	child.stderr.on("data", capture);
+	child.once("error", (error) => { launchError = error; });
+	const base = `http://127.0.0.1:${port}`;
+	const deadline = Date.now() + 60_000;
+	try {
+		let ready = false;
+		while (Date.now() < deadline && !ready) {
+			if (launchError) throw launchError;
+			if (child.exitCode !== null || child.signalCode !== null) throw new Error(`installed launcher exited before readiness: ${logTail}`);
+			try {
+				const response = await fetch(base + "/api/health", { signal: AbortSignal.timeout(2000) });
+				const body = await response.json();
+				ready = response.ok && body.success === true && body.data?.service === "piweb";
+			} catch { ready = false; }
+			if (!ready) await delay(250);
+		}
+		if (!ready) throw new Error(`installed launcher did not become ready: ${logTail}`);
+		// 健康检查先响应，令牌文件与本地 IPC 监听可能还在就绪路上：留一个短暂的重试窗口。
+		let token = await readCurrentLaunchToken(port);
+		for (const tokenDeadline = Date.now() + 15_000; !token && Date.now() < tokenDeadline;) {
+			await delay(250);
+			token = await readCurrentLaunchToken(port);
+		}
+		if (!token) throw new Error("installed launcher did not expose its verified local login credential");
+		const exchange = await fetch(base + "/?token=" + encodeURIComponent(token), { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+		const session = exchange.headers.getSetCookie().find((value) => value.startsWith("piweb_session_"))?.split(";")[0];
+		if (exchange.status !== 303 || !session) throw new Error("installed launcher authentication failed");
+		const page = await fetch(base + "/", { headers: { cookie: session }, signal: AbortSignal.timeout(30_000) });
+		if (!page.ok || (await page.text()).length < 500) throw new Error("installed launcher home page failed");
+	} finally { await terminateProcessTreeGracefully(child, { timeoutMs: 10_000 }); }
+}
 
 function requestHead(port, route, headers) {
 	return new Promise((resolve, reject) => {
@@ -54,6 +102,7 @@ export async function checkInstalledRuntime(root = process.cwd()) {
 	const app = next({ dev: false, dir: root });
 	const server = http.createServer(app.getRequestHandler());
 	const routes = ["/api/health", "/api/version", "/api/models", "/api/sessions", "/api/workspaces", "/api/pi-settings"];
+	let verified = false;
 	try {
 		await app.prepare();
 		await new Promise((resolve, reject) => {
@@ -121,13 +170,15 @@ export async function checkInstalledRuntime(root = process.cwd()) {
 				throw new Error(`installed Windows session recycling failed (${removal.status}, ${result.errorCode ?? "no error code"})`);
 			}
 		}
-		return { version, routes, homePage: true, launchTokenExchange: true, deviceCookieMetadata: true, earlyAuthentication: true, authenticatedUpload: true, uploadContentLimitMiB: 100, uploadWireLimitMiB: 101 };
+		verified = true;
+		return { version, routes, homePage: true, productionLauncher: true, launchTokenExchange: true, deviceCookieMetadata: true, earlyAuthentication: true, authenticatedUpload: true, uploadContentLimitMiB: 100, uploadWireLimitMiB: 101 };
 	} finally {
 		if (server.listening) {
 			server.closeAllConnections();
 			await new Promise((resolve) => server.close(resolve));
 		}
 		await app.close();
+		if (verified) await checkLauncherStartup(root);
 	}
 }
 

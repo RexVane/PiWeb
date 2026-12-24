@@ -84,7 +84,8 @@ export async function terminateProcessTree(child) {
 		const timer = setTimeout(() => { killer.kill(); done(new Error("Timed out terminating the command process tree; some descendants may still be running")); }, 10_000);
 		killer.once("error", (error) => done(new Error("Could not terminate the command process tree", { cause: error })));
 		killer.once("close", (code) => {
-			if (code === 0) done();
+			// taskkill 在目标进程已经退出时返回 128；这时进程树已经不在，不应再报错。
+			if (code === 0 || code === 128) done();
 			else done(new Error(`taskkill failed (${code}); the command process tree could not be confirmed stopped`));
 		});
 	});

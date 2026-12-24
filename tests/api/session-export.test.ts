@@ -8,7 +8,7 @@ vi.mock("@/lib/path-security", () => ({
 	resolveSessionPath: async (id: string, options?: { allowPending?: boolean }) => (options?.allowPending ? `/link/sessions/${id}` : `/real/sessions/${id}`),
 }));
 
-import { GET } from "../../src/app/api/sessions/[id]/export/route";
+import { GET, POST } from "../../src/app/api/sessions/[id]/export/route";
 
 describe("session export download name", () => {
 	it("sends the UTF-8 name in filename* with an ASCII fallback", async () => {
@@ -30,23 +30,36 @@ describe("session export download name", () => {
 		expect(mocks.getManaged).toHaveBeenLastCalledWith("/link/sessions/abc");
 	});
 
-	it("redacts exports by default and only sends the raw file when raw=1 is explicit", async () => {
+	it("redacts GET exports and requires POST for the raw file", async () => {
 		mocks.exportSession.mockResolvedValue({ filename: "a.jsonl", content: "{\"apiKey\":\"***\"}\n", contentType: "application/jsonl" });
 		const plain = await GET(new Request("http://localhost/api/sessions/abc/export"), { params: Promise.resolve({ id: "abc" }) });
 		expect(mocks.exportSession).toHaveBeenLastCalledWith(expect.anything(), "jsonl", { raw: false });
 		expect(plain.headers.get("X-PiWeb-Redacted")).toBe("1");
 
-		const raw = await GET(new Request("http://localhost/api/sessions/abc/export?raw=1"), { params: Promise.resolve({ id: "abc" }) });
+		const rejected = await GET(new Request("http://localhost/api/sessions/abc/export?raw=1"), { params: Promise.resolve({ id: "abc" }) });
+		expect(rejected.status).toBe(405);
+		expect(rejected.headers.get("Allow")).toBe("POST");
+		const raw = await POST(new Request("http://localhost/api/sessions/abc/export", { method: "POST", body: JSON.stringify({ raw: true }) }), { params: Promise.resolve({ id: "abc" }) });
 		expect(mocks.exportSession).toHaveBeenLastCalledWith(expect.anything(), "jsonl", { raw: true });
 		expect(raw.headers.get("X-PiWeb-Redacted")).toBeNull();
 	});
 
 	it("passes the raw flag through for html exports too", async () => {
 		mocks.exportSession.mockResolvedValue({ filename: "a.html", content: "<html></html>", contentType: "text/html" });
-		await GET(new Request("http://localhost/api/sessions/abc/export?format=html&raw=1"), { params: Promise.resolve({ id: "abc" }) });
+		await POST(new Request("http://localhost/api/sessions/abc/export", { method: "POST", body: JSON.stringify({ format: "html", raw: true }) }), { params: Promise.resolve({ id: "abc" }) });
 		expect(mocks.exportSession).toHaveBeenLastCalledWith(expect.anything(), "html", { raw: true });
 		const plain = await GET(new Request("http://localhost/api/sessions/abc/export?format=html"), { params: Promise.resolve({ id: "abc" }) });
 		expect((await plain.text())).toBe("<html></html>");
 		expect(plain.headers.get("X-PiWeb-Redacted")).toBe("1");
+	});
+
+	it("rejects cross-site exports and invalid raw requests", async () => {
+		const context = { params: Promise.resolve({ id: "abc" }) };
+		const crossSite = await GET(new Request("http://localhost/api/sessions/abc/export", { headers: { "sec-fetch-site": "cross-site" } }), context);
+		expect(crossSite.status).toBe(403);
+		const forged = await POST(new Request("http://localhost/api/sessions/abc/export", { method: "POST", headers: { origin: "https://evil.test" }, body: JSON.stringify({ raw: true }) }), context);
+		expect(forged.status).toBe(403);
+		const invalid = await POST(new Request("http://localhost/api/sessions/abc/export", { method: "POST", body: JSON.stringify({ raw: "true" }) }), context);
+		expect(invalid.status).toBe(400);
 	});
 });

@@ -1284,6 +1284,15 @@ export function usePiWeb() {
 			const onMessage = (data: string, eventId?: string) => {
 				if (disposed || activeSessionRef.current !== currentId) return;
 				lastFrameAt = Date.now();
+				let parsed: any;
+				try {
+					parsed = JSON.parse(data);
+					if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.type !== "string") throw new Error("invalid session event");
+				} catch {
+					setState((current) => ({ ...current, connected: false }));
+					setResyncNonce((nonce) => nonce + 1);
+					return;
+				}
 				let eventEpoch: string | undefined;
 				let eventSeq: number | undefined;
 				if (typeof eventId === "string" && eventId) {
@@ -1301,13 +1310,6 @@ export function usePiWeb() {
 					if (!prevSeq || prevSeq.epoch !== eventEpoch || eventSeq > prevSeq.seq) {
 						lastSessionSeqRef.current.set(currentId, { epoch: eventEpoch, seq: eventSeq });
 					}
-				}
-				let parsed: any;
-				try {
-					parsed = JSON.parse(data);
-				} catch {
-					// 单帧损坏（代理截断等）只丢弃该帧，不能让 EventSource 回调抛异常
-					return;
 				}
 				if (parsed.type === "external_reload") {
 					// 服务端发现终端写过这个会话、已从磁盘重载，旧流随即关闭：不等 EventSource 2 秒后自己重连，马上换新连接拿快照

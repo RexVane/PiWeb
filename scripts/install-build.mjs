@@ -66,7 +66,7 @@ export function resolveNextBin(root) {
 	}
 	try {
 		const require = createRequire(path.join(root, "package.json"));
-		return path.join(path.dirname(require.resolve("next/package.json")), "bin", "next");
+		return path.join(path.dirname(require.resolve("next/package.json")), "dist", "bin", "next");
 	} catch {
 		return null;
 	}

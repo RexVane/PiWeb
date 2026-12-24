@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: () => {} }));
 import { NO_WORKSPACE_CWD } from "@/lib/no-workspace";
+import { comparable } from "@/lib/path-boundary";
 import { resolveWorkspacePath } from "@/lib/path-security";
 import { POST as postWorkspaces } from "@/app/api/workspaces/route";
 import { GET as getSessions } from "@/app/api/sessions/route";
@@ -50,7 +51,7 @@ describe("no-folder mode and virtual workspace creation", () => {
 		expect(typeof json.data.path).toBe("string");
 		expect((await fs.stat(json.data.path)).isDirectory()).toBe(true);
 		expect(json.data.workspaces).toContain(json.data.path);
-		expect(json.data.aliases[json.data.path]).toBe("临时实验区");
+		expect(json.data.aliases[comparable(json.data.path)]).toBe("临时实验区");
 	});
 
 	it("supports adding a local folder with a custom alias name in a single action", async () => {
@@ -66,7 +67,7 @@ describe("no-folder mode and virtual workspace creation", () => {
 		expect(res.status).toBe(200);
 		const json = await res.json();
 		expect(json.success).toBe(true);
-		expect(json.data.aliases[json.data.path]).toBe("我的项目");
+		expect(json.data.aliases[comparable(json.data.path)]).toBe("我的项目");
 	});
 
 	it("hides the managed scratch directory from workspaceRegistry and lists scratch sessions as ungrouped", async () => {

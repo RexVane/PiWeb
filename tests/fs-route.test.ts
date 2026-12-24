@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { POST } from "../src/app/api/fs/route";
 
 function call(body: unknown): Promise<Response> {
@@ -19,6 +19,17 @@ function call(body: unknown): Promise<Response> {
 }
 
 describe("/api/fs", () => {
+	it("returns a bounded error when a directory realpath never settles", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(fs, "realpath").mockImplementation(() => new Promise(() => {}));
+		try {
+			const pending = call({ action: "list", path: path.resolve(os.tmpdir(), "unavailable-drive") });
+			await vi.advanceTimersByTimeAsync(2001);
+			const response = await pending;
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({ success: false, errorCode: "ETIMEDOUT" });
+		} finally { vi.restoreAllMocks(); vi.useRealTimers(); }
+	});
 	it("roots 至少给出一个绝对路径起点", async () => {
 		const res = await call({ action: "roots" });
 		expect(res.status).toBe(200);

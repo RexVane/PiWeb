@@ -13,6 +13,7 @@ import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import fs from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -72,10 +73,14 @@ function get(url: string, host?: string, timeoutMs = 25_000, extraHeaders: http.
 
 describe("real cloudflared tunnel", () => {
 	it.runIf(RUN)("serves the LAN entry through a public https URL with the mobile CSS injected", async () => {
-		const engine = process.env.PIWEB_CLOUDFLARED || managedEnginePath();
+		const configured = process.env.PIWEB_CLOUDFLARED?.trim();
+		const managed = managedEnginePath();
 		resetRemoteSupervisor();
 		resetPairingState();
-		vi.stubEnv("PIWEB_CLOUDFLARED", engine);
+		// 只传真实存在的引擎路径；否则让 supervisor 回退到 PATH 上的 cloudflared。
+		if (configured) vi.stubEnv("PIWEB_CLOUDFLARED", configured);
+		else if (fs.existsSync(managed)) vi.stubEnv("PIWEB_CLOUDFLARED", managed);
+		else vi.stubEnv("PIWEB_CLOUDFLARED", "");
 		vi.stubEnv("PI_CODING_AGENT_DIR", process.env.PIWEB_TEST_TUNNEL_DIR || path.join(os.tmpdir(), `piweb-remote-network-${randomUUID()}`));
 		vi.stubEnv("PI_WEB_SECRET", randomBytes(32).toString("base64url"));
 		vi.stubEnv("PI_WEB_AUTH", "1");
@@ -132,7 +137,7 @@ describe("real cloudflared tunnel", () => {
 		expect(foreign.body, "非回环 Host 必须注入").toContain('id="piweb-mobile-fit"');
 
 		// 第二步：走自动连接流程；网络失败时允许后台重建，但必须真实探测成功。
-		await ensureRemoteAccess();
+		await ensureRemoteAccess({ public: true });
 		const deadline = Date.now() + 240_000;
 		while (!remoteStatus().public.ready && Date.now() < deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 3_000));

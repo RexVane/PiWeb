@@ -49,20 +49,30 @@ const advance = async (ms: number) => { await act(async () => { await vi.advance
 const href = () => atob(screen.getByRole("img").getAttribute("src")!.split(",")[1]);
 
 describe("automatic remote QR connection", () => {
-	it("prepares the entries and displays a public QR without start switches or generation clicks", async () => {
+	it("displays an existing public QR without starting a new public connection", async () => {
 		await mount();
 		expect(screen.getByRole("img", { name: "连接二维码" })).toBeTruthy();
 		expect(screen.queryByRole("switch")).toBeNull();
 		expect(screen.queryByRole("combobox")).toBeNull();
 		expect(screen.queryByRole("button", { name: "开启远程连接" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "生成二维码" })).toBeNull();
-		expect(fetcher).toHaveBeenCalledWith("/api/remote", expect.objectContaining({ method: "POST", body: JSON.stringify({ action: "connect" }) }));
+		expect(fetcher.mock.calls.some(([url, options]) => url === "/api/remote" && options?.method === "POST")).toBe(false);
 		expect(href()).toBe(`${publicOrigin}/pair?code=${code()}`);
 		expect(screen.queryByText(/同一 Wi-Fi 或外网都扫这个码/)).toBeNull();
 		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "复制连接链接" })); });
 		expect(writeText).toHaveBeenCalledWith(href());
 		expect(href()).not.toContain("token=");
 		expect(document.body.textContent).not.toContain(code());
+	});
+
+	it("keeps a LAN QR until the user explicitly enables the public connection", async () => {
+		current.public.running = false;
+		current.public.ready = false;
+		await mount();
+		expect(href()).toContain(lanOrigin);
+		expect(fetcher.mock.calls.some(([url, options]) => url === "/api/remote" && options?.method === "POST")).toBe(false);
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "开启公网连接" })); });
+		expect(fetcher).toHaveBeenCalledWith("/api/remote", expect.objectContaining({ method: "POST", body: JSON.stringify({ action: "connect" }) }));
 	});
 
 	it("keeps a usable QR when the public connection fails and LAN is ready", async () => {

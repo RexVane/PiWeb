@@ -12,12 +12,13 @@ vi.mock("../src/lib/pi", () => ({
 	refreshModelRuntime: vi.fn(),
 }));
 
-import { discoverModels, providerUsage } from "../src/lib/models-service";
+import { discoverModels, invalidateModelList, providerUsage } from "../src/lib/models-service";
 
 let runtime: ModelRuntime;
 let credentials: InMemoryCredentialStore;
 
 beforeEach(async () => {
+	invalidateModelList();
 	credentials = new InMemoryCredentialStore();
 	runtime = await ModelRuntime.create({
 		modelsPath: null, credentials, modelsStore: new InMemoryModelsStore(),
@@ -121,6 +122,23 @@ describe("configured credentials follow the SDK's resolution", () => {
 		const usage = await providerUsage("deepseek", true);
 		expect(usage).toMatchObject({ kind: "balance", primary: { amount: "12.50", currency: "CNY" } });
 		expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer env-only-key");
+	});
+
+	it("retains cached usage after a rate limit and invalidates it when credentials change", async () => {
+		vi.stubEnv("DEEPSEEK_API_KEY", "first-key");
+		const payload = { balance_infos: [{ currency: "CNY", total_balance: "12.5" }] };
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const original = await providerUsage("deepseek");
+		await providerUsage("deepseek");
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		fetchMock.mockImplementationOnce(async () => new Response("{}", { status: 429 }));
+		await expect(providerUsage("deepseek", true)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+		expect(await providerUsage("deepseek")).toBe(original);
+		vi.stubEnv("DEEPSEEK_API_KEY", "second-key");
+		invalidateModelList();
+		await providerUsage("deepseek");
+		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
 	it("refuses plaintext http and private-network baseUrl overrides in zai usage probes", async () => {

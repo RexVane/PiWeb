@@ -459,7 +459,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	}, [fetchProviderUsage]);
 
 	// 这些端点都是只读探测、不消耗额度：进页面先各取一次；之后每 60 秒自动刷新一次，切回页面时也补一次。
-	// 自动刷新必须带 force：不跳过服务端 5 分钟缓存的话，拿到的永远是同一份旧数据，看起来就像没自动刷新。
+	// 自动刷新复用服务端 5 分钟缓存，手动刷新才跳过缓存。
 	// 连续切标签页/开关弹窗时 45 秒内不重复探测。xAI 那条会发一次可能计费的请求，仍然只手动触发。
 	const USAGE_AUTO_REFRESH_MS = 60_000;
 	const USAGE_AUTO_REFRESH_MIN_GAP_MS = 45_000;
@@ -477,7 +477,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			const now = Date.now();
 			for (const p of eligible) {
 				if (now - (usageFetchAt.current.get(p.id) ?? 0) < USAGE_AUTO_REFRESH_MIN_GAP_MS) continue;
-				void fetchProviderUsage(p.id, true, true);
+				void fetchProviderUsage(p.id, false, true);
 			}
 		};
 		const timer = setInterval(refresh, USAGE_AUTO_REFRESH_MS);

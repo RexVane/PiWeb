@@ -55,6 +55,41 @@ describe("redactSecrets", () => {
 		expect(output).not.toContain("hunter2");
 	});
 
+	it("masks private keys, Basic auth, AWS secrets, JWTs and cookie headers", () => {
+		const examples = [
+			"-----BEGIN OPENSSH PRIVATE KEY-----\nU3ludGhldGljU2VjcmV0\n-----END OPENSSH PRIVATE KEY-----",
+			"Authorization: Basic dXNlcjpzeW50aGV0aWM=",
+			"AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			LONG_BEARER,
+			"Cookie: session=synthetic-session; token=synthetic-token",
+			"Set-Cookie: session=synthetic-session; HttpOnly",
+		];
+		for (const input of examples) {
+			const output = redactSecrets(input);
+			expect(output, input).not.toBe(input);
+			expect(redactSecrets(output)).toBe(output);
+		}
+	});
+
+	it("masks token query values and additional provider key prefixes", () => {
+		const url = "https://example.test/path?api_key=synthetic-key&token=synthetic-token&name=keep#section";
+		expect(redactSecrets(url)).toBe("https://example.test/path?api_key=***&token=***&name=keep#section");
+		const syntheticKeys = [
+			`sk_live_${"Synthetic123456"}`,
+			`npm_${"SyntheticToken123456"}`,
+			`glpat-${"SyntheticToken123456"}`,
+			`hf_${"SyntheticToken123456"}`,
+		];
+		for (const key of syntheticKeys) {
+			expect(redactSecrets(key)).not.toContain(key);
+		}
+	});
+
+	it("keeps JSON valid while redacting escaped PEM blocks and AWS credential fields", () => {
+		const input = JSON.stringify({ text: "-----BEGIN RSA PRIVATE KEY-----\nU3ludGhldGljU2VjcmV0\n-----END RSA PRIVATE KEY-----", aws_secret_access_key: "synthetic-aws-secret", cookie: "session=synthetic-cookie", count: 3 });
+		expect(JSON.parse(redactSecrets(input))).toEqual({ text: "[REDACTED PRIVATE KEY]", aws_secret_access_key: "***", cookie: "***", count: 3 });
+	});
+
 	it("is idempotent", () => {
 		const input = `{"apiKey":"${LONG_KEY}","httpProxy":"http://u:p@proxy:8080"} Authorization: Bearer ${LONG_BEARER}`;
 		const once = redactSecrets(input);

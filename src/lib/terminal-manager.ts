@@ -28,6 +28,7 @@ export const MAX_TERMINALS = 8;
 export const MAX_COLS = 500;
 export const MAX_ROWS = 200;
 export const MAX_INPUT_BYTES = 64 * 1024;
+export const MAX_INPUT_BYTES_PER_SECOND = 1024 * 1024;
 export const SCROLLBACK_ROWS = 1000;
 export const IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 export const ATTACHMENT_TIMEOUT_MS = 90 * 1000;
@@ -37,6 +38,7 @@ export const TITLE_LIMIT = 120;
 const EVENT_BUFFER_CAP = 512;
 const EVENT_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_PENDING_CHARS = 512 * 1024;
+const MAX_QUEUED_OUTPUT_BYTES = 2 * 1024 * 1024;
 const CLOSED_ID_CAP = 1000;
 
 export class TerminalError extends Error {
@@ -127,6 +129,9 @@ interface TerminalRecord {
 	pending: string;
 	flush: ReturnType<typeof setTimeout> | null;
 	outputChain: Promise<void>;
+	queuedOutputBytes: number;
+	inputWindowStartedAt: number;
+	inputWindowBytes: number;
 	readonly startedAt: number;
 	lastActivity: number;
 	closed: boolean;
@@ -149,7 +154,7 @@ export class TerminalManager {
 	private readonly closedIds = new Set<string>();
 	private readonly reserved = new Set<string>();
 	private readonly failures = new Map<string, CleanupFailure>();
-	private readonly subscribers = new Set<TerminalSubscriber>();
+	private readonly subscribers = new Map<TerminalSubscriber, string | undefined>();
 	private readonly eventBuffer: Array<{ seq: number; bytes: number; event: TerminalBusEvent }> = [];
 	private eventBufferBytes = 0;
 	private readonly reaper: ReturnType<typeof setInterval> | null;
@@ -198,25 +203,32 @@ export class TerminalManager {
 		return wanted.map(infoOf);
 	}
 
-	subscribe(listener: TerminalSubscriber, afterSeq?: number): { ok: boolean; unsubscribe: () => void } {
+	subscribe(listener: TerminalSubscriber, afterSeq?: number, sessionPath?: string): { ok: boolean; unsubscribe: () => void } {
 		let replayed = afterSeq === undefined;
 		if (afterSeq !== undefined) {
 			if (afterSeq >= this.busSeq) {
 				replayed = true;
 			} else if (this.eventBuffer.length > 0 && afterSeq >= this.eventBuffer[0]!.seq - 1) {
 				for (const item of this.eventBuffer) {
-					if (item.seq > afterSeq) listener(item.seq, item.event);
+					if (item.seq > afterSeq && (sessionPath === undefined || item.event.sessionPath === sessionPath)) listener(item.seq, item.event);
 				}
 				replayed = true;
 			}
 		}
-		this.subscribers.add(listener);
+		this.subscribers.set(listener, sessionPath);
 		return {
 			ok: replayed,
 			unsubscribe: () => {
 				this.subscribers.delete(listener);
 			},
 		};
+	}
+
+	assertScope(id: string, sessionPath: string): void {
+		const record = this.terminals.get(id) ?? this.failures.get(id);
+		if (record && record.sessionPath !== sessionPath) {
+			throw new TerminalError(403, "终端不属于当前会话或工作区", "FORBIDDEN");
+		}
 	}
 
 	parseLastEventId(header: string | null): number | undefined {
@@ -299,6 +311,9 @@ export class TerminalManager {
 				pending: "",
 				flush: null,
 				outputChain: Promise.resolve(),
+				queuedOutputBytes: 0,
+				inputWindowStartedAt: now,
+				inputWindowBytes: 0,
 				startedAt: now,
 				lastActivity: now,
 				closed: false,
@@ -417,9 +432,19 @@ export class TerminalManager {
 		if (record.controllerId !== attachmentId) {
 			throw new TerminalError(409, "终端正由另一个标签或窗口控制，请先接管输入", "CONFLICT");
 		}
-		if (Buffer.byteLength(data, "utf8") > MAX_INPUT_BYTES) {
+		const bytes = Buffer.byteLength(data, "utf8");
+		if (bytes > MAX_INPUT_BYTES) {
 			throw new TerminalError(413, `单次输入超过上限（${String(MAX_INPUT_BYTES)} 字节）`, "PAYLOAD_TOO_LARGE");
 		}
+		const now = this.now();
+		if (now - record.inputWindowStartedAt >= 1000) {
+			record.inputWindowStartedAt = now;
+			record.inputWindowBytes = 0;
+		}
+		if (record.inputWindowBytes + bytes > MAX_INPUT_BYTES_PER_SECOND) {
+			throw new TerminalError(429, "终端输入过快，请稍后重试", "RATE_LIMITED");
+		}
+		record.inputWindowBytes += bytes;
 		this.touch(record);
 		record.proc.write(data);
 	}
@@ -594,8 +619,13 @@ export class TerminalManager {
 
 	private flushOutput(record: TerminalRecord): Promise<void> {
 		if (record.pending.length === 0) return record.outputChain;
+		const bytes = Buffer.byteLength(record.pending, "utf8");
+		if (record.queuedOutputBytes > 0 && record.queuedOutputBytes + bytes > MAX_QUEUED_OUTPUT_BYTES) {
+			return record.outputChain.then(() => this.flushOutput(record));
+		}
 		const data = record.pending;
 		record.pending = "";
+		record.queuedOutputBytes += bytes;
 		record.outputChain = record.outputChain.then(async () => {
 			if (record.closed) return;
 			await writeScreen(record.screen, data);
@@ -607,7 +637,7 @@ export class TerminalManager {
 				sequence: record.sequence,
 				data,
 			});
-		});
+		}).finally(() => { record.queuedOutputBytes = Math.max(0, record.queuedOutputBytes - bytes); });
 		return record.outputChain;
 	}
 
@@ -634,7 +664,8 @@ export class TerminalManager {
 			const dropped = this.eventBuffer.shift();
 			if (dropped) this.eventBufferBytes = Math.max(0, this.eventBufferBytes - dropped.bytes);
 		}
-		for (const subscriber of [...this.subscribers]) {
+		for (const [subscriber, sessionPath] of [...this.subscribers]) {
+			if (sessionPath !== undefined && event.sessionPath !== sessionPath) continue;
 			try {
 				subscriber(seq, stamped);
 			} catch {

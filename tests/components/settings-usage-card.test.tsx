@@ -71,7 +71,7 @@ describe("provider usage inside the provider card", () => {
 		expect(card!.contains(usage)).toBe(true);
 	});
 
-	it("auto-refreshes with a real probe every minute and again when the tab becomes visible", async () => {
+	it("auto-refreshes through the server cache every minute and when the tab becomes visible", async () => {
 		vi.useFakeTimers();
 		try {
 			const fetchMock = setup({ kind: "balance", primary: { amount: "12.34", currency: "USD" }, details: [], probedAt: Date.now() });
@@ -85,10 +85,10 @@ describe("provider usage inside the provider card", () => {
 			expect(usageCalls()).toHaveLength(1);
 			expect(usageCalls()[0].force).toBe(false);
 
-			// 60 秒后自动刷新必须 force：否则服务端 5 分钟缓存会返回同一份数据，看起来就像没自动刷新
+			// 自动刷新仍允许服务端缓存，只有手动刷新才强制探测。
 			await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
 			expect(usageCalls().length).toBeGreaterThanOrEqual(2);
-			expect(usageCalls().at(-1)!.force).toBe(true);
+			expect(usageCalls().at(-1)!.force).toBe(false);
 
 			// 45 秒内连续切回页面不重复发探测
 			const before = usageCalls().length;

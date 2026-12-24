@@ -29,6 +29,20 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
+it("requests a new snapshot after malformed stream data instead of staying silently connected", async () => {
+	const hook = renderHook(() => usePiWeb());
+	await waitFor(() => expect(pending).toHaveLength(1));
+	await act(async () => pending[0].resolve(response(catalog("global"))));
+	act(() => hook.result.current.openSession("/a.jsonl"));
+	await waitFor(() => expect(EventSourceFixture.instances).toHaveLength(1));
+	const previous = EventSourceFixture.instances[0];
+	await act(async () => { previous.onopen?.(); previous.onmessage?.({ data: "{broken" }); });
+	await waitFor(() => expect(EventSourceFixture.instances).toHaveLength(2));
+	expect(hook.result.current.state.connected).toBe(false);
+	await act(async () => EventSourceFixture.instances[1].emit({ type: "snapshot", snapshot: { messages: [], trajectory: [], sessionPath: "/a.jsonl", isStreaming: false } }));
+	expect(hook.result.current.state.snapshot?.sessionPath).toBe("/a.jsonl");
+});
+
 it("reports a catalog refresh failure while retaining the last valid choices", async () => {
 	const hook = renderHook(() => usePiWeb());
 	await waitFor(() => expect(pending).toHaveLength(1));

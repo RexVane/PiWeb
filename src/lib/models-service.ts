@@ -28,6 +28,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { withExternalSettingsLock, withSettingsWriteLock } from "./settings-write-lock";
 import { replaceFileAtomically } from "./atomic-file";
+import { redactSecrets } from "./secret-redaction";
 import { MONTHLY_WINDOW_SECONDS, WEEKLY_WINDOW_SECONDS, type BalanceAmount, type BalanceSpendPeriod, type BalanceUsage, type ProviderUsage, type QuotaExtraUsage, type QuotaUsage, type QuotaWindow, type XaiUsage } from "./provider-usage";
 // 用量的纯类型/纯函数拆在 provider-usage（客户端安全：设置面板按值导入它们）；这里重导出，路由与测试的导入不变。
 export { MONTHLY_WINDOW_SECONDS, WEEKLY_WINDOW_SECONDS, quotaWindowKind, supportsUsageProbe } from "./provider-usage";
@@ -252,6 +253,8 @@ function freezeCatalog(value: ModelCatalog): ModelCatalog {
 export function invalidateModelList(): void {
 	listCache = null;
 	authCheckCache.clear();
+	usageCache.clear();
+	usageEpoch += 1;
 	workspaceCatalogEpoch += 1;
 	workspaceCatalogs.clear();
 	workspaceCatalogBytes = 0;
@@ -525,7 +528,7 @@ async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
 						authReady = checked !== undefined;
 						resolvedAuthSource = checked?.source;
 					} catch (error) {
-						authError = error instanceof Error ? error.message : String(error);
+						authError = redactSecrets(error instanceof Error ? error.message : String(error));
 					}
 					if (!sessionRuntime && !authError) authCheckCache.set(pid, { at: Date.now(), ready: authReady, source: resolvedAuthSource });
 				}
@@ -701,7 +704,7 @@ export function isPublicModelDiscoveryAddress(address: string): boolean {
 	return false;
 }
 
-async function requestModelCatalog(endpoint: URL, headers: Record<string, string>, signal: AbortSignal, allowPrivate = false): Promise<Response> {
+async function requestModelCatalog(endpoint: URL, headers: Record<string, string>, signal: AbortSignal, allowPrivate = false, body?: string): Promise<Response> {
 	// 显式勾选（本次允许访问本机/私网）或全局环境变量，二选一放行
 	const allowed = allowPrivate || process.env.PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY === "1";
 	const literalFamily = isIP(endpoint.hostname.replace(/^\[|\]$/g, ""));
@@ -721,6 +724,7 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 		// the proxy connection too; request lookup still pins the direct connection.
 		const request = (endpoint.protocol === "https:" ? httpsRequest : httpRequest)(endpoint, {
 			headers,
+			method: body === undefined ? "GET" : "POST",
 			signal,
 			agent,
 			lookup: allowed ? undefined : (hostname, options, callback) => {
@@ -766,7 +770,7 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 		});
 		request.once("close", () => agent.destroy());
 		request.on("error", reject);
-		request.end();
+		request.end(body);
 	});
 }
 
@@ -905,6 +909,7 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 
 
 const usageCache = new Map<string, { at: number; value: ProviderUsage | null }>();
+let usageEpoch = 0;
 const USAGE_TTL_MS = 5 * 60_000;
 
 /**
@@ -916,7 +921,9 @@ export async function providerUsage(providerId: string, force = false): Promise<
 	if (!probe) return null;
 	const cached = usageCache.get(providerId);
 	if (!force && cached && Date.now() - cached.at < USAGE_TTL_MS) return cached.value;
+	const epoch = usageEpoch;
 	const value = await probe();
+	if (epoch !== usageEpoch) throw Object.assign(new Error("模型凭证已更新，请重新读取用量"), { code: "CONFIG_CHANGED" });
 	usageCache.set(providerId, { at: Date.now(), value });
 	return value;
 }
@@ -955,14 +962,16 @@ async function fetchUsageJson(url: string, init: RequestInit, timeoutMs = USAGE_
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const response = await fetch(url, { ...init, signal: controller.signal });
+		const response = await fetch(url, { ...init, redirect: "error", signal: controller.signal });
 		if (!response.ok) {
 			void response.body?.cancel().catch(() => {});
-			return undefined;
+			throw Object.assign(new Error(`用量查询失败（HTTP ${response.status}）`), { code: response.status === 429 ? "RATE_LIMITED" : "USAGE_UNAVAILABLE" });
 		}
 		return await readModelCatalog(response);
-	} catch {
-		return undefined;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "RATE_LIMITED" || code === "USAGE_UNAVAILABLE") throw error;
+		throw Object.assign(new Error("用量端点暂时不可达，请稍后重试"), { code: "USAGE_UNAVAILABLE" });
 	} finally {
 		clearTimeout(timeout);
 	}
@@ -2153,13 +2162,20 @@ export async function thinkingProbe(providerId: string, modelId: string): Promis
 	if (!credential) throw new CustomProvidersValidationError("该 provider 还没有可用凭证；先保存 API key 再探测");
 	const baseUrl = String((typeof model.baseUrl === "string" && model.baseUrl.trim() ? model.baseUrl : provider.baseUrl) ?? "").trim();
 	if (!/^https?:\/\//.test(baseUrl)) throw new CustomProvidersValidationError("该 provider 没有 API 地址，无法探测");
+	const base = new URL(baseUrl);
+	if (base.username || base.password) throw new CustomProvidersValidationError("API 地址不能包含用户名或密码");
 	// 与 discoverModels 同一条凭证规则：Bearer 密钥（"unused" + 自带头时除外）+ 凭证附带的请求头
 	const headers: Record<string, string> = { ...(credential.headers ?? {}) };
 	const hasHeader = (target: string) => Object.keys(headers).some((name) => name.toLowerCase() === target);
 	if (credential.key && !(credential.key === "unused" && (hasHeader("authorization") || hasHeader("x-api-key"))) && !hasHeader("authorization")) {
 		headers.Authorization = `Bearer ${credential.key}`;
 	}
-	return probeThinkingLevels({ baseUrl, modelId: String(model.id ?? modelId), headers });
+	return probeThinkingLevels({ baseUrl, modelId: String(model.id ?? modelId), headers, fetchImpl: async (input, init) => {
+		const endpoint = new URL(String(input));
+		if (endpoint.origin !== base.origin) throw new CustomProvidersValidationError("探测地址不属于该 provider");
+		const signal = init?.signal ?? AbortSignal.timeout(30_000);
+		return requestModelCatalog(endpoint, Object.fromEntries(new Headers(init?.headers)), signal, false, String(init?.body ?? ""));
+	} });
 }
 
 /**

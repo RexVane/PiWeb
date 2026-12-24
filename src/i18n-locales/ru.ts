@@ -760,6 +760,8 @@ export const ru: Dict = {
 	remoteLinkCopied: "Скопировано",
 	remoteConnected: "Подключение готово",
 	remoteRetry: "Повторить подключение",
+	remoteOpenPublic: "Включить публичное подключение",
+	remoteClosePublic: "Отключить публичное подключение",
 	remoteWorking: "Запуск…",
 	remoteUnavailable: "Подключение пока недоступно, повторяем…",
 	remoteEngineMissing: "Не найден cloudflared. Установите его и повторите или укажите путь через PIWEB_CLOUDFLARED.",

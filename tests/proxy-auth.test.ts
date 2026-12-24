@@ -407,6 +407,21 @@ describe("web-auth route", () => {
 		expect(Number(second.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
 	});
 
+	it("accepts valid launch and pairing credentials during anonymous login backoff", async () => {
+		for (const credential of [LAUNCH_TOKEN, issuePairCode().code]) {
+			recordAuthFailure();
+			expect(getAuthRetryAfterMs()).toBeGreaterThan(0);
+			const response = await POST(apiRequest("/api/web-auth", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ credential }),
+			}));
+			expect(response.status).toBe(200);
+			expect(response.headers.get("set-cookie")).toContain("piweb_session_");
+			expect(getAuthRetryAfterMs()).toBe(0);
+		}
+	});
+
 	it("clears the session cookie on logout", async () => {
 		const response = await DELETE(apiRequest("/api/web-auth", { method: "DELETE" }));
 		const setCookie = response.headers.get("set-cookie") ?? "";

@@ -1,5 +1,6 @@
 import { getTerminalManager } from "@/lib/terminal-manager";
 import type { TerminalBusEvent } from "@/lib/terminal-types";
+import { jsonTerminalError, terminalRequestScope } from "@/lib/terminal-http";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +8,9 @@ const POLL_BATCH_MS = 50;
 const POLL_HOLD_MS = 25_000;
 
 export async function GET(req: Request) {
+	let scope: string;
+	try { scope = terminalRequestScope(req); }
+	catch (error) { return jsonTerminalError(error, "读取终端事件失败"); }
 	const manager = getTerminalManager();
 	const poll = new URL(req.url).searchParams.get("poll") === "1";
 	const afterSeq = manager.parseLastEventId(req.headers.get("last-event-id"));
@@ -68,7 +72,7 @@ export async function GET(req: Request) {
 			req.signal.addEventListener("abort", close, { once: true });
 			if (closed) return;
 
-			const sub = manager.subscribe(sendEvent, afterSeq);
+			const sub = manager.subscribe(sendEvent, afterSeq, scope);
 			if (closed) {
 				// 同步回放超水位关流时，subscribe 尚未返回，listener 在回放后才被加入集合：立刻退订避免泄漏。
 				sub.unsubscribe();

@@ -36,6 +36,34 @@ async function legacyFile() {
 }
 
 describe("imported assistant usage", () => {
+	it("reads an incomplete external JSONL append without changing the file and blocks conflicting writes", async () => {
+		const file = await legacyFile();
+		const prefix = await fs.readFile(file, "utf8");
+		const record = JSON.stringify({ type: "message", id: "external", parentId: "source", timestamp: new Date().toISOString(), message: { role: "user", content: "外部消息", timestamp: 3 } }) + "\n";
+		const split = Math.floor(record.length / 2);
+		await fs.appendFile(file, record.slice(0, split));
+		const manager = openSessionManager(file);
+		expect(manager.getEntry("external")).toBeUndefined();
+		expect(await fs.readFile(file, "utf8")).toBe(prefix + record.slice(0, split));
+		expect(() => manager.appendMessage({ role: "user", content: "不能插入半行", timestamp: 4 })).toThrow("仍在写入");
+		expect(await fs.readFile(file, "utf8")).toBe(prefix + record.slice(0, split));
+		await fs.appendFile(file, record.slice(split));
+		const reopened = openSessionManager(file);
+		expect(reopened.getEntry("external")).toBeTruthy();
+		expect(() => reopened.appendMessage({ role: "user", content: "完整后可继续", timestamp: 4 })).not.toThrow();
+	});
+
+	it("loads a complete final record without inserting a newline during a read", async () => {
+		const file = await legacyFile();
+		const original = (await fs.readFile(file, "utf8")).trimEnd();
+		await fs.writeFile(file, original);
+		const manager = openSessionManager(file);
+		expect(manager.getEntry("source")).toBeTruthy();
+		expect(manager.getSessionFile()).toBe(path.resolve(file));
+		expect(manager.isPersisted()).toBe(true);
+		expect(await fs.readFile(file, "utf8")).toBe(original);
+	});
+
 	it("always writes complete usage for text replies and reconstructed tool-call placeholders", async () => {
 		const result = await writeImportedSession({ summary: { source: "antigravity", externalId: "fixture", location: "/source/transcript.jsonl" }, entries: [
 			{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "No usage in the Antigravity transcript" }], timestamp: 1 } },

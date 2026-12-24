@@ -171,7 +171,7 @@ export class ThinkingPolicy {
 			if (saved && saved.expiresAt > this.now()) {
 				map = saved.map; info = { source: map ? "probe" : "default", status: saved.status };
 			} else {
-				const enabled = this.options.allowBackground ?? (process.env.NODE_ENV !== "test" && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "") && ! /^(0|false|off|no)$/i.test(process.env.PIWEB_AUTO_THINKING_PROBE ?? "") && process.env.NEXT_PHASE !== "phase-production-build");
+				const enabled = this.options.allowBackground ?? (process.env.NODE_ENV !== "test" && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "") && /^(1|true|yes)$/i.test(process.env.PIWEB_AUTO_THINKING_PROBE ?? "") && process.env.NEXT_PHASE !== "phase-production-build");
 				if (enabled && !this.controller.signal.aborted && ["openai-completions", "openai-responses"].includes(model.api)
 					&& runtime.hasConfiguredAuth(model.provider) && !this.pending.has(key) && this.queue.length < 32) {
 					this.pending.set(key, "queued"); this.queue.push({ key, model, runtime, revision });

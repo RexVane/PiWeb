@@ -271,7 +271,7 @@ export function TerminalTab({
 		};
 
 		const onPageHide = () => {
-			if (attachedServer) detachTerminal(terminalId, attachmentId);
+			if (attachedServer) detachTerminal(terminalId, attachmentId, scopeKey);
 		};
 		window.addEventListener("pagehide", onPageHide);
 
@@ -327,7 +327,7 @@ export function TerminalTab({
 
 				const snapshot = await attachTerminal(terminalId, attachmentId);
 				if (cancelled) {
-					detachTerminal(terminalId, attachmentId);
+					detachTerminal(terminalId, attachmentId, scopeKey);
 					return;
 				}
 				attachedServer = true;
@@ -502,7 +502,7 @@ export function TerminalTab({
 			resizeObserver?.disconnect();
 			themeObserver?.disconnect();
 			if (mediaQuery && mediaHandler) mediaQuery.removeEventListener?.("change", mediaHandler);
-			if (attachedServer) detachTerminal(terminalId, attachmentId);
+			if (attachedServer) detachTerminal(terminalId, attachmentId, scopeKey);
 			termRef.current = null;
 			try {
 				term?.dispose();

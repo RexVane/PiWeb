@@ -23,6 +23,15 @@ async function bounded<T>(operation: Promise<T>, fallback: T, timeoutMs = 2000):
 	finally { clearTimeout(timer); }
 }
 
+async function boundedDirectoryRead<T>(operation: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([operation, new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => reject(new BoundaryError("目录读取超时，请检查磁盘或网络连接", "ETIMEDOUT")), 2000);
+		})]);
+	} finally { clearTimeout(timer); }
+}
+
 interface FsEntry {
 	name: string;
 	path: string;
@@ -75,18 +84,18 @@ async function listDirectory(target: unknown) {
 	const requested = typeof target === "string" ? target : os.homedir();
 	if (!path.isAbsolute(requested)) throw new BoundaryError("path must be absolute");
 	// realpath 同时做两件事：解析链接，以及确认目录真的存在
-	const resolved = await fs.realpath(requested).catch((error: unknown) => {
+	const resolved = await boundedDirectoryRead(fs.realpath(requested)).catch((error: unknown) => {
 		throw directoryError(error);
 	});
 	let stat;
 	try {
-		stat = await fs.stat(resolved);
+		stat = await boundedDirectoryRead(fs.stat(resolved));
 	} catch (error) {
 		throw directoryError(error);
 	}
 	if (!stat.isDirectory()) throw new BoundaryError("这不是一个目录");
 
-	const dirents = await fs.readdir(resolved, { withFileTypes: true }).catch((error: unknown) => {
+	const dirents = await boundedDirectoryRead(fs.readdir(resolved, { withFileTypes: true })).catch((error: unknown) => {
 		throw directoryError(error);
 	});
 	const entries: FsEntry[] = [];

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { encodeSessionId } from "@/lib/agent-paths";
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
-import { TerminalError } from "@/lib/terminal-manager";
+import { getTerminalManager, TerminalError } from "@/lib/terminal-manager";
 import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 
 export function jsonOk(data: unknown, status = 200): NextResponse {
@@ -34,6 +34,23 @@ export async function parseJsonBody(req: Request): Promise<Record<string, unknow
 		throw new TerminalError(400, "请求体必须是 JSON 对象", "VALIDATION_ERROR");
 	}
 	return parsed as Record<string, unknown>;
+}
+
+export function terminalRequestScope(req: Request, body?: Record<string, unknown>): string {
+	const header = req.headers.get("x-piweb-terminal-scope");
+	let scope: unknown = new URL(req.url).searchParams.get("scope") ?? body?.scopeKey;
+	if (header !== null) {
+		try { scope = decodeURIComponent(header); }
+		catch { throw new TerminalError(400, "终端作用域编码无效", "VALIDATION_ERROR"); }
+	}
+	if (typeof scope !== "string" || !scope.trim() || scope.length > 4096 || scope.includes("\0")) {
+		throw new TerminalError(400, "缺少终端会话或工作区", "VALIDATION_ERROR");
+	}
+	return scope.trim();
+}
+
+export function assertTerminalRequestScope(req: Request, id: string, body?: Record<string, unknown>): void {
+	getTerminalManager().assertScope(id, terminalRequestScope(req, body));
 }
 
 export function requireNonEmptyString(body: Record<string, unknown>, field: string): string {

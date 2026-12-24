@@ -83,14 +83,6 @@ export async function POST(request: Request) {
 	if (typeof raw !== "string" || !raw.trim() || raw.trim().length > 2048) {
 		return NextResponse.json({ success: false, error: "launch token or pairing code is required" }, { status: 400, headers: { "Cache-Control": "no-store" } });
 	}
-	const retryAfterMs = getAuthRetryAfterMs();
-	if (retryAfterMs > 0) {
-		const seconds = retryAfterSeconds(retryAfterMs);
-		return NextResponse.json(
-			{ success: false, error: "too many login attempts; please try again shortly", retryAfterSeconds: seconds },
-			{ status: 429, headers: { "Cache-Control": "no-store", "Retry-After": String(seconds) } },
-		);
-	}
 	const revocations = loadSessionRevocations();
 	if (revocations.unavailable) {
 		return NextResponse.json({ success: false, error: "session authentication is temporarily unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
@@ -118,6 +110,14 @@ export async function POST(request: Request) {
 		);
 	}
 	if (!ok) {
+		const retryAfterMs = getAuthRetryAfterMs();
+		if (retryAfterMs > 0) {
+			const seconds = retryAfterSeconds(retryAfterMs);
+			return NextResponse.json(
+				{ success: false, error: "too many login attempts; please try again shortly", retryAfterSeconds: seconds },
+				{ status: 429, headers: { "Cache-Control": "no-store", "Retry-After": String(seconds) } },
+			);
+		}
 		const delay = recordAuthFailure();
 		return NextResponse.json(
 			{

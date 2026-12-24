@@ -103,6 +103,7 @@
 		"highlight.js": "^11.11.1",
 		"ignore": "7.0.8",
 		"jsonc-parser": "3.3.1",
+		"koffi": "3.3.8",
 		"katex": "^0.19.1",
 		"mermaid": "^12.4.1",
 		"next": "16.4.5",
@@ -136,12 +137,11 @@
 		"access": "public"
 	},
 	"optionalDependencies": {
-		"koffi": "^3.3.8",
 		"node-pty": "^1.1.0"
 	},
 	"overrides": {
-		"cross-spawn": "^7.1.2",
-		"minimatch": "^11.0.10",
-		"ws": "^8.23.1"
+		"cross-spawn": "7.1.2",
+		"minimatch": "11.0.10",
+		"ws": "8.23.1"
 	}
 }

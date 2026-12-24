@@ -45,7 +45,7 @@ export async function POST(request: Request) {
 	}
 	switch (action) {
 		case "connect":
-			await ensureRemoteAccess();
+			await ensureRemoteAccess({ public: true });
 			return respond();
 		case "start":
 			await startLan();

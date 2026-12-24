@@ -9,7 +9,7 @@ function api() {
 	if (native) return native;
 	let koffi;
 	try { koffi = runtimeRequire(import.meta.url)("koffi"); }
-	catch { throw new Error("Safe build/instance locking requires the optional koffi runtime. Reinstall PiWeb with optional dependencies enabled."); }
+	catch { throw new Error("Safe build/instance locking requires the koffi runtime. Reinstall PiWeb to restore the required dependency."); }
 	if (process.platform === "win32") {
 		const lib = koffi.load("kernel32.dll");
 		native = {

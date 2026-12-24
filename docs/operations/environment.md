@@ -22,6 +22,7 @@
 | `PI_WEB_DEV` | 未设置 | `1` 以开发模式启动（等同 `--dev`）；开发模式只允许回环绑定。 |
 | `PI_WEB_ROOT` | 安装根/`cwd` | 应用根目录覆盖。启动器、发布与验证脚本使用；普通部署不要改。 |
 | `PIWEB_REMOTE_LAN` | 启用 | `0`/`false`/`off`/`no` 关闭内置 LAN 代理与 Cloudflare 快速隧道的自动准备（自管入口的部署使用）。 |
+| `PIWEB_REMOTE_PUBLIC` | 关闭 | `1`/`true`/`yes` 在启动时自动准备公网隧道；默认仅准备局域网入口，用户在远程连接页点击「开启公网连接」后才启动隧道。关闭公网连接后本进程停止自动重连。 |
 | `PIWEB_REMOTE_LAN_PORT` | `30142` | 内置 LAN/手机代理监听端口（需要时改，例如端口冲突）。 |
 | `PIWEB_REMOTE_LAN_BIND` | `0.0.0.0` | 内置 LAN/手机代理监听地址（现有默认行为）。需要只绑某块网卡时可覆盖，例如 `PIWEB_REMOTE_LAN_BIND=192.168.1.10`。 |
 | `PIWEB_CLOUDFLARED` | 未设置 | 指定 `cloudflared` 可执行文件路径。查找顺序：本变量 → `<agent 目录>/web-bin/cloudflared{,.exe}` → `PATH`。 |
@@ -60,8 +61,8 @@
 | `PI_WEB_EDITOR` | `code` | “在编辑器中打开”使用的本机编辑器命令。仅对本机操作者有意义。 |
 | `PI_WEB_UPLOAD_RETENTION` | `30`（天） | `web-uploads` 中过期附件的后台清扫阈值。`0` 关闭该清扫。清扫走“先备份再移除”，恢复副本在 `~/.agents/backups/` 且记入 `INDEX.md`。 |
 | `PI_WEB_DELETE_ATTACHMENT_CLEANUP` | 启用 | 确认删除会话后，将仅由该会话引用的上传附件移到系统回收站，不另存副本；`0` 关闭这项清理，附件保留。 |
-| `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | 关闭 | `1` 允许模型发现探测私网地址（本地推理服务常用）。默认禁止，避免 SSRF 面扩大。 |
-| `PIWEB_AUTO_THINKING_PROBE` | 启用 | `0`/`false`/`off`/`no` 关闭额外的后台思考档位请求。手动配置与 Pi 官方目录匹配仍然生效；未知兼容模型才会探测，每次使用简短测试消息，不包含真实会话。缓存与手动配置说明见[自动思考档位](data-and-privacy.md#自动思考档位与手动配置)。 |
+| `PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY` | 关闭 | `1` 允许模型发现与手动档位探测访问私网地址（本地推理服务常用）。默认禁止，探测不跟随重定向且响应限制为 4 MiB。 |
+| `PIWEB_AUTO_THINKING_PROBE` | 关闭 | `1`/`true`/`yes` 显式开启可能计费的后台思考档位请求。手动配置与 Pi 官方目录匹配始终生效；未知兼容模型才会探测，每次使用简短测试消息，不包含真实会话。缓存与手动配置说明见[自动思考档位](data-and-privacy.md#自动思考档位与手动配置)。 |
 | `PI_OFFLINE` | 未启用 | `1`/`true`/`yes` 关闭 SDK/身份相关的联网动作（gh 身份查询、更新检查、安装遥测上报）。只管理 PiWeb/Pi 自己的网络动作，**不是**操作系统级断网。 |
 | `PI_TELEMETRY` | 未设置 | Pi SDK 的安装遥测开关：`1`/`true`/`yes` 强制开，`0`/`false`/`no` 强制关；未设置时由 pi 设置里的 `enableInstallTelemetry`（默认开启）决定。详见[隐私与留存](data-and-privacy.md#遥测与联网)。 |
 

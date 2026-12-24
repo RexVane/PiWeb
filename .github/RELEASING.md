@@ -11,9 +11,11 @@ Prepare changes on a reviewed feature branch and update the version in `package.
 The workflow:
 
 1. validates the version already merged through the PR and refuses an existing npm version;
-2. builds the production bundle and checks a real packed artifact in a clean installation;
-3. checks that main still points to the tested source, then runs `prepublishOnly` (typecheck, tests, build and package verification) and publishes to npm;
-4. pushes only the version tag and creates a GitHub Release with commit-history notes.
+2. prepares SDK tools, runs typecheck/tests/lint and the skip gate, builds once, and checks a real packed artifact in a clean installation;
+3. transfers the verified tarball with a SHA-256 checksum to a separate publishing job, checks that main still points to the tested source, and publishes that tarball with lifecycle scripts disabled;
+4. pushes only the version tag and creates a GitHub Release from `docs/releases/<version>.md`.
+
+Local `npm publish` keeps its full `prepublishOnly` gate. CI runs those gates explicitly before publishing with `--ignore-scripts`, so it does not repeat the build or clean global installation. Build/test jobs have read-only repository permissions; only the final publishing job gets `id-token: write` and release permissions.
 
 The workflow never commits or pushes to main. Pi runtime packages, including Chord, must be pinned to the same exact tested version so users receive a compatible dependency set.
 
@@ -64,6 +66,8 @@ Before removing generated directories, identify the active selection, previous/l
 ## Credentials
 
 Publishing uses npm Trusted Publishing (GitHub Actions OIDC via `id-token: write`) bound to repository `RexVane/PiWeb` and workflow `publish.yml` on npmjs.com; no long-lived `NPM_TOKEN` secret is needed. Never put credentials in source or release notes.
+
+The package owner must configure the trusted publisher in the npm package settings with organization/user `RexVane`, repository `PiWeb`, workflow filename `publish.yml`, and no environment restriction unless this workflow declares that environment. This binding is managed by npm, not by the repository. The publishing job checks the OIDC environment and npm CLI minimum (`11.5.1`); an `ENEEDAUTH` on a supported GitHub-hosted runner still requires checking the npm-side binding. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers).
 
 Production authentication stays enabled by default (`PI_WEB_AUTH=1`), though direct loopback connections without proxy forwarding headers bypass login unless `PI_WEB_REQUIRE_LOCAL_AUTH=1` is set. Installed auth verification probes testing loopback endpoints MUST set `PI_WEB_REQUIRE_LOCAL_AUTH=1` (or test via proxy headers / non-loopback) and acquire their own local launch credential and cookie. The launcher does not print token-bearing login URLs, so do not scrape logs for credentials or disable authentication to make a release probe pass.
 

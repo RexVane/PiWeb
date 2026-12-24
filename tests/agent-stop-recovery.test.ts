@@ -105,3 +105,11 @@ describe("stop recovery", () => {
 		expect(navigateTree).not.toHaveBeenCalled();
 	}, 25_000);
 });
+
+	it("recovers a failed stop once the SDK is idle even when no settled event arrives", async () => {
+		const session = fakeSession();
+		const m = managed("/stop-recovery/settled.jsonl", { session, runActive: true, stopFailed: true });
+		expect(await execute(m, { cmd: "prompt", text: "next" })).toMatchObject({ ok: true });
+		expect(m.stopFailed).toBe(false);
+		expect(session.prompt).toHaveBeenCalledTimes(1);
+	});

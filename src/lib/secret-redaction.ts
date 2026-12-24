@@ -13,7 +13,7 @@
  */
 
 const SENSITIVE_FIELD_NAMES =
-	"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|token|password|passwd|secret|client[_-]?secret|private[_-]?key|authorization|tracking[_-]?id)";
+	"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|token|password|passwd|secret|client[_-]?secret|private[_-]?key|(?:aws[_-]?)?secret[_-]?access[_-]?key|authorization|(?:set[_-]?)?cookie|tracking[_-]?id)";
 
 /** JSON 里按字段名打码：字段名精确匹配，避免误伤 tokenCount/tokens 这类普通字段。 */
 const SENSITIVE_KEY_EXACT = new RegExp(`^${SENSITIVE_FIELD_NAMES}$`, "i");
@@ -36,10 +36,18 @@ const API_KEY_PATTERNS: readonly RegExp[] = [
 	/\bAKIA[0-9A-Z]{16}\b/g,
 	/\bAIza[0-9A-Za-z_-]{30,}\b/g,
 	/\bxai-[A-Za-z0-9_-]{16,}\b/g,
+	/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}\b/g,
+	/\b(?:npm_|hf_|glpat-)[A-Za-z0-9_-]{10,}\b/g,
 ];
 
 /** `Authorization: Bearer <token>`（普通请求头文本、或日志里的一行）。 */
 const BEARER_TOKEN = /\b(Bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi;
+const BASIC_TOKEN = /\b(Basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi;
+const JWT_TOKEN = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\b/g;
+const PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----/g;
+const SECRET_ACCESS_KEY = /\b((?:AWS_)?SECRET_ACCESS_KEY\s*(?:=|:)\s*["']?)[A-Za-z0-9/+=]{16,}/gi;
+const COOKIE_HEADER = /\b((?:Set-)?Cookie\s*:\s*)[^\r\n"'<>\\]+/gi;
+const SENSITIVE_QUERY_VALUE = new RegExp(`([?&](?:${SENSITIVE_FIELD_NAMES}|key)=)[^&#\\s"'<>\\\\]+`, "gi");
 
 /** 只给 URL 用：把 userinfo 密码打码，普通 URL 原样返回。 */
 export function redactUrlCredentials(text: string): string {
@@ -52,13 +60,19 @@ export function redactUrlCredentials(text: string): string {
 export function redactSecrets(text: string): string {
 	if (!text) return text;
 	let result = text;
+	result = result.replace(PRIVATE_KEY_BLOCK, "[REDACTED PRIVATE KEY]");
 	result = result.replace(URL_USERINFO_PASSWORD, "$1$2:***@");
+	result = result.replace(SENSITIVE_QUERY_VALUE, "$1***");
 	for (const pattern of API_KEY_PATTERNS) result = result.replace(pattern, (match) => {
 		// 保留原始前缀（sk-/ghp_/AKIA…），只把密钥主体换掉，方便排查“哪一类凭据泄露”
-		const prefix = /^([A-Za-z]+[-_]?(?:proj-|ant-|or-|svcacct-)?)/.exec(match)?.[1] ?? match.slice(0, 3);
+		const prefix = /^([A-Za-z]+[-_]?(?:(?:proj|ant|or|svcacct)-|(?:live|test)_)?)/.exec(match)?.[1] ?? match.slice(0, 3);
 		return `${prefix}***`;
 	});
 	result = result.replace(BEARER_TOKEN, "$1***");
+	result = result.replace(BASIC_TOKEN, "$1***");
+	result = result.replace(JWT_TOKEN, "***");
+	result = result.replace(SECRET_ACCESS_KEY, "$1***");
+	result = result.replace(COOKIE_HEADER, "$1***");
 	result = result.replace(SENSITIVE_JSON_FIELD, "$1\"***\"");
 	result = result.replace(SENSITIVE_ESCAPED_JSON_FIELD, "$1***\\\"");
 	return result;

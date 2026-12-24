@@ -8,9 +8,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { assertStagingOutsideNodeModules } from "../scripts/install-build.mjs";
+import { assertStagingOutsideNodeModules, resolveNextBin } from "../scripts/install-build.mjs";
+import { recycleFixture } from "./fixtures/recycle";
 
 describe("install-build staging layout", () => {
+	it("resolves Next from the hoisted dependency of a scoped global installation", async () => {
+		const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-hoisted-next-"));
+		try {
+			const root = path.join(prefix, "node_modules", "@rexvane", "piweb");
+			const nextRoot = path.join(prefix, "node_modules", "next");
+			const binary = path.join(nextRoot, "dist", "bin", "next");
+			fs.mkdirSync(root, { recursive: true });
+			fs.mkdirSync(path.dirname(binary), { recursive: true });
+			fs.writeFileSync(path.join(root, "package.json"), "{}");
+			fs.writeFileSync(path.join(nextRoot, "package.json"), JSON.stringify({ name: "next", bin: { next: "./dist/bin/next" } }));
+			fs.writeFileSync(binary, "");
+			expect(resolveNextBin(root)).toBe(binary);
+		} finally { await recycleFixture(prefix); }
+	});
+
 	const layouts: Array<[string, string]> = [
 		["mac scoped global", "/Users/kaijimima/.local/lib/node_modules/@rexvane/piweb"],
 		["win scoped global", "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@rexvane\\piweb"],

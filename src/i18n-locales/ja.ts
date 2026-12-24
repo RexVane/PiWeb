@@ -760,6 +760,8 @@ export const ja: Dict = {
 	remoteLinkCopied: "コピーしました",
 	remoteConnected: "接続準備完了",
 	remoteRetry: "接続を再試行",
+	remoteOpenPublic: "公開接続を有効にする",
+	remoteClosePublic: "公開接続を無効にする",
 	remoteWorking: "起動中…",
 	remoteUnavailable: "接続は一時的に利用できません。再試行中…",
 	remoteEngineMissing: "cloudflared が見つかりません。インストールして再試行するか、PIWEB_CLOUDFLARED でパスを指定してください。",

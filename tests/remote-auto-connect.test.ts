@@ -35,6 +35,7 @@ beforeEach(() => {
 	vi.stubEnv("PI_WEB_AUTH", "1");
 	vi.stubEnv("NODE_ENV", "test");
 	vi.stubEnv("PIWEB_REMOTE_LAN", "1");
+	vi.stubEnv("PIWEB_REMOTE_PUBLIC", "1");
 	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
 	vi.stubEnv("PI_CODING_AGENT_DIR", path.join(os.tmpdir(), `piweb-remote-readonly-fixture-${randomUUID()}`));
 	mocks.spawn.mockReset().mockImplementation(() => { const child = fakeChild(); children.push(child); return child; });
@@ -60,6 +61,31 @@ async function publishAddress(url = "https://automatic-fixture.trycloudflare.com
 }
 
 describe("automatic remote connections", () => {
+	it("keeps public exposure disabled until the operator explicitly connects", async () => {
+		vi.stubEnv("PIWEB_REMOTE_PUBLIC", "");
+		await loopbackFixture();
+		await ensureRemoteAccess();
+		expect(remoteStatus().lan.running).toBe(true);
+		expect(mocks.spawn).not.toHaveBeenCalled();
+		await ensureRemoteAccess({ public: true });
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		await publishAddress();
+	});
+
+	it("retains redacted diagnostics when the engine exits before registration", async () => {
+		await loopbackFixture();
+		await ensureRemoteAccess();
+		const starting = startPublic();
+		children[0].stderr.emit("data", Buffer.from("Failed to register: https://fixture.test/?token=synthetic-secret\n"));
+		children[0].exitCode = 1;
+		children[0].emit("exit", 1);
+		const status = await starting;
+		expect(status.error).toContain("code 1");
+		expect(status.error).toContain("Failed to register");
+		expect(status.error).not.toContain("synthetic-secret");
+		expect(status.running).toBe(false);
+	});
+
 	it("returns a usable LAN entry immediately while sharing one pending public connection", async () => {
 		await loopbackFixture();
 		const [first, second] = await Promise.all([ensureRemoteAccess(), ensureRemoteAccess()]);
