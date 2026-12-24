@@ -17,6 +17,7 @@ describe("CI skipped test guard", () => {
 			["tests/npm-install-transaction.test.ts", "pins Windows npm ancestors during both asynchronous copy and package execution"],
 			["tests/project-settings-boundary.test.ts", "pins Windows project settings ancestors through the synchronous commit"],
 			["tests/update-service-process.test.ts", "reports a failed process-tree termination instead of claiming every descendant stopped"],
+			["tests/update-service-process.test.ts", "treats taskkill exit 128 as the process tree already being gone"],
 		]) expect(unexpectedSkips(report(file, title), { platform: "linux" }).unexpected).toEqual([]);
 		expect(unexpectedSkips(report("tests/npm-install-transaction.test.ts", "bounds total pipe output and kills a noisy command"), { platform: "linux" }).unexpected).toHaveLength(1);
 		for (const platform of ["win32", "linux"] as const) expect(unexpectedSkips(report("tests/npm-install-transaction.test.ts", "obsolete skipped test"), { platform }).unexpected).toHaveLength(1);

@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 const windowsOnly = new Map([
 	["tests/npm-install-transaction.test.ts", ["pins Windows npm ancestors during both asynchronous copy and package execution"]],
 	["tests/project-settings-boundary.test.ts", ["pins Windows project settings ancestors through the synchronous commit"]],
-	["tests/update-service-process.test.ts", ["reports a failed process-tree termination instead of claiming every descendant stopped"]],
+	["tests/update-service-process.test.ts", [
+		"reports a failed process-tree termination instead of claiming every descendant stopped",
+		"treats taskkill exit 128 as the process tree already being gone",
+	]],
 	["tests/agent-resource-isolation.test.ts", [
 		"finds a remembered trust decision whatever case pi wrote the key in",
 	]],
