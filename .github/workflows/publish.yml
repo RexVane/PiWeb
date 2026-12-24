@@ -30,11 +30,6 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-    env:
-      PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
-      PI_OFFLINE: "1"
-      NEXT_TELEMETRY_DISABLED: "1"
-      PIWEB_TEST_REPORT: ${{ runner.temp }}/piweb-publish-tests.json
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -47,6 +42,10 @@ jobs:
           cache: npm
 
       - run: npm ci --registry=https://registry.npmjs.org
+        env:
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
+          PI_OFFLINE: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
 
       - name: Install the pinned lint toolchain
         run: npm ci --prefix scripts/testing/lint --ignore-scripts --no-audit --no-fund
@@ -54,6 +53,7 @@ jobs:
       - name: Prepare SDK search tools
         run: node scripts/testing/prepare-sdk-tools.mjs
         env:
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
           PI_OFFLINE: "0"
 
       - name: Validate the release version from the merged PR
@@ -76,11 +76,17 @@ jobs:
           npm run test
           npm run lint
         env:
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
+          PI_OFFLINE: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+          PIWEB_TEST_REPORT: ${{ runner.temp }}/piweb-publish-tests.json
           PIWEB_LINT_SKIP_INSTALL: "1"
 
       - name: Reject unexpected skipped tests
         if: always()
         run: node scripts/testing/check-skips.mjs
+        env:
+          PIWEB_TEST_REPORT: ${{ runner.temp }}/piweb-publish-tests.json
 
       # 预构建：发布物自带 .next 产物（排除 cache），用户安装后零编译直接运行——
       # 安装时构建在 macOS 上踩了一串坑（staging 目录/junction/执行位），成品发布根除。
@@ -91,12 +97,20 @@ jobs:
           npm run build
           test -f .next/BUILD_ID
           du -sh .next
+        env:
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
+          PI_OFFLINE: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
 
       # 打包前用真实 tarball 校验 .next 完整（files 是白名单，漏一个 Next 清单
       # 就会发出「装得上、起不来」的包），避免再出现 required-server-files.json 缺失。
       - name: Verify the packed artifact runs
         timeout-minutes: 20
         run: npm run verify:package
+        env:
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-publish-agent
+          PI_OFFLINE: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
 
       - name: Pack the verified release
         run: |
