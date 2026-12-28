@@ -22,14 +22,12 @@ import { GET as redeemPair } from "../src/app/pair/route";
 import { resetPairingState } from "../src/lib/remote/pairing";
 import { ensureRemoteAccess, managedEnginePath, refreshPublicStatus, remoteStatus, resetRemoteSupervisor, startLan, stopAll } from "../src/lib/remote/supervisor";
 import { proxy } from "../src/proxy";
-import { currentQuickTunnelHostname, installTunnelDnsFallback, safeErrorCode } from "./fixtures/tunnel-dns";
 
 const RUN = process.env.PIWEB_TEST_TUNNEL === "1";
 const PAGE = "<!doctype html><html><head><title>upstream</title></head><body>UPSTREAM-OK</body></html>";
 
 let upstream: http.Server | null = null;
 let upstreamPort = 0;
-let restoreTunnelDns: (() => void) | null = null;
 
 async function freePort() {
 	const probe = net.createServer();
@@ -40,13 +38,19 @@ async function freePort() {
 }
 
 afterAll(async () => {
-	restoreTunnelDns?.();
-	restoreTunnelDns = null;
 	if (RUN) await stopAll();
 	if (upstream) await new Promise<void>((resolve) => upstream!.close(() => resolve()));
 	resetPairingState();
 	vi.unstubAllEnvs();
 });
+
+/** 只保留稳定网络错误 code（DNS/超时/TLS 等）；原始 message 可能含主机名，绝不进日志。 */
+function safeErrorCode(error: unknown, fallback = "NETWORK_ERROR"): string {
+	const err = error as { code?: unknown; name?: unknown; cause?: { code?: unknown } } | null | undefined;
+	if (err?.name === "TimeoutError") return "TIMEOUT";
+	for (const code of [err?.code, err?.cause?.code]) if (typeof code === "string" && /^[A-Z0-9_-]{2,64}$/.test(code)) return code;
+	return fallback;
+}
 
 /** 用 node:http(s) 而不是 fetch —— 只有它能自定义 Host 头，也避开 fetch 的代理行为差异 */
 function get(url: string, host?: string, timeoutMs = 25_000, extraHeaders: http.OutgoingHttpHeaders = {}) {
@@ -141,19 +145,27 @@ describe("real cloudflared tunnel", () => {
 		expect(foreign.body, "非回环 Host 必须注入").toContain('id="piweb-mobile-fit"');
 
 		// 第二步：走自动连接流程；网络失败时允许后台重建，但必须真实探测成功。
-		// 仅 GitHub Actions 的隧道测试：若系统解析器对新 quick tunnel 域名报 ENOTFOUND/EAI_AGAIN，
-		// 经 Cloudflare 官方 DoH 取真实公网 A 记录（只作用于 supervisor 当前这条精确主机名，afterAll 还原）。
-		if (process.env.GITHUB_ACTIONS === "true" && process.env.PIWEB_TEST_TUNNEL === "1") {
-			restoreTunnelDns = installTunnelDnsFallback({
-				env: process.env,
-				currentHost: () => currentQuickTunnelHostname(remoteStatus().public.url),
-			});
-		}
 		await ensureRemoteAccess({ public: true });
-		const deadline = Date.now() + 240_000;
+		// Quick Tunnel 注册后 DNS 发布可能要 2–22 分钟（cloudflare/cloudflared#1835）：
+		// 只有 supervisor 明确处于初始 DNS 未发布等待（dnsPending）时才把截止时间放宽到约 28 分钟；
+		// 其它已知故障沿用原 4 分钟窗口，DNS 阶段结束后也只给有限恢复窗口（对应生产 120 秒 stalled 超时）。
+		const startedAt = Date.now();
+		const defaultDeadline = startedAt + 240_000;
+		const dnsDeadline = startedAt + 28 * 60_000;
+		let deadline = defaultDeadline;
+		let sawDnsPending = false;
 		while (!remoteStatus().public.ready && Date.now() < deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 3_000));
 			await refreshPublicStatus();
+			const current = remoteStatus().public;
+			if (current.ready) break;
+			if (current.dnsPending) {
+				sawDnsPending = true;
+				deadline = dnsDeadline;
+			} else if (sawDnsPending) {
+				sawDnsPending = false;
+				deadline = Math.min(deadline, Date.now() + 150_000);
+			}
 		}
 		const pub = remoteStatus().public;
 		// 就绪超时诊断：只在本测试创建的 quick tunnel 尚未就绪时，对该隧道自己的 /api/health
@@ -195,5 +207,5 @@ describe("real cloudflared tunnel", () => {
 		const authenticated = await get(`${pub.url}/authenticated`, undefined, 25_000, { cookie: setCookie!.split(";")[0] });
 		expect(authenticated).toMatchObject({ status: 200, body: "SIGNED-IN" });
 		expect((await get(pair.url)).headers["set-cookie"]).toBeUndefined();
-	}, 480_000);
+	}, 32 * 60_000);
 });

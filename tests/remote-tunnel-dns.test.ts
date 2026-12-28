@@ -1,147 +1,304 @@
-/** tunnel-dns.ts 纯单元测试：全部本地 mock（假 lookup / 假 fetch），不访问外部网络。 */
-import dns from "node:dns";
-import { describe, expect, it, vi } from "vitest";
-import { CLOUDFLARE_DOH_URL, createTunnelDnsLookup, currentQuickTunnelHostname, installTunnelDnsFallback, isPublicIPv4, isQuickTunnelHost, parseDohARecords, queryCloudflareDohA, safeErrorCode, shouldUseTunnelDnsFallback, type DohLookupResult, type LookupFn } from "./fixtures/tunnel-dns";
+/**
+ * 延迟 DNS 与 stalled 超时测试：模拟 Quick Tunnel 注册后域名发布延迟（cloudflare/cloudflared#1835）。
+ * 用假时钟与 mock 的 probeTunnel 驱动 supervisor；真实 probeTunnel 的 DNS 分类用本地 https mock 验证，不联网。
+ */
+import { EventEmitter } from "node:events";
+import https from "node:https";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const HOST = "abc-def-123.trycloudflare.com";
-const ENV = { GITHUB_ACTIONS: "true", PIWEB_TEST_TUNNEL: "1" };
-type Callback = (error: NodeJS.ErrnoException | null, address?: unknown, family?: number) => void;
-type Outcome = { error: NodeJS.ErrnoException | null; address?: unknown; family?: number };
-type FallbackOptions = Parameters<typeof createTunnelDnsLookup>[0];
-const errno = (code: string) => Object.assign(new Error(code), { code });
-const jsonResponse = (answer: unknown[], status = 0) => new Response(JSON.stringify({ Status: status, Answer: answer }));
-function fakeLookup(behavior: (callback: Callback) => void) {
-	const calls: Array<{ hostname: string; options: unknown }> = [];
-	const lookup = ((hostname: string, a?: unknown, b?: Callback) => {
-		calls.push({ hostname, options: typeof a === "function" ? undefined : a });
-		behavior((typeof a === "function" ? a : b) as Callback);
-	}) as unknown as LookupFn;
-	return { lookup, calls };
-}
-function invoke(lookup: LookupFn, hostname: string, options?: unknown): Promise<Outcome> {
-	return new Promise((resolve) => {
-		const callback: Callback = (error, address, family) => resolve({ error, address, family });
-		if (options === undefined) lookup(hostname, callback as never); else lookup(hostname, options, callback as never);
-	});
-}
-function makeLookup(overrides: Partial<FallbackOptions> = {}) {
-	const original = fakeLookup((callback) => callback(errno("ENOTFOUND")));
-	const queryDoh = vi.fn(async (): Promise<DohLookupResult> => ({ ok: true, records: ["104.21.1.2", "172.67.3.4"] }));
-	const logs: string[] = [];
-	const lookup = createTunnelDnsLookup({ env: ENV, currentHost: () => HOST, lookup: original.lookup, queryDoh, log: (line) => logs.push(line), ...overrides });
-	return { lookup, queryDoh, logs, original };
-}
+const mocks = vi.hoisted(() => ({
+	spawn: vi.fn(),
+	probe: vi.fn(),
+	actualProbe: null as null | typeof import("@/lib/remote/tunnel-health").probeTunnel,
+	isDnsUnpublishedError: null as null | typeof import("@/lib/remote/tunnel-health").isDnsUnpublishedError,
+}));
+vi.mock("node:child_process", async (original) => ({ ...(await original<typeof import("node:child_process")>()), spawn: mocks.spawn }));
+vi.mock("@/lib/remote/tunnel-health", async (original) => {
+	const actual = await original<typeof import("@/lib/remote/tunnel-health")>();
+	mocks.actualProbe = actual.probeTunnel;
+	mocks.isDnsUnpublishedError = actual.isDnsUnpublishedError;
+	return { ...actual, probeTunnel: mocks.probe };
+});
+// Native promise timers retain their real clock on Windows; route this boundary through Vitest's fake clock.
+vi.mock("node:timers/promises", () => ({
+	setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
+		const signal = options?.signal;
+		const abort = () => { clearTimeout(timer); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); };
+		const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(value); }, ms);
+		if (signal?.aborted) abort();
+		else signal?.addEventListener("abort", abort, { once: true });
+	}),
+}));
 
-describe("tunnel-dns", () => {
-	it("validates quick tunnel hosts, public IPv4 records and safe error codes", () => {
-		for (const good of [HOST, "a.trycloudflare.com"]) expect(isQuickTunnelHost(good), good).toBe(true);
-		for (const bad of ["cloudflare-dns.com", "abc.trycloudflare.com.evil.test", "sub.abc.trycloudflare.com", "-abc.trycloudflare.com", "ABC.trycloudflare.com", "abc.trycloudflare.com:443", ""]) expect(isQuickTunnelHost(bad), bad).toBe(false);
-		for (const url of [`https://${HOST}`, `https://${HOST}/`]) expect(currentQuickTunnelHostname(url), url).toBe(HOST);
-		for (const url of [`http://${HOST}`, `https://${HOST}:8443`, `https://${HOST}/api/health`, `https://${HOST}?x=1`, `https://user:pass@${HOST}`, "https://example.com", "not a url", "", null, undefined]) expect(currentQuickTunnelHostname(url), String(url)).toBeNull();
-		for (const address of ["1.1.1.1", "104.21.1.2", "172.67.3.4", "172.32.0.1", "100.128.0.1"]) expect(isPublicIPv4(address), address).toBe(true);
-		for (const address of ["0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.255", "192.0.2.1", "192.168.1.1", "198.18.0.1", "224.0.0.1", "240.0.0.1", "255.255.255.255", "::1", "2001:4860:4860::8888", "not-an-ip", ""]) expect(isPublicIPv4(address), address).toBe(false);
-		expect(parseDohARecords({ Status: 0, Answer: [{ type: 5, data: "cdn.example" }, { type: 1, data: "104.21.1.2" }, { type: 1, data: "172.67.3.4" }, { type: 1, data: "104.21.1.2" }, { type: 1, data: "127.0.0.1" }, { type: 1, data: "10.0.0.5" }, { type: 1, data: "169.254.169.254" }, { type: 1, data: "192.168.1.10" }, { type: 1, data: "::1" }, { type: 1, data: "not-an-ip" }] })).toEqual(["104.21.1.2", "172.67.3.4"]);
-		for (const empty of [{ Status: 3, Answer: [{ type: 1, data: "104.21.1.2" }] }, { Status: 0, Answer: [{ type: 1, data: "192.168.1.1" }] }, { Status: 0 }, null]) expect(parseDohARecords(empty)).toEqual([]);
-		for (const [input, fallback, expected] of [[Object.assign(new Error("x"), { name: "TimeoutError" }), undefined, "TIMEOUT"], [Object.assign(new Error("x"), { cause: errno("EAI_AGAIN") }), undefined, "EAI_AGAIN"], [new Error(`host ${HOST} failed`), undefined, "DOH_ERROR"], [errno("ENOTFOUND"), "NETWORK_ERROR", "ENOTFOUND"]] as const) expect(safeErrorCode(input, fallback), expected).toBe(expected);
-	});
+import { ensureRemoteAccess, refreshPublicStatus, remoteStatus, resetRemoteSupervisor, startLan, startPublic, stopAll, stopPublic } from "@/lib/remote/supervisor";
+import { DNS_UNAVAILABLE, deferredProbe, delayedDnsProbe, dnsUnpublished, tunnelFailed, tunnelReady } from "./fixtures/tunnel-dns";
 
-	it("queries the fixed Cloudflare DoH endpoint with mocked fetch and maps failures to safe codes", async () => {
-		const refused = vi.fn();
-		for (const host of ["example.com", "cloudflare-dns.com", "sub.abc.trycloudflare.com", "abc.trycloudflare.com.evil.test"]) expect(await queryCloudflareDohA(host, { fetch: refused as unknown as typeof fetch })).toEqual({ ok: false, records: [], code: "INVALID_HOST" });
-		expect(refused).not.toHaveBeenCalled();
-		const okFetch = vi.fn(async () => jsonResponse([{ type: 1, data: "104.21.1.2" }, { type: 1, data: "10.0.0.1" }, { type: 1, data: "172.67.3.4" }]));
-		expect(await queryCloudflareDohA(HOST, { fetch: okFetch as unknown as typeof fetch })).toEqual({ ok: true, records: ["104.21.1.2", "172.67.3.4"] });
-		const [url, init] = okFetch.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toBe(`${CLOUDFLARE_DOH_URL}?name=${encodeURIComponent(HOST)}&type=A`);
-		expect(init).toMatchObject({ redirect: "error", headers: { accept: "application/dns-json" } });
-		expect(init.signal).toBeInstanceOf(AbortSignal);
-		const cases: Array<[() => Promise<Response>, string]> = [
-			[async () => new Response("", { status: 503 }), "HTTP_503"], [async () => new Response("not json"), "INVALID_JSON"],
-			[async () => new Response(JSON.stringify({ Status: 3 })), "DOH_STATUS_3"], [async () => jsonResponse([{ type: 1, data: "192.168.0.1" }]), "NO_RECORDS"],
-			[async () => new Response("x".repeat(70_000)), "SIZE_LIMIT"], [async () => { throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }, "TIMEOUT"],
-			[async () => { throw Object.assign(new TypeError("fetch failed"), { cause: errno("ENOTFOUND") }); }, "ENOTFOUND"], [async () => { throw new Error(`connect failed for ${HOST}`); }, "DOH_ERROR"],
-		];
-		for (const [respond, expected] of cases) expect(await queryCloudflareDohA(HOST, { fetch: (async () => respond()) as unknown as typeof fetch }), expected).toEqual({ ok: false, records: [], code: expected });
-	});
+const HOST = "https://delayed-dns-fixture.trycloudflare.com";
 
-	it("returns system DNS results and delegates immediately for non-applicable hosts, flags, IPv6 and other errors", async () => {
-		const success = fakeLookup((callback) => callback(null, "104.21.1.2", 4));
-		const ok = makeLookup({ lookup: success.lookup });
-		expect(await invoke(ok.lookup, HOST)).toEqual({ error: null, address: "104.21.1.2", family: 4 });
-		expect(ok.queryDoh).not.toHaveBeenCalled();
-		expect(ok.logs).toEqual([]);
-		const cases: Array<{ name: string; host: string; options?: unknown; overrides?: Partial<FallbackOptions>; code?: string }> = [
-			{ name: "other tunnel host", host: "other-tunnel.trycloudflare.com" }, { name: "DoH host", host: "cloudflare-dns.com" },
-			{ name: "missing GITHUB_ACTIONS", host: HOST, overrides: { env: { PIWEB_TEST_TUNNEL: "1" } } }, { name: "missing PIWEB_TEST_TUNNEL", host: HOST, overrides: { env: { GITHUB_ACTIONS: "true" } } },
-			{ name: "different current host", host: HOST, overrides: { currentHost: () => "other.trycloudflare.com" } }, { name: "no current host", host: HOST, overrides: { currentHost: () => null } },
-			{ name: "non-tunnel current host", host: "example.com", overrides: { currentHost: () => "example.com" } }, { name: "explicit IPv6", host: HOST, options: { family: 6 } },
-			{ name: "ECONNREFUSED", host: HOST, code: "ECONNREFUSED" }, { name: "ETIMEDOUT", host: HOST, code: "ETIMEDOUT" }, { name: "ECONNRESET", host: HOST, code: "ECONNRESET" },
-		];
-		for (const { name, host, options, overrides, code } of cases) {
-			const original = fakeLookup((callback) => callback(errno(code ?? "ENOTFOUND")));
-			const { lookup, queryDoh } = makeLookup({ lookup: original.lookup, ...overrides });
-			expect((await invoke(lookup, host, options)).error?.code, name).toBe(code ?? "ENOTFOUND");
-			expect(original.calls, name).toEqual([{ hostname: host, options }]);
-			expect(queryDoh, name).not.toHaveBeenCalled();
-		}
-	});
+describe("probeTunnel DNS classification", () => {
+	afterEach(() => { vi.restoreAllMocks(); });
 
-	it("falls back to DoH public A records on ENOTFOUND / EAI_AGAIN for the exact host", async () => {
+	it("marks only ENOTFOUND / EAI_AGAIN as dnsUnpublished, not other network, TLS or HTTP failures", async () => {
+		const probe = mocks.actualProbe!;
+		const signal = new AbortController().signal;
+		const errorRequest = (code: string) => {
+			const request = Object.assign(new EventEmitter(), { destroy: vi.fn(), end: () => queueMicrotask(() => request.emit("error", Object.assign(new Error(code), { code }))) });
+			return request;
+		};
+		const spy = vi.spyOn(https, "request");
 		for (const code of ["ENOTFOUND", "EAI_AGAIN"]) {
-			const original = fakeLookup((callback) => callback(errno(code)));
-			const { lookup, queryDoh, logs } = makeLookup({ lookup: original.lookup });
-			expect(await invoke(lookup, HOST), code).toEqual({ error: null, address: "104.21.1.2", family: 4 });
-			expect(await invoke(lookup, HOST, { all: true }), code).toEqual({ error: null, address: [{ address: "104.21.1.2", family: 4 }, { address: "172.67.3.4", family: 4 }], family: undefined });
-			expect(queryDoh).toHaveBeenCalledWith(HOST);
-			expect(logs).toEqual(["tunnel dns fallback: outcome=resolved count=2", "tunnel dns fallback: outcome=resolved count=2"]);
-			for (const line of logs) for (const secret of [HOST, "104.21.1.2", "172.67.3.4"]) expect(line).not.toContain(secret);
+			spy.mockReturnValueOnce(errorRequest(code) as never);
+			expect(await probe(HOST, signal), code).toEqual({ ready: false, error: DNS_UNAVAILABLE, dnsUnpublished: true });
 		}
+		for (const code of ["ECONNREFUSED", "ETIMEDOUT", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
+			spy.mockReturnValueOnce(errorRequest(code) as never);
+			const health = await probe(HOST, signal);
+			expect(health, code).toEqual({ ready: false, error: DNS_UNAVAILABLE });
+			expect(health.dnsUnpublished, code).toBeUndefined();
+		}
+		// HTTP 响应失败（如 1033）不是 DNS 未发布
+		spy.mockImplementationOnce(((_options: unknown, callback: (response: unknown) => void) => {
+			const request = Object.assign(new EventEmitter(), {
+				destroy: vi.fn(),
+				end: () => queueMicrotask(() => {
+					const response = Object.assign(new EventEmitter(), { statusCode: 530, headers: {}, destroy: vi.fn() });
+					callback(response);
+					response.emit("data", Buffer.from("<h1>Error 1033</h1>"));
+					response.emit("end");
+				}),
+			});
+			return request;
+		}) as never);
+		const httpHealth = await probe(HOST, signal);
+		expect(httpHealth).toMatchObject({ ready: false, error: expect.stringContaining("1033") });
+		expect(httpHealth.dnsUnpublished).toBeUndefined();
+		expect(mocks.isDnsUnpublishedError!(Object.assign(new Error("x"), { cause: { code: "EAI_AGAIN" } }))).toBe(true);
+		expect(mocks.isDnsUnpublishedError!(Object.assign(new Error("x"), { code: "ECONNRESET" }))).toBe(false);
+	});
+});
+
+describe("delayed initial DNS readiness", () => {
+	let children: Array<ReturnType<typeof fakeChild>>;
+
+	function fakeChild() {
+		const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), exitCode: null as number | null, killed: false, kill: vi.fn() });
+		child.kill.mockImplementation(() => { child.killed = true; child.exitCode = 0; child.emit("exit", 0); return true; });
+		return child;
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		resetRemoteSupervisor();
+		children = [];
+		vi.stubEnv("PI_WEB_AUTH", "1");
+		vi.stubEnv("NODE_ENV", "test");
+		vi.stubEnv("PIWEB_REMOTE_LAN", "1");
+		vi.stubEnv("PIWEB_REMOTE_PUBLIC", "");
+		vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+		vi.stubEnv("PI_CODING_AGENT_DIR", path.join(os.tmpdir(), `piweb-remote-dns-fixture-${randomUUID()}`));
+		mocks.spawn.mockReset().mockImplementation(() => { const child = fakeChild(); children.push(child); return child; });
+		mocks.probe.mockReset().mockResolvedValue(tunnelReady());
+	});
+	afterEach(async () => {
+		await stopAll();
+		resetRemoteSupervisor();
+		vi.useRealTimers();
+		vi.unstubAllEnvs();
 	});
 
-	it("keeps the original DNS error and logs only safe codes when DoH fails or the host changes", async () => {
-		const failures: Array<{ query: () => Promise<DohLookupResult>; expected: string }> = [
-			{ query: async () => ({ ok: false, records: [], code: "NO_RECORDS" }), expected: "NO_RECORDS" }, { query: async () => ({ ok: false, records: [], code: "DOH_STATUS_3" }), expected: "DOH_STATUS_3" },
-			{ query: async () => ({ ok: true, records: [] }), expected: "NO_RECORDS" }, { query: async () => { throw new Error(`doh failed for ${HOST}`); }, expected: "DOH_ERROR" }, { query: async () => { throw errno("ETIMEDOUT"); }, expected: "ETIMEDOUT" },
-		];
-		for (const { query, expected } of failures) {
-			const originalError = errno("ENOTFOUND");
-			const logs: string[] = [];
-			const lookup = createTunnelDnsLookup({ env: ENV, currentHost: () => HOST, lookup: fakeLookup((callback) => callback(originalError)).lookup, queryDoh: () => query(), log: (line) => logs.push(line) });
-			const result = await invoke(lookup, HOST);
-			expect(result.error, expected).toBe(originalError);
-			expect(result.address, expected).toBeUndefined();
-			expect(logs, expected).toEqual([`tunnel dns fallback: outcome=failed errorCode=${expected}`]);
-			for (const line of logs) for (const secret of [HOST, "doh failed"]) expect(line).not.toContain(secret);
+	async function loopbackFixture() {
+		const socket = net.createServer();
+		await new Promise<void>((resolve) => socket.listen(0, "127.0.0.1", resolve));
+		const port = (socket.address() as net.AddressInfo).port;
+		await new Promise<void>((resolve) => socket.close(() => resolve()));
+		// The automatic supervisor reuses this test listener; no application or public tunnel is exposed.
+		await startLan(port, "127.0.0.1", 1);
+	}
+
+	async function startTunnel(url = HOST) {
+		await ensureRemoteAccess({ public: true });
+		const starting = startPublic();
+		children.at(-1)!.stdout.emit("data", Buffer.from(`${url}\n`));
+		children.at(-1)!.stderr.emit("data", Buffer.from("Registered tunnel connection\n"));
+		return { starting };
+	}
+
+	it("keeps the same tunnel through minutes of unpublished DNS, never reports ready, and recovers on the same URL", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		mocks.probe.mockImplementation(delayedDnsProbe(start, 5 * 60_000));
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false, url: HOST, error: DNS_UNAVAILABLE, dnsPending: true });
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		expect(children[0].kill).not.toHaveBeenCalled();
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).toContain(new URL(HOST).hostname);
+		while (Date.now() - start < 5 * 60_000) {
+			await vi.advanceTimersByTimeAsync(Math.min(30_000, 5 * 60_000 - (Date.now() - start)));
+			await refreshPublicStatus(true);
+			if (Date.now() - start < 5 * 60_000) {
+				expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST, error: DNS_UNAVAILABLE, dnsPending: true });
+				expect(children[0].kill).not.toHaveBeenCalled();
+				expect(mocks.spawn).toHaveBeenCalledTimes(1);
+			}
 		}
-		// 触发前主机已变：不再查询 DoH
-		let current: string | null = HOST;
-		const beforeDoh = vi.fn(async (): Promise<DohLookupResult> => ({ ok: true, records: ["104.21.1.2"] }));
-		const before = createTunnelDnsLookup({ env: ENV, currentHost: () => current, lookup: fakeLookup((callback) => { current = "other-try.trycloudflare.com"; callback(errno("ENOTFOUND")); }).lookup, queryDoh: beforeDoh });
-		expect((await invoke(before, HOST)).error?.code).toBe("ENOTFOUND");
-		expect(beforeDoh).not.toHaveBeenCalled();
-		// 查询期间主机变化：结果丢弃，保留原错误
-		let currentAfter: string | null = HOST;
-		let release!: () => void;
-		const gate = new Promise<void>((resolve) => { release = resolve; });
-		const logs: string[] = [];
-		const lookup = createTunnelDnsLookup({ env: ENV, currentHost: () => currentAfter, lookup: fakeLookup((callback) => callback(errno("ENOTFOUND"))).lookup, queryDoh: async () => { await gate; return { ok: true, records: ["104.21.1.2"] }; }, log: (line) => logs.push(line) });
-		const pending = invoke(lookup, HOST);
-		currentAfter = "other-try.trycloudflare.com";
-		release();
-		expect(await pending).toEqual({ error: expect.objectContaining({ code: "ENOTFOUND" }), address: undefined, family: undefined });
-		expect(logs).toEqual(["tunnel dns fallback: outcome=failed errorCode=HOST_CHANGED"]);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: true, url: HOST, error: null });
+		expect(remoteStatus().public.dnsPending).toBeUndefined();
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		expect(children[0].kill).not.toHaveBeenCalled();
+		expect(mocks.probe.mock.calls.length).toBeGreaterThan(10);
 	});
 
-	it("gates on both Actions flags and exact host match, and restores dns.lookup", () => {
-		expect(shouldUseTunnelDnsFallback(HOST, HOST, ENV)).toBe(true);
-		expect(shouldUseTunnelDnsFallback(HOST, "other.trycloudflare.com", ENV)).toBe(false);
-		expect(shouldUseTunnelDnsFallback(HOST, null, ENV)).toBe(false);
-		expect(shouldUseTunnelDnsFallback(HOST, HOST, { GITHUB_ACTIONS: "true" })).toBe(false);
-		expect(shouldUseTunnelDnsFallback("example.com", "example.com", ENV)).toBe(false);
-		const before = dns.lookup;
-		const restore = installTunnelDnsFallback({ env: ENV, currentHost: () => HOST, queryDoh: async () => ({ ok: true, records: ["104.21.1.2"] }), log: () => undefined });
-		expect(dns.lookup).not.toBe(before);
-		restore();
-		expect(dns.lookup).toBe(before);
+	it("gives the first HTTP failure after a long DNS wait a fresh 120s window before replacing the tunnel", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		const httpFailure = tunnelFailed("公网入口返回 HTTP 502，尚未连通 PiWeb。");
+		mocks.probe.mockImplementation(delayedDnsProbe(start, 5 * 60_000, () => httpFailure));
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false, dnsPending: true });
+		await vi.advanceTimersByTimeAsync(5 * 60_000 - (Date.now() - start));
+		await refreshPublicStatus(true);
+		let pub = remoteStatus().public;
+		expect(pub).toMatchObject({ running: true, ready: false, url: HOST, error: httpFailure.error });
+		expect(pub.dnsPending).toBeUndefined();
+		expect(children[0].kill).not.toHaveBeenCalled();
+		// 不是按旧计时（从首次未就绪起算 2 分钟）立即杀掉：从首个 HTTP 失败起 60 秒仍在
+		await vi.advanceTimersByTimeAsync(60_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, url: HOST });
+		expect(children[0].kill).not.toHaveBeenCalled();
+		// 从首个 HTTP 失败起满 120 秒才替换，并在 30 秒后重试
+		await vi.advanceTimersByTimeAsync(60_000);
+		await refreshPublicStatus(true);
+		pub = remoteStatus().public;
+		expect(pub).toMatchObject({ running: false, ready: false, url: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).not.toContain(new URL(HOST).hostname);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it("replaces a tunnel whose initial DNS never publishes only at the 30 minute cap, without resetting on repeated probes", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		mocks.probe.mockResolvedValue(dnsUnpublished());
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false, dnsPending: true });
+		// 首次探测发生在 15s grace 之后；30 分钟上限从那时起算，重复探测不重置
+		const capAt = start + 15_000 + 30 * 60_000;
+		await vi.advanceTimersByTimeAsync(capAt - 1_000 - Date.now());
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST, error: DNS_UNAVAILABLE, dnsPending: true });
+		expect(children[0].kill).not.toHaveBeenCalled();
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).not.toContain(new URL(HOST).hostname);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the 120s stalled timeout for non-DNS failures before first readiness", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		const httpFailure = tunnelFailed("公网入口返回 HTTP 502，尚未连通 PiWeb。");
+		mocks.probe.mockResolvedValue(httpFailure);
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false, url: HOST, error: httpFailure.error });
+		expect(remoteStatus().public.dnsPending).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(start + 15_000 + 120_000 - 1_000 - Date.now());
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST });
+		expect(children[0].kill).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the 120s stalled timeout for DNS failures after the tunnel was ready once", async () => {
+		await loopbackFixture();
+		mocks.probe.mockResolvedValue(tunnelReady());
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(await starting).toMatchObject({ running: true, ready: true, url: HOST, error: null });
+		mocks.probe.mockResolvedValue(dnsUnpublished());
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST, error: DNS_UNAVAILABLE });
+		expect(remoteStatus().public.dnsPending).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(119_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST });
+		expect(children[0].kill).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+	});
+
+	it("bounds mixed DNS and non-DNS failures by the 120s timer once a real failure was seen", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		mocks.probe.mockResolvedValue(tunnelFailed("公网入口返回 HTTP 502，尚未连通 PiWeb。"));
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false });
+		// 已见过真实 HTTP 失败（15s 起算 120s）；之后即使又变回 DNS 未发布，也不延长到 30 分钟
+		mocks.probe.mockResolvedValue(dnsUnpublished());
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST, error: DNS_UNAVAILABLE });
+		expect(remoteStatus().public.dnsPending).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(start + 15_000 + 120_000 - 1_000 - Date.now());
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: true, url: HOST });
+		expect(children[0].kill).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await refreshPublicStatus(true);
+		expect(remoteStatus().public).toMatchObject({ running: false, url: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+	});
+
+	it("cancels a pending DNS wait on manual disconnect and ignores late probe results", async () => {
+		await loopbackFixture();
+		const pending = deferredProbe();
+		mocks.probe.mockImplementation(pending.probe);
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(pending.calls()).toBe(1);
+		expect(remoteStatus().public).toMatchObject({ running: true, ready: false, url: HOST });
+		await stopPublic();
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null, error: null });
+		expect(children[0].kill).toHaveBeenCalledTimes(1);
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).toBe("");
+		pending.release(tunnelReady());
+		await starting;
+		await vi.advanceTimersByTimeAsync(31 * 60_000);
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null });
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps engine exit immediate during an initial DNS wait and still retries normally", async () => {
+		await loopbackFixture();
+		const start = Date.now();
+		mocks.probe.mockImplementation(delayedDnsProbe(start, 30 * 60_000));
+		const { starting } = await startTunnel();
+		await vi.advanceTimersByTimeAsync(75_000);
+		expect(await starting).toMatchObject({ running: true, ready: false, dnsPending: true });
+		children[0].exitCode = 7;
+		children[0].emit("exit", 7);
+		expect(remoteStatus().public).toMatchObject({ running: false, ready: false, url: null });
+		expect(remoteStatus().public.error).toContain("code 7");
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).toBe("");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
 	});
 });

@@ -40,6 +40,12 @@ const TUNNEL_HEALTH_INTERVAL_MS = 5_000;
 const REMOTE_RETRY_MS = 30_000;
 /** 持续不可达时重建隧道，避免进程还活着却永远无法出码。短暂掉线仍复用原地址。 */
 const TUNNEL_STALLED_TIMEOUT_MS = 120_000;
+/**
+ * Quick Tunnel 注册后 DNS 发布可能延迟 2–22 分钟（cloudflare/cloudflared#1835）。
+ * 首次成功前若只有初始 ENOTFOUND / EAI_AGAIN，保留同一域名等待 DNS 发布，整体上限 30 分钟；
+ * 首次就绪后的掉线，以及 HTTP、证书、超时等其它故障仍按 120 秒 stalled 超时处理。
+ */
+const TUNNEL_INITIAL_DNS_TIMEOUT_MS = 30 * 60_000;
 
 /**
  * 从 cloudflared 的输出里抓公网地址，**只认第一个**。
@@ -89,13 +95,31 @@ export async function refreshPublicStatus(force = false): Promise<void> {
 		tunnel.checkedAt = Date.now();
 		current.publicError = health.error;
 		if (health.ready) {
+			tunnel.everReady = true;
 			tunnel.unhealthySince = undefined;
-		} else {
-			tunnel.unhealthySince ??= tunnel.checkedAt;
-			if (current.automaticRetry && tunnel.checkedAt - tunnel.unhealthySince >= TUNNEL_STALLED_TIMEOUT_MS) {
+			tunnel.dnsWaitSince = undefined;
+			return;
+		}
+		// 已注册、尚未首次成功且只是 DNS 未发布（ENOTFOUND / EAI_AGAIN）：保留同一域名等待发布。
+		// 纯 DNS 等待有独立的 30 分钟整体上限，重复探测不重置起点，也不启动 120 秒 stalled 计时；
+		// 一旦出现真实 HTTP/证书/其它失败，或已经就绪过后掉线，仍按 120 秒 stalled 超时处理。
+		const initialDnsPending = health.dnsUnpublished === true && !tunnel.everReady;
+		if (initialDnsPending) {
+			tunnel.dnsWaitSince ??= tunnel.checkedAt;
+			const stalled = tunnel.unhealthySince !== undefined && tunnel.checkedAt - tunnel.unhealthySince >= TUNNEL_STALLED_TIMEOUT_MS;
+			const dnsExpired = tunnel.unhealthySince === undefined && tunnel.checkedAt - tunnel.dnsWaitSince >= TUNNEL_INITIAL_DNS_TIMEOUT_MS;
+			if (current.automaticRetry && (stalled || dnsExpired)) {
 				current.publicRetryAt = Date.now() + REMOTE_RETRY_MS;
 				dropTunnel(tunnel.child);
 			}
+			return;
+		}
+		// 非 DNS 故障：从本次失败起算 120 秒；之前纯 DNS 等待的时间不计入，
+		// 避免累计等待 DNS 后刚收到首个 HTTP 响应就按旧计时立即杀掉隧道。
+		tunnel.unhealthySince ??= tunnel.checkedAt;
+		if (current.automaticRetry && tunnel.checkedAt - tunnel.unhealthySince >= TUNNEL_STALLED_TIMEOUT_MS) {
+			current.publicRetryAt = Date.now() + REMOTE_RETRY_MS;
+			dropTunnel(tunnel.child);
 		}
 	}).finally(() => { if (tunnel.checking === checking) tunnel.checking = undefined; });
 	tunnel.checking = checking;
@@ -133,6 +157,8 @@ export interface PublicState {
 	/** 引擎二进制是否可用；不可用时 UI 应给出安装提示而不是「启动失败」 */
 	engineAvailable: boolean;
 	error: string | null;
+	/** 已注册、尚未首次成功，当前只因初始 DNS 尚未发布（ENOTFOUND / EAI_AGAIN）在等待 */
+	dnsPending?: boolean;
 }
 
 /** 不允许开入口的原因：没开认证 / 开发模式（Next 开发工具端点不能暴露出去） */
@@ -160,6 +186,10 @@ interface ManagedTunnel {
 	controller?: AbortController;
 	checkedAt?: number;
 	unhealthySince?: number;
+	/** 是否曾成功就绪；就绪后的 DNS 故障也按 120 秒 stalled 超时处理 */
+	everReady?: boolean;
+	/** 首次就绪前纯 DNS 未发布的起点；只设一次，重复探测不重置 */
+	dnsWaitSince?: number;
 	checking?: Promise<void>;
 }
 
@@ -297,6 +327,9 @@ export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> 
 export function remoteStatus(): RemoteStatus {
 	const current = state();
 	const lanPort = current.lan?.port ?? null;
+	const tunnel = current.tunnel;
+	// 尚未首次成功、当前仅因初始 DNS 未发布在等待（没有真实失败混入）
+	const dnsPending = Boolean(tunnel && !tunnel.ready && !tunnel.everReady && tunnel.dnsWaitSince !== undefined && tunnel.unhealthySince === undefined);
 	return {
 		plugin: PLUGIN_ID,
 		pluginEnabled: remotePluginEnabled(),
@@ -310,12 +343,13 @@ export function remoteStatus(): RemoteStatus {
 			error: current.lanError,
 		},
 		public: {
-			running: Boolean(current.tunnel),
-			url: current.tunnel?.url ?? null,
-			ready: Boolean(current.tunnel?.ready),
-			engine: current.tunnel ? "cloudflared" : null,
+			running: Boolean(tunnel),
+			url: tunnel?.url ?? null,
+			ready: Boolean(tunnel?.ready),
+			engine: tunnel ? "cloudflared" : null,
 			engineAvailable: current.engineChecked ? current.enginePath !== null : true,
 			error: current.publicError,
+			...(dnsPending ? { dnsPending: true } : {}),
 		},
 	};
 }

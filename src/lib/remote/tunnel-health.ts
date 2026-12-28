@@ -4,21 +4,30 @@ import https from "node:https";
 export interface TunnelHealth {
 	ready: boolean;
 	error: string | null;
+	/** 初始 DNS 尚未发布：系统解析返回 ENOTFOUND / EAI_AGAIN，区别于 HTTP、证书或其它网络故障 */
+	dnsUnpublished?: boolean;
 }
 
 const unavailable = "连接暂时不可达，正在自动重试。";
+const DNS_UNPUBLISHED_CODES = new Set(["ENOTFOUND", "EAI_AGAIN"]);
+
+/** 只认系统 DNS 的“尚未发布”错误码；HTTP、证书、超时等其它故障不算。 */
+export function isDnsUnpublishedError(error: unknown): boolean {
+	const err = error as { code?: unknown; cause?: { code?: unknown } } | null | undefined;
+	return [err?.code, err?.cause?.code].some((code) => typeof code === "string" && DNS_UNPUBLISHED_CODES.has(code));
+}
 
 export function probeTunnel(url: string, signal: AbortSignal): Promise<TunnelHealth> {
 	return new Promise((resolve) => {
 		// 探测连接随超时或取消释放，沿用启动器的代理设置。
 		const agent = new https.Agent({ proxyEnv: process.env.NODE_USE_ENV_PROXY === "1" ? { ...process.env } : undefined });
 		let settled = false;
-		const finish = (ready: boolean, error: string | null) => {
+		const finish = (ready: boolean, error: string | null, dnsUnpublished = false) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			agent.destroy();
-			resolve({ ready, error });
+			resolve({ ready, error, ...(dnsUnpublished ? { dnsUnpublished: true } : {}) });
 		};
 		const target = new URL(url);
 		const request = https.request({ host: target.hostname, port: target.port || 443, path: "/api/health", method: "GET", signal, agent }, (response) => {
@@ -57,7 +66,7 @@ export function probeTunnel(url: string, signal: AbortSignal): Promise<TunnelHea
 		});
 		const timer = setTimeout(() => { finish(false, unavailable); request.destroy(); }, 8_000);
 		timer.unref();
-		request.on("error", () => finish(false, unavailable));
+		request.on("error", (error) => finish(false, unavailable, isDnsUnpublishedError(error)));
 		request.end();
 	});
 }
