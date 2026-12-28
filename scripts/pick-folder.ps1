@@ -63,8 +63,8 @@ public class PiFolderPicker {
   private const uint FOS_FORCEFILESYSTEM = 0x40;
   private const uint SIGDN_FILESYSPATH = 0x80058000;
 
-  // Ok-button label ("select this folder", zh) as escapes: keep this .ps1 ASCII.
-  private const string OkLabel = "\u9009\u62E9\u6B64\u6587\u4EF6\u5939";
+  // Ok-button label ("select folder", zh) as escapes: keep this .ps1 ASCII.
+  private const string OkLabel = "\u9009\u62E9\u6587\u4EF6\u5939";
 
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);

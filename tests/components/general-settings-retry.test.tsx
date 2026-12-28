@@ -90,7 +90,7 @@ describe("theme mode & compaction parameters", () => {
 		// 2) 首次选择「暮色微光」自动跟随深色
 		fireEvent.click(trigger);
 		const options = screen.getAllByRole("option");
-		expect(options.map((el) => el.textContent?.trim())).toEqual(["素雪晴空", "北欧纸墨", "暮色微光"]);
+		expect(options.map((el) => el.textContent?.trim())).toEqual(["素雪晴空", "北欧纸墨", "暮色微光", "墨曜"]);
 		fireEvent.click(options[2]!);
 		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
@@ -139,6 +139,15 @@ describe("theme mode & compaction parameters", () => {
 		fireEvent.click(trigger);
 		fireEvent.click(screen.getAllByRole("option")[0]!);
 		await waitFor(() => expect(trigger.textContent).toContain("素雪晴空"));
+		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
+
+		// 7) 第 4 套「墨曜」首次选择默认深色（样式由 layout.tsx 静态导入，不再运行时注入 <style>）
+		fireEvent.click(trigger);
+		fireEvent.click(screen.getAllByRole("option")[3]!);
+		await waitFor(() => expect(trigger.textContent).toContain("墨曜"));
+		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("ink-fox");
+		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("ink-fox");
+		expect(document.getElementById("piweb-ink-fox-theme")).toBeNull();
 		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
 	});
 

@@ -106,9 +106,9 @@ describe("sidebar row menus", () => {
 		renderSidebar("workspace");
 		const trigger = screen.getByRole("button", { name: "workspace-actions" });
 		press(trigger);
-		expect(screen.getByText("删除工作区")).toBeTruthy();
+		expect(screen.getByText("移除项目…")).toBeTruthy();
 		press(trigger);
-		expect(screen.queryByText("删除工作区")).toBeNull();
+		expect(screen.queryByText("移除项目…")).toBeNull();
 	});
 
 	it("omits the sidebar archived folder and keeps archive tooltips free of auto-expiry wording", () => {
@@ -293,9 +293,9 @@ describe("sidebar row menus", () => {
 	it("still closes a menu when pressing outside", () => {
 		renderSidebar("workspace");
 		press(screen.getByRole("button", { name: "workspace-actions" }));
-		expect(screen.getByText("删除工作区")).toBeTruthy();
+		expect(screen.getByText("移除项目…")).toBeTruthy();
 		fireEvent.mouseDown(document.body);
-		expect(screen.queryByText("删除工作区")).toBeNull();
+		expect(screen.queryByText("移除项目…")).toBeNull();
 	});
 
 	it("portals the session menu to body and flips upward when opened near the viewport bottom", () => {

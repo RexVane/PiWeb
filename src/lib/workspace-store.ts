@@ -810,7 +810,7 @@ function applePathToPosix(out: string): string {
 export async function pickFolderNative(purpose: "workspace" | "source" = "workspace"): Promise<{ path: string | null; canceled: boolean }> {
 	if (picking) return { path: null, canceled: true };
 	picking = true;
-	const title = purpose === "source" ? "选择本地目录" : "选择工作区文件夹";
+	const title = purpose === "source" ? "选择本地目录" : "打开项目";
 	try {
 		if (process.platform === "win32") {
 			const script = path.join(APP_ROOT, "scripts", "pick-folder.ps1");
@@ -851,4 +851,151 @@ export async function pickFolderNative(purpose: "workspace" | "source" = "worksp
 	} finally {
 		picking = false;
 	}
+}
+
+/**
+ * 更换项目文件夹：把注册表里的旧路径换到新路径（保留原位置、去重），
+ * 别名迁移到新路径下（保留用户起的名字），并清掉 removedWorkspaces 中的旧/新路径。
+ * 归档 / 置顶列表存的是会话 JSONL 路径，会话文件位置不变，所以无需改动。
+ */
+export async function replaceWorkspacePath(from: string, to: string): Promise<{
+	workspaces: string[];
+	aliases: Record<string, string>;
+	removedWorkspaces: string[];
+}> {
+	return mutate(async (data, target) => {
+		const fromNorm = await canonicalWorkspacePath(from);
+		const toNorm = await canonicalWorkspacePath(to);
+		const fromKey = pathKey(fromNorm);
+		const toKey = pathKey(toNorm);
+		let changed = false;
+
+		const nextWorkspaces: string[] = [];
+		const seen = new Set<string>();
+		let replaced = false;
+		for (const entry of data.workspaces) {
+			const key = pathKey(entry);
+			if (key === fromKey) {
+				if (!seen.has(toKey)) {
+					nextWorkspaces.push(toNorm);
+					seen.add(toKey);
+				}
+				replaced = true;
+				changed = true;
+				continue;
+			}
+			if (key === toKey) {
+				if (!seen.has(toKey)) {
+					nextWorkspaces.push(entry);
+					seen.add(toKey);
+				}
+				if (replaced) changed = true;
+				continue;
+			}
+			if (!seen.has(key)) {
+				nextWorkspaces.push(entry);
+				seen.add(key);
+			}
+		}
+		if (replaced) data.workspaces = nextWorkspaces;
+
+		const aliases: Record<string, string> = { ...(data.aliases ?? {}) };
+		let fromAlias: string | undefined;
+		for (const key of Object.keys(aliases)) {
+			const normalized = pathKey(key);
+			if (normalized === fromKey) {
+				fromAlias = aliases[key];
+				delete aliases[key];
+				changed = true;
+			} else if (normalized === toKey && key !== toKey) {
+				const value = aliases[key];
+				delete aliases[key];
+				if (!(toKey in aliases)) aliases[toKey] = value;
+				changed = true;
+			}
+		}
+		if (fromAlias !== undefined) {
+			aliases[toKey] = fromAlias;
+			changed = true;
+		}
+		data.aliases = aliases;
+
+		const previousRemoved = data.removedWorkspaces ?? [];
+		const nextRemoved = previousRemoved.filter((workspace) => {
+			const key = pathKey(workspace);
+			return key !== fromKey && key !== toKey;
+		});
+		if (nextRemoved.length !== previousRemoved.length) {
+			data.removedWorkspaces = nextRemoved;
+			changed = true;
+		}
+
+		if (data.growthInit) {
+			const movedKey = Object.keys(data.growthInit).find((key) => pathKey(key) === fromKey);
+			if (movedKey) {
+				const nextGrowth: Record<string, boolean> = {};
+				for (const [key, value] of Object.entries(data.growthInit)) {
+					const normalized = pathKey(key);
+					if (normalized === fromKey) nextGrowth[toKey] = value;
+					else if (normalized !== toKey) nextGrowth[key] = value;
+				}
+				if (!(toKey in data.growthInit)) data.growthInit = nextGrowth;
+				else {
+					const { [movedKey]: movedValue, ...rest } = data.growthInit;
+					data.growthInit = { ...rest, [toKey]: movedValue };
+				}
+				changed = true;
+			}
+		}
+
+		if (changed) await write(data, target);
+		return { workspaces: data.workspaces, aliases: data.aliases ?? {}, removedWorkspaces: data.removedWorkspaces ?? [] };
+	});
+}
+
+/**
+ * 归档项目时把项目从侧栏隐藏：从 workspaces 移除并记入 removedWorkspaces
+ * （否则 /api/sessions 会把该项目归档会话的 cwd 重新并回侧栏工作区列表）。
+ * 别名保留；取消归档时由 workspace-change-folder 的 restoreArchivedProjectForSession
+ * 根据归档隐藏标记把它从 removedWorkspaces 恢复并重新加入 workspaces。
+ */
+export async function hideWorkspaceForArchive(dir: string): Promise<{
+	workspaces: string[];
+	removedWorkspaces: string[];
+	aliases: Record<string, string>;
+}> {
+	return mutate(async (data, target) => {
+		const norm = await canonicalWorkspacePath(dir);
+		const key = pathKey(norm);
+		let changed = false;
+		const nextWorkspaces = data.workspaces.filter((workspace) => pathKey(workspace) !== key);
+		if (nextWorkspaces.length !== data.workspaces.length) {
+			data.workspaces = nextWorkspaces;
+			changed = true;
+		}
+		if (!data.removedWorkspaces) data.removedWorkspaces = [];
+		if (!data.removedWorkspaces.some((workspace) => pathKey(workspace) === key)) {
+			data.removedWorkspaces.push(norm);
+			changed = true;
+		}
+		if (changed) await write(data, target);
+		return { workspaces: data.workspaces, removedWorkspaces: data.removedWorkspaces ?? [], aliases: data.aliases ?? {} };
+	});
+}
+
+// 更换文件夹 / 归档项目的核心逻辑在 workspace-change-folder.ts（依赖 session-reader / agent-manager）。
+// 这里用动态 import 转发，避免 workspace-store ← session-reader 的循环静态依赖。
+export async function checkWorkspaceFolderChange(from: string, to: string) {
+	const impl = await import("./workspace-change-folder");
+	return impl.checkWorkspaceFolderChange(from, to);
+}
+
+export async function changeWorkspaceFolder(from: string, to: string) {
+	const impl = await import("./workspace-change-folder");
+	return impl.changeWorkspaceFolder(from, to);
+}
+
+export async function archiveWorkspaceProject(dir: string) {
+	const impl = await import("./workspace-change-folder");
+	return impl.archiveWorkspaceProject(dir);
 }

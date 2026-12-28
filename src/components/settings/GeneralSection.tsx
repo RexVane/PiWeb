@@ -15,6 +15,7 @@ import { LANGUAGES, type Lang } from "@/lib/lang";
 import { DEFAULT_PEBREL_THEME, DEFAULT_THEME_MODE, loadPebrelTheme, loadThemeMode, selectPebrelTheme, selectThemeMode, type PebrelTheme, type ThemeMode } from "@/lib/theme";
 import type { PiSettings } from "@/lib/pi-settings";
 import { FontSizeStepper, Row, SelectOption } from "./SharedControls";
+import { useComposerT } from "@/i18n-composer-kettu";
 
 // ---------- General ----------
 
@@ -26,6 +27,7 @@ export function GeneralSection({
 	setLang: (l: Lang) => void;
 }) {
 	const { t } = useI18n();
+	const { t: kettuT } = useComposerT();
 	const [theme, setTheme] = useState<PebrelTheme>(DEFAULT_PEBREL_THEME);
 	const [themeMode, setThemeMode] = useState<ThemeMode>(DEFAULT_THEME_MODE);
 	const [fontSize, setFontSize] = useState(14);
@@ -207,6 +209,7 @@ export function GeneralSection({
 		{ id: "frost-sky", label: t.themeFrostSky, accent: "#2C67C5" },
 		{ id: "nord-paper", label: t.themeNordPaper, accent: "#88C0D0" },
 		{ id: "dusk-mist", label: t.themeDuskMist, accent: "#8090B8" },
+		{ id: "ink-fox", label: kettuT.themeInkFox, accent: "#f2581b" },
 	];
 
 	return (

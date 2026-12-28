@@ -12,6 +12,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pollEventStream, usesEventPolling } from "@/lib/chat/event-stream";
 import { createEventBatcher, type EventBatcher } from "@/lib/event-batcher";
 import { SESSION_CHANGE_EVENT, notifySessionsChanged } from "@/lib/session-change-events";
+import type {
+	WorkspaceFolderChangeCheck,
+	WorkspaceFolderChangeResult,
+} from "@/lib/contracts/kettu-refresh";
 import { clampThinkingLevelTo } from "@/lib/thinking-level";
 import { useI18n } from "@/i18n";
 import type {
@@ -1853,6 +1857,88 @@ export function usePiWeb() {
 		setLoadingEarlier(false);
 	}, [currentId]);
 
+	/** 更换项目文件夹：先检查（不修改任何文件），返回拒绝原因与会话统计。 */
+	const changeWorkspaceFolderCheck = useCallback(async (from: string, to: string): Promise<WorkspaceFolderChangeCheck> => {
+		const r = await fetch("/api/workspaces", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "changeFolderCheck", path: from, to }),
+		});
+		const j = await r.json();
+		if (!r.ok || !j.success) throw new Error(j.error || `request failed (${r.status})`);
+		return j.data as WorkspaceFolderChangeCheck;
+	}, []);
+
+	/** 更换项目文件夹：执行备份 + 改写会话首行 cwd + 迁移注册表，并刷新前端状态。 */
+	const changeWorkspaceFolder = useCallback(async (from: string, to: string): Promise<WorkspaceFolderChangeResult> => {
+		try {
+			const r = await fetch("/api/workspaces", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "changeFolder", path: from, to }),
+			});
+			const j = await r.json();
+			if (!r.ok || !j.success) throw new Error(j.error || `request failed (${r.status})`);
+			if (typeof j.data?.warning === "string") setWorkspaceRegistryWarning(j.data.warning);
+			if (Array.isArray(j.data?.workspaces)) setAddedWorkspaces(j.data.workspaces);
+			if (Array.isArray(j.data?.removedWorkspaces)) setRemovedWorkspaces(j.data.removedWorkspaces);
+			if (j.data?.aliases && typeof j.data.aliases === "object") setWorkspaceAliases(j.data.aliases);
+			const result = j.data as WorkspaceFolderChangeResult;
+			const fromKey = pathKey(result.from || from);
+			// 当前打开的会话属于被改路径的项目：就地更新列表里的 cwd，并重新加载会话
+			const current = currentPathRef.current;
+			const currentRecord = current ? sessionsRef.current.find((session) => pathKey(session.path) === pathKey(current)) : undefined;
+			const currentBelongs = Boolean(currentRecord?.cwd && pathKey(currentRecord.cwd) === fromKey);
+			if (currentBelongs) {
+				setSessions((prev) => prev.map((session) => (pathKey(session.path) === pathKey(currentRecord!.path) ? { ...session, cwd: result.to || to } : session)));
+			}
+			await refreshWorkspaces();
+			notifySessionsChanged();
+			if (typeof window !== "undefined") {
+				window.dispatchEvent(new CustomEvent("piweb:workspace-folder-changed", { detail: { from: result.from || from, to: result.to || to } }));
+			}
+			if (current && currentBelongs) {
+				openSession(current, result.to || to);
+				resync();
+			}
+			return result;
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "failed to change workspace folder";
+			setState((current) => ({ ...current, error: message }));
+			throw error;
+		}
+	}, [openSession, refreshWorkspaces, resync]);
+
+	/** 归档项目：归档其全部未归档会话并把项目从侧栏隐藏（文件保留）。 */
+	const archiveWorkspaceProject = useCallback(async (dir: string) => {
+		try {
+			const r = await fetch("/api/workspaces", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "archiveProject", path: dir }),
+			});
+			const j = await r.json();
+			if (!r.ok || !j.success) throw new Error(j.error || `request failed (${r.status})`);
+			if (typeof j.data?.warning === "string") setWorkspaceRegistryWarning(j.data.warning);
+			if (Array.isArray(j.data?.workspaces)) setAddedWorkspaces(j.data.workspaces);
+			if (Array.isArray(j.data?.removedWorkspaces)) setRemovedWorkspaces(j.data.removedWorkspaces);
+			if (j.data?.aliases && typeof j.data.aliases === "object") setWorkspaceAliases(j.data.aliases);
+			if (Array.isArray(j.data?.archivedSessions)) setArchivedSessionPaths(j.data.archivedSessions);
+			if (j.data?.archivedAt && typeof j.data.archivedAt === "object") setArchivedAt(j.data.archivedAt);
+			if (Array.isArray(j.data?.archivedPaths)) {
+				const keys = new Set((j.data.archivedPaths as string[]).map(pathKey));
+				setPinnedSessionPaths((prev) => prev.filter((item) => !keys.has(pathKey(item))));
+			}
+			await refreshWorkspaces();
+			notifySessionsChanged();
+			return j.data as { archivedSessions: string[]; archivedPaths: string[]; archivedCount: number; stoppedSessions: number; workspaces: string[]; removedWorkspaces: string[] };
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "failed to archive workspace project";
+			setState((current) => ({ ...current, error: message }));
+			throw error;
+		}
+	}, [refreshWorkspaces]);
+
 	return {
 		sessions: sessionSearch ? sessions : visibleSessions,
 		searchSessions,
@@ -1914,5 +2000,8 @@ export function usePiWeb() {
 		setError,
 		answerExtensionDialog,
 		dismissExtensionNotice,
+		changeWorkspaceFolderCheck,
+		changeWorkspaceFolder,
+		archiveWorkspaceProject,
 	};
 }

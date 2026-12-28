@@ -19,6 +19,14 @@ import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
 import { createVirtualWorkspaceDir, isNoWorkspaceDir } from "@/lib/no-workspace-server";
 import { isLoopbackClientRequest } from "@/lib/web-auth";
 import { apiError } from "@/lib/api-error";
+import {
+	FolderChangeRefusedError,
+	archiveWorkspaceProject,
+	changeWorkspaceFolder,
+	checkWorkspaceFolderChange,
+	describeFolderChangeRefusal,
+	restoreArchivedProjectForSession,
+} from "@/lib/workspace-change-folder";
 import path from "node:path";
 
 export const dynamic = "force-dynamic";
@@ -87,13 +95,18 @@ export async function POST(req: Request) {
 				| "forgetSession"
 				| "registerCwds"
 				| "pinSession"
-				| "unpinSession";
+				| "unpinSession"
+				| "changeFolderCheck"
+				| "changeFolder"
+				| "archiveProject";
 			path?: string;
+			to?: string;
 			name?: string;
 			cwds?: string[];
 		};
 		if (!body || typeof body !== "object" || Array.isArray(body)
 			|| (body.path !== undefined && typeof body.path !== "string")
+			|| (body.to !== undefined && typeof body.to !== "string")
 			|| (body.name !== undefined && typeof body.name !== "string")
 			|| (body.cwds !== undefined && (!Array.isArray(body.cwds) || body.cwds.some((cwd) => typeof cwd !== "string")))) {
 			return json({ success: false, error: "invalid workspace action", errorCode: "VALIDATION_ERROR" }, { status: 400 });
@@ -173,6 +186,8 @@ export async function POST(req: Request) {
 			const sessionPath = await resolveSessionPath(encodeSessionId(body.path), { allowPending: true });
 			// 取消归档 = 一次活动：记下恢复时间，自动归档在保留期内不会再把它收走。
 			await unarchiveSession(sessionPath);
+			// 若该项目曾因「归档项目」被隐藏，取消归档后自动把项目加回侧栏。
+			await restoreArchivedProjectForSession(sessionPath);
 			return await archiveMutationResponse();
 		}
 		if (body.action === "pinSession") {
@@ -204,6 +219,39 @@ export async function POST(req: Request) {
 			const workspaces = await registerCwds(validated);
 			const removedWorkspaces = await getRemovedWorkspaces();
 			return mutationResponse({ workspaces, removedWorkspaces });
+		}
+		if (body.action === "changeFolderCheck" || body.action === "changeFolder") {
+			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			if (typeof body.to !== "string" || !body.to.trim()) {
+				return json({ success: false, error: "missing target folder", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
+			if (!isSafePathArg(body.path) || !isSafePathArg(body.to)) {
+				return json({ success: false, error: "invalid workspace path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			}
+			if (body.action === "changeFolderCheck") {
+				const check = await checkWorkspaceFolderChange(body.path, body.to);
+				return json({ success: true, data: check });
+			}
+			try {
+				const result = await changeWorkspaceFolder(body.path, body.to);
+				return mutationResponse({ ...result });
+			} catch (error) {
+				if (error instanceof FolderChangeRefusedError) {
+					return json({
+						success: false,
+						error: describeFolderChangeRefusal(error.refusal),
+						errorCode: "FOLDER_CHANGE_REFUSED",
+						refusal: error.refusal.reason,
+					}, { status: 400 });
+				}
+				throw error;
+			}
+		}
+		if (body.action === "archiveProject") {
+			if (!body.path) return json({ success: false, error: "missing path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			if (!isSafePathArg(body.path)) return json({ success: false, error: "invalid workspace path", errorCode: "VALIDATION_ERROR" }, { status: 400 });
+			const result = await archiveWorkspaceProject(body.path);
+			return mutationResponse({ ...result });
 		}
 		return json({ success: false, error: "unknown action", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 	} catch (err: any) {

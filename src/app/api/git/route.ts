@@ -26,6 +26,7 @@ function errorPayload(err: unknown) {
 /**
  * 工作区 Git 只读接口：
  * ?cwd=                                     状态（分支、上游、ahead/behind、变更文件、最近提交）
+ * ?cwd=&history=1&scope=current|all&skip=0&limit=80  提交历史分页（含 refs）
  * ?cwd=&diff=<path>&mode=[&full=1][&hash=][&from=]  单文件差异（mode: staged | worktree | untracked | commit）
  * ?cwd=&show=<hash>                         单次提交完整补丁（旧兼容）
  * ?cwd=&commitFiles=<hash>                  单次提交改动文件列表
@@ -65,6 +66,15 @@ export async function GET(req: Request) {
 		if (url.searchParams.get("branches") === "1") {
 			return NextResponse.json({ success: true, data: await gitBranches(cwd) }, { headers });
 		}
+		if (url.searchParams.get("history") === "1") {
+			const { gitHistory } = await import("@/lib/git-service");
+			const data = await gitHistory(cwd, {
+				scope: url.searchParams.get("scope") ?? undefined,
+				skip: url.searchParams.get("skip") ?? undefined,
+				limit: url.searchParams.get("limit") ?? undefined,
+			});
+			return NextResponse.json({ success: true, data }, { headers });
+		}
 		if (url.searchParams.get("summary") === "1") {
 			const { getGrowthInitConsent, isHomeWorkspace } = await import("@/lib/workspace-store");
 			if (cwd && await isHomeWorkspace(cwd) && !await getGrowthInitConsent(cwd)) {
@@ -86,6 +96,8 @@ export async function GET(req: Request) {
  * - stage / unstage: { action, cwd, all?: boolean, paths?: string[], path?: string }
  * - stageHunk / unstageHunk: { action, cwd, path, mode?, blockIndex, anchor? }
  * - commit: { action: "commit", cwd, message, push?: boolean }
+ * - commitSelected: { action: "commitSelected", cwd, paths, message, push?: boolean, branch?: string }
+ * - createPr: { action: "createPr", cwd, branch, base, title, body, draft }
  * - push / pull: { action: "push" | "pull", cwd }
  */
 export async function POST(req: Request) {
@@ -105,9 +117,13 @@ export async function POST(req: Request) {
 			message?: unknown;
 			push?: unknown;
 			branch?: unknown;
+			base?: unknown;
+			title?: unknown;
+			body?: unknown;
+			draft?: unknown;
 			kind?: unknown;
 		};
-		const { gitCommit, gitHunkAction, gitPull, gitPush, gitStage, gitSwitchBranch, gitUnstage } = await import("@/lib/git-service");
+		const { gitCommit, gitCommitSelected, gitCreatePr, gitHunkAction, gitPull, gitPush, gitStage, gitSwitchBranch, gitUnstage } = await import("@/lib/git-service");
 		if (body.action === "stage" || body.action === "unstage") {
 			const target: "all" | string[] = body.all === true
 				? "all"
@@ -135,6 +151,20 @@ export async function POST(req: Request) {
 		if (body.action === "commit") {
 			const res = await gitCommit(body.cwd, body.message, { push: body.push === true });
 			return NextResponse.json({ success: true, data: { ...res, info: await gitInfo(body.cwd) } }, { headers });
+		}
+		if (body.action === "commitSelected") {
+			const res = await gitCommitSelected(body.cwd, body.paths, body.message, { push: body.push === true, branch: body.branch });
+			return NextResponse.json({ success: true, data: { ...res, info: await gitInfo(body.cwd) } }, { headers });
+		}
+		if (body.action === "createPr") {
+			const res = await gitCreatePr(body.cwd, {
+				branch: body.branch,
+				base: body.base,
+				title: body.title,
+				body: body.body,
+				draft: body.draft,
+			});
+			return NextResponse.json({ success: true, data: res }, { headers });
 		}
 		if (body.action === "push") {
 			const res = await gitPush(body.cwd);

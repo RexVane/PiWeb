@@ -3,11 +3,12 @@
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
 	IconAlertCircle14,
-	IconOverviewOutline16,
 	IconSparkOutline14,
 	IconTerminalOutline14,
 } from "@/components/icons";
+import { IconBoardGrid16 } from "@/components/workspace-menu/shell-header-icons";
 import { useI18n } from "@/i18n";
+import { useShellKettuT } from "@/i18n-shell-kettu";
 import { createBorderGlowController, type BorderGlowController } from "@/lib/border-glow";
 import type { OverviewToolSnapshot } from "@/lib/overview-data";
 import {
@@ -161,13 +162,14 @@ export const SessionIslandToggle = forwardRef<HTMLButtonElement, SessionIslandTo
 		glowControllerRef.current?.setActive(hasRunning && !reducedMotion, reducedMotion);
 	}, [hasRunning, reducedMotion]);
 
+	const { t: shellT } = useShellKettuT();
 	const runningSummary = runningParts.map((part) => `${part.title} ${part.count}`).join(t.overviewIslandSeparator);
-	const ariaLabel = summarized ? `${t.overviewPanel} ${runningSummary}` : t.overviewPanel;
+	const ariaLabel = summarized ? `${shellT.boardLabel} ${runningSummary}` : shellT.boardLabel;
 	const tooltip = summarized
-		? `${t.overviewToggleShow} · ${runningSummary}`
+		? `${shellT.boardToggleShow} · ${runningSummary}`
 		: open
-			? t.overviewToggleHide
-			: t.overviewToggleShow;
+			? shellT.boardToggleHide
+			: shellT.boardToggleShow;
 
 	return (
 		<button
@@ -188,7 +190,7 @@ export const SessionIslandToggle = forwardRef<HTMLButtonElement, SessionIslandTo
 			onClick={onToggle}
 		>
 			<Collapse shown={!summarized} className={css.glyph}>
-				<IconOverviewOutline16 size={15} />
+				<IconBoardGrid16 size={17} />
 			</Collapse>
 			{parts.map((part) => {
 				const partShown = summarized && part.count > 0;

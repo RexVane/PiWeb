@@ -1,0 +1,569 @@
+/* ============================================================
+   输入框：镜像高亮层伪内联胶囊、胶囊悬浮菜单、粘贴气泡、外部托盘行
+   （与主题无关的组件样式，由 ChatInput / MirrorOverlay 导入）
+   ============================================================ */
+
+/* ---------- 编辑器：textarea + 镜像层同坐标 ---------- */
+.pw-composer-editor {
+	position: relative;
+	min-width: 0;
+}
+.pw-composer-textarea {
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	resize: none;
+	color: var(--dsw-label-primary);
+	caret-color: var(--dsw-label-primary);
+	overflow-y: auto;
+	overflow-x: hidden;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	word-break: normal;
+	tab-size: 4;
+	letter-spacing: normal;
+	font-family: inherit;
+	/* 与镜像层一起关闭字距/连字，确保按 token 分段的镜像与 textarea 原文逐字等宽 */
+	font-kerning: none;
+	font-variant-ligatures: none;
+}
+.pw-composer-textarea::placeholder {
+	color: var(--dsw-label-caption);
+	opacity: 1;
+}
+.pw-composer-textarea[data-mirror="true"] {
+	color: transparent;
+}
+.pw-composer-textarea[data-mirror="true"]::selection {
+	background: color-mix(in srgb, var(--dsw-accent-fill, var(--dsw-accent)) 26%, transparent);
+	color: transparent;
+}
+.pw-composer-mirror {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	overflow: hidden;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--dsw-label-primary);
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	word-break: normal;
+	tab-size: 4;
+	letter-spacing: normal;
+	font-family: inherit;
+	font-kerning: none;
+	font-variant-ligatures: none;
+	user-select: none;
+	pointer-events: none;
+}
+
+/* ---------- 编辑态原文等宽高亮（光标所在行及之前的 token） ----------
+ * 只改背景 / 圆角 / 内描边，绝不加 padding、margin、border 或字体变化，
+ * 保证与 textarea 原文逐字等宽、折行位置完全一致，光标不会错位。
+ */
+.pw-inline-token {
+	border-radius: 5px;
+	background: var(--dsw-hover);
+	box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-border-l2) 85%, transparent);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+	pointer-events: none;
+}
+.pw-inline-token-link,
+.pw-inline-token-gh-ref {
+	background: color-mix(in srgb, #338ced 10%, transparent);
+	box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #338ced 24%, transparent);
+}
+.pw-inline-token-mention-file,
+.pw-inline-token-mention-folder,
+.pw-inline-token-mention-image {
+	background: color-mix(in srgb, var(--dsw-hover) 70%, transparent);
+}
+.pw-inline-token-skill {
+	background: color-mix(in srgb, var(--dsw-accent) 9%, transparent);
+	box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-accent) 24%, transparent);
+}
+.pw-inline-token-command {
+	background: var(--dsw-accent-soft);
+	box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-accent) 28%, transparent);
+}
+.pw-inline-token-highlight {
+	box-shadow: inset 0 0 0 0.5px var(--dsw-border-l2), 0 0 0 1.5px #338ced;
+}
+
+/* ---------- 伪内联胶囊（Kettu 7px 圆角小胶囊，不撑大行高） ---------- */
+.pw-inline-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	min-width: 0;
+	max-width: min(280px, 100%);
+	height: 22px;
+	line-height: 20px;
+	padding: 0 7px;
+	margin: 0 2px;
+	vertical-align: middle;
+	border-radius: 7px;
+	background: var(--dsw-bg-elevated);
+	color: var(--dsw-label-primary);
+	box-shadow: inset 0 0 0 0.5px var(--dsw-border-l2);
+	font-size: 0.9em;
+	font-weight: 400;
+	white-space: nowrap;
+	overflow: hidden;
+	pointer-events: auto;
+	cursor: pointer;
+	user-select: none;
+	transition: background 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+.pw-inline-chip:hover {
+	background: color-mix(in srgb, var(--dsw-bg-elevated) 82%, var(--dsw-label-primary));
+}
+.pw-inline-chip > svg,
+.pw-inline-chip > img {
+	flex: none;
+}
+.pw-chip-label {
+	display: inline-flex;
+	align-items: baseline;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pw-chip-strong {
+	font-weight: 600;
+	color: inherit;
+}
+.pw-chip-sub {
+	color: var(--dsw-label-tertiary);
+	font-weight: 400;
+}
+.pw-chip-slash {
+	opacity: 0.5;
+	margin-right: 1px;
+}
+.pw-chip-line {
+	margin-left: 2px;
+	font-size: 0.85em;
+	font-family: var(--font-mono);
+	color: var(--dsw-label-caption);
+}
+.pw-chip-x {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 14px;
+	height: 14px;
+	margin: 0 -3px 0 1px;
+	border-radius: 999px;
+	font-size: 9px;
+	line-height: 1;
+	opacity: 0.65;
+	cursor: pointer;
+}
+.pw-chip-x:hover {
+	background: color-mix(in srgb, currentColor 16%, transparent);
+	opacity: 1;
+}
+
+/* 链接胶囊外圈高亮（刚粘贴选中，约 4 秒） */
+.pw-inline-chip-highlight {
+	box-shadow: inset 0 0 0 0.5px var(--dsw-border-l2), 0 0 0 1.5px #338ced !important;
+}
+
+/* GitHub PR / Issue 图标色 */
+.pw-inline-chip-ref {
+	background: var(--dsw-bg-elevated);
+}
+.pw-inline-chip-ref .pw-chip-refnum {
+	margin-left: 2px;
+	font-weight: 600;
+	color: var(--dsw-label-secondary);
+}
+
+/* 本地开发地址 */
+.pw-inline-chip-local {
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+}
+
+/* 文件 / 文件夹 / 图片提及 */
+.pw-inline-chip-mention {
+	gap: 5px;
+	font-family: var(--font-mono);
+	font-size: 0.86em;
+	background: color-mix(in srgb, var(--dsw-hover) 70%, var(--dsw-bg-elevated));
+}
+.pw-inline-chip-mention img {
+	width: 13px;
+	height: 13px;
+}
+
+/* 技能胶囊：柔光 + ✨ */
+.pw-inline-chip-skill {
+	gap: 5px;
+	background: color-mix(in srgb, var(--dsw-accent) 8%, var(--dsw-bg-elevated));
+	box-shadow: inset 0 0 0 0.5px var(--dsw-border-l2), 0 0 10px color-mix(in srgb, var(--dsw-accent) 14%, transparent);
+}
+
+/* 命令胶囊：主题强调色柔光 + ✕ */
+.pw-inline-chip-command {
+	background: var(--dsw-accent-soft);
+	color: var(--dsw-accent);
+	box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-accent) 28%, transparent);
+}
+.pw-inline-chip-command:hover {
+	background: color-mix(in srgb, var(--dsw-accent) 18%, transparent);
+}
+
+/* ---------- 胶囊点击菜单 ---------- */
+.pw-chip-menu {
+	position: fixed;
+	z-index: 95;
+	min-width: 168px;
+	padding: 4px;
+	border-radius: 12px;
+	border: 1px solid var(--dsw-border-l2);
+	background: var(--dsw-glass-popover);
+	backdrop-filter: blur(16px);
+	-webkit-backdrop-filter: blur(16px);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+	animation: pw-chip-menu-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes pw-chip-menu-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.pw-chip-menu-item {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-primary);
+	font-size: 12.5px;
+	line-height: 1.3;
+	text-align: left;
+	cursor: pointer;
+}
+.pw-chip-menu-item:hover,
+.pw-chip-menu-item:focus-visible {
+	background: var(--dsw-hover);
+	outline: none;
+}
+.pw-chip-menu-item:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.pw-chip-menu-item:disabled:hover {
+	background: transparent;
+}
+.pw-chip-menu-item[data-danger="true"] {
+	color: var(--dsw-danger);
+}
+.pw-chip-menu-sep {
+	height: 1px;
+	margin: 4px 6px;
+	background: var(--dsw-border-l1);
+}
+
+/* ---------- 粘贴链接气泡 ---------- */
+.pw-paste-toast {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 6px 5px 12px;
+	border-radius: 10px;
+	background: rgba(34, 34, 37, 0.97);
+	color: #f2f2f3;
+	font-size: 12px;
+	line-height: 1.2;
+	white-space: nowrap;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+	z-index: 40;
+	animation: pw-paste-toast-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes pw-paste-toast-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.pw-paste-toast-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 7px;
+	background: rgba(255, 255, 255, 0.14);
+	color: #ffffff;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background 120ms ease;
+}
+.pw-paste-toast-btn:hover {
+	background: rgba(255, 255, 255, 0.22);
+}
+.pw-paste-toast-kbd {
+	font-size: 10.5px;
+	font-weight: 400;
+	opacity: 0.72;
+	font-family: var(--font-mono);
+}
+
+/* ---------- 输入卡下方外部托盘行 ---------- */
+.pw-composer-tray {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: var(--dsh-composer-card-max-width);
+	min-height: 28px;
+	height: 28px;
+	margin: 6px auto 0;
+	padding: 0 6px;
+	font-size: 12px;
+	line-height: 1;
+	color: var(--dsw-label-caption);
+	user-select: none;
+	/* 小屏按托盘实际宽度自适应（桌面宽托盘不命中下方容器查询，保持原样） */
+	container-type: inline-size;
+	container-name: pw-tray;
+}
+.pw-tray-left,
+.pw-tray-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.pw-tray-left {
+	flex: 1 1 auto;
+	overflow: hidden;
+}
+.pw-tray-right {
+	flex: none;
+}
+.pw-tray-project {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	color: var(--dsw-label-secondary);
+}
+.pw-tray-project-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 180px;
+	font-weight: 500;
+}
+/* 速度胶囊：紧凑圆角、深浅主题跟随（全部走主题令牌） */
+.pw-tray-speed {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	height: 22px;
+	padding: 0 8px 0 6px;
+	border-radius: 999px;
+	background: var(--dsw-hover);
+	box-shadow: inset 0 0 0 1px var(--dsw-border-l1);
+	color: var(--dsw-label-secondary);
+	font-size: 11.5px;
+	line-height: 1;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.pw-tray-speed > svg {
+	color: var(--dsw-label-tertiary);
+}
+.pw-tray-speed-value {
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+}
+.pw-tray-speed-unit {
+	font-weight: 400;
+	color: var(--dsw-label-caption);
+	opacity: 0.72;
+}
+.pw-tray-cache {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	color: var(--dsw-label-caption);
+}
+.pw-tray-diff {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+.pw-tray-ins {
+	color: var(--dsw-success);
+}
+.pw-tray-del {
+	color: var(--dsw-danger);
+}
+.pw-tray-ahead {
+	color: var(--dsw-label-tertiary);
+}
+.pw-tray-changes {
+	color: var(--dsw-label-caption);
+	font-family: var(--font-ui);
+	font-size: 11.5px;
+}
+.pw-tray-context {
+	display: inline-flex;
+	align-items: center;
+}
+.pw-tray-context .isx-ring-btn {
+	border-radius: 999px;
+	width: 24px;
+	height: 24px;
+}
+.pw-tray-context .isx-ring-btn.isx-ring-btn-percent {
+	width: auto;
+	padding: 0 6px 0 4px;
+	gap: 4px;
+}
+.pw-tray-context .isx-ring-btn:hover {
+	transform: none;
+}
+.pw-tray-context .isx-ring-percent {
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 小屏托盘自适应（容器查询按托盘内容盒宽度，约等于视口宽 - 44px） ----------
+ * 优先级：分支点击入口 + 右侧速度/缓存/上下文指标 > diff > 项目名。
+ * 390px 视口时托盘内容盒约 346px；桌面托盘内容盒 ≥ 600px，完全不受影响。
+ * ContextMeter 的 padding/gap/font-size 是 JSX 内联样式，覆盖时必须带 !important。
+ */
+@container pw-tray (max-width: 480px) {
+	.pw-tray-left {
+		gap: 5px;
+	}
+	.pw-tray-right {
+		gap: 5px;
+	}
+	.pw-tray-right > * {
+		flex: none;
+	}
+	.pw-tray-project {
+		gap: 4px;
+	}
+	/* 有分支时项目名最多让出一小段，过长省略，不挤占分支入口 */
+	.pw-tray-left:has([data-testid="composer-branch-btn"]) .pw-tray-project-name {
+		max-width: 64px;
+	}
+	.pw-tray-left [data-testid="composer-branch-btn"] {
+		max-width: 148px;
+		padding-left: 4px;
+		padding-right: 4px;
+		gap: 2px;
+	}
+	.pw-tray-diff {
+		flex: none;
+		gap: 3px;
+		font-size: 11px;
+	}
+	.pw-tray-speed {
+		gap: 3px;
+		height: 21px;
+		padding: 0 6px 0 5px;
+		font-size: 11px;
+	}
+	.pw-tray-cache {
+		gap: 3px;
+		font-size: 11px;
+	}
+	.pw-tray-context .isx-ring-btn.isx-ring-btn-percent {
+		padding: 0 4px 0 3px !important;
+		gap: 3px !important;
+	}
+	.pw-tray-context .isx-ring-percent {
+		font-size: 11.5px !important;
+	}
+}
+
+/* 有分支且更窄：先隐藏冗余项目名（保留项目图标），把宽度让给分支与右侧指标 */
+@container pw-tray (max-width: 390px) {
+	.pw-tray-left:has([data-testid="composer-branch-btn"]) .pw-tray-project-name {
+		display: none;
+	}
+	.pw-tray-left:has([data-testid="composer-branch-btn"]) .pw-tray-project {
+		flex: none;
+	}
+}
+
+/* 再窄：隐藏整个项目（含图标），仅保留分支入口 + diff + 右侧指标 */
+@container pw-tray (max-width: 370px) {
+	.pw-tray-left:has([data-testid="composer-branch-btn"]) .pw-tray-project {
+		display: none;
+	}
+}
+
+/* 超窄（覆盖 320px 档）：有分支时折叠 diff（点分支可在摘要里查看），整体再收紧 */
+@container pw-tray (max-width: 330px) {
+	.pw-tray-left:has([data-testid="composer-branch-btn"]) .pw-tray-diff {
+		display: none;
+	}
+	.pw-tray-left [data-testid="composer-branch-btn"] {
+		padding-left: 3px;
+		padding-right: 3px;
+		gap: 1px;
+	}
+	.pw-tray-right {
+		gap: 3px;
+	}
+	.pw-tray-speed {
+		gap: 2px;
+		height: 20px;
+		padding: 0 5px 0 4px;
+		font-size: 10.5px;
+	}
+	.pw-tray-cache {
+		gap: 2px;
+		font-size: 10.5px;
+	}
+	.pw-tray-context .isx-ring-btn.isx-ring-btn-percent {
+		padding: 0 4px 0 2px !important;
+		gap: 2px !important;
+	}
+	.pw-tray-context .isx-ring-percent {
+		font-size: 11px !important;
+	}
+}

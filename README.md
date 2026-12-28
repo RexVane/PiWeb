@@ -59,9 +59,11 @@
 
 - **Chat &amp; workspaces** — Streaming reasoning/tools, offline **KaTeX** &amp; **Mermaid**, `+` file refs, inline **Git branch switching**, day-grouped timeline, session branching/pinning/drafts, and redacted JSONL/HTML export.
 - **Session import** — Read-only search &amp; import from Claude Code, Codex, OpenCode, Cursor, Antigravity, Kimi Code, WorkBuddy, Qwen Code, Grok, ZCode, and dsh.
-- **Overview, terminal &amp; diffs** — Compact session overview popover (workspace, GitHub identity, running PTY tasks, and outputs), interactive right-drawer **PTY terminal** (`node-pty` + `xterm`), per-round Git growth tree, code highlighting, zoomable Markdown previews, and inline diffs by default with optional side-by-side views and hunk staging.
+- **Board and files** — Open the board or the project tree from the top right. Dock the board or float it alongside chat, and reorder Git, agent activity, terminals, status and outputs.
+- **Tool tabs** — Open a **PTY terminal** (`node-pty` + `xterm`), Git or session import from the right panel. Select files to commit, browse history or draft a GitHub pull request. The file viewer supports per-round history, zoomable Markdown, inline and side-by-side diffs and hunk staging.
+- **Pi usage** — Explore local usage by model, project or token type and export CSV or JSON. The plan card shows remaining quota and reset times for supported subscriptions.
 - **Models, skills &amp; extensions** — Custom/built-in providers with thinking probing, MCP tools, package/skill toggles, editable `.md` [prompt templates](docs/resources.md), and inline [extension Web UI](docs/extension-web-ui.md).
-- **Context &amp; mobile UI** — Treemap and 400-cell context inspector with inline `200K`/`1M` editing, QR mobile pairing, **Nord &amp; Paper** / **Dusk &amp; Mist** themes, and 5 UI languages.
+- **Context and mobile** — Click the ring beside the speed indicator to inspect context as a treemap or a 400-cell grid and adjust the context window. QR pairing, five interface languages and four themes including **Ink Fox** are available.
 
 ## Install &amp; update
 

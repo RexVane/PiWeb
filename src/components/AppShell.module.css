@@ -1,10 +1,12 @@
 .shell {
 	/* The first HTML paint already has the right columns, before matchMedia runs. */
 	grid-template-columns: var(--pw-sidebar-width) minmax(0, 1fr) var(--pw-right-width);
-	background: var(--pw-page-bg, var(--dsw-bg-base));
+	/* 画布底色：衬托左大卡与右小卡两张浮卡，自动适配所有主题 */
+	background: var(--pw-shell-desk-bg, var(--pw-page-bg, var(--dsw-sidebar-fill)));
 }
 
 .sidebar {
+	/* 贴边通栏（从窗口顶到底），保持原有侧栏底色 */
 	background: var(--dsw-sidebar-fill);
 	border-right: 0.5px solid var(--dsw-border-l1);
 }
@@ -13,11 +15,26 @@
 	border-right: 0;
 }
 
+/* 左大圆角卡片：与侧栏、右小卡之间各留 10px 缝隙 */
+.mainCard {
+	position: relative;
+	background: var(--dsw-bg-base);
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 14px;
+	overflow: hidden;
+	margin: 10px 10px 10px 10px;
+}
+
+/* 右小圆角卡片：左缘贴右栏网格列起点（左侧 10px 缝隙由左大卡的 margin-right 提供） */
 .rightColumn {
 	background: var(--dsw-drawer-fill, var(--dsw-sidebar-fill));
 	backdrop-filter: blur(18px);
 	-webkit-backdrop-filter: blur(18px);
-	border-left: 0.5px solid var(--dsw-border-l2);
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 14px;
+	margin: 10px 10px 10px 0;
+	overflow: hidden;
+	box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
 }
 
 .shell .mobileMenu,
@@ -28,6 +45,16 @@
 @media (max-width: 840px) {
 	.shell {
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* 移动端恢复全屏通栏，不保留浮卡边距与圆角 */
+	.mainCard {
+		margin: 0;
+		border-radius: 0;
+		border-left: none;
+		border-right: none;
+		border-top: none;
+		border-bottom: none;
 	}
 
 	.sidebar {
@@ -59,6 +86,9 @@
 		z-index: 90;
 		background: var(--dsw-glass-modal);
 		border-left: 0;
+		border: 0;
+		border-radius: 0;
+		margin: 0;
 		box-shadow: var(--dsw-elevation-prominent);
 	}
 

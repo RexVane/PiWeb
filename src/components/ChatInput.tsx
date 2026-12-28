@@ -23,14 +23,16 @@ import {
 	IconTerminalOutline14,
 	IconTrashOutline16,
 } from "@/components/icons";
-import { ContextMeter } from "@/components/ContextMeter";
 import { ErrorToast } from "@/components/ErrorToast";
 import { COLLAPSE_AT, ComposerImages } from "@/components/composer/ComposerImages";
 import { ComposerFiles } from "@/components/composer/ComposerFiles";
-import { BranchSelector } from "@/components/composer/BranchSelector";
+import { MirrorOverlay } from "@/components/chat-input/MirrorOverlay";
+import { ComposerTray } from "@/components/chat-input/ComposerTray";
+import { useGitSummary } from "@/components/chat-input/useGitSummary";
+import "@/components/chat-input/composer.css";
 import { ModelSelector, type ModelChoice } from "@/components/ModelSelector";
 const DirectoryPicker = dynamic(() => import("@/components/DirectoryPicker").then((m) => m.DirectoryPicker), { ssr: false });
-import { useI18n } from "@/i18n";
+import { useComposerT } from "@/i18n-composer-kettu";
 import { useWorkspaceFiles } from "@/hooks/useWorkspaceFiles";
 import { fmtBytes } from "@/lib/format";
 import { otherBehavior, useEnterBehavior } from "@/lib/enter-behavior";
@@ -39,7 +41,21 @@ import { slashCommandToken } from "@/lib/slash-command-token";
 import { composePrompt } from "@/lib/chat/compose-prompt";
 import { prepareImageAttachment, MAX_IMAGE_BYTES, MAX_IMAGES_BASE64, MAX_MESSAGE_CHARS } from "@/lib/chat/image-attachment";
 import { QueueMessageEditor } from "@/components/QueueMessageEditor";
-import type { ImageAttachment, WebQueue, QueueEditRequest } from "@/lib/types";
+import { copyText } from "@/lib/clipboard";
+import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
+import {
+	cleanPlainRanges,
+	expandedTokenStarts,
+	extractLinkFromClipboard,
+	findComposerTokens,
+	isInsideFencedCode,
+	rebasePlainRanges,
+	rebaseRanges,
+	type ComposerToken,
+	type GitHubRefToken,
+	type PlainRange,
+} from "@/lib/composer-chips";
+import type { ImageAttachment, WebQueue, QueueEditRequest, WebStats } from "@/lib/types";
 
 export interface SlashCommand {
 	name: string;
@@ -117,12 +133,14 @@ export function ChatInput({
 	uploadFailure,
 	pendingUploadCount = 0,
 	onPreviewFile,
+	onOpenWorkspaceFile,
 	pendingSend = false,
 	onSendPendingChange,
 	attachmentLayout = "overlay",
 	topSlot,
 	gitRefreshKey,
 	onBranchChanged,
+	stats,
 }: {
 	disabled?: boolean;
 	isStreaming: boolean;
@@ -177,6 +195,8 @@ export function ChatInput({
 	pendingUploadCount?: number;
 	/** 点上传附件卡：用页内文件查看器预览（文件可能还没发出去） */
 	onPreviewFile?: (path: string) => void;
+	/** 点 @ 文件 / 图片胶囊菜单「打开文件」：传工作区相对路径（由外层接工作区文件查看器，不要与上传附件预览混用） */
+	onOpenWorkspaceFile?: (path: string) => void;
 	pendingSend?: boolean;
 	onSendPendingChange?: (pending: boolean) => void;
 	/** Hero 在输入卡上方预留空间；聊天中仍让附件悬浮、不占布局高度 */
@@ -187,6 +207,8 @@ export function ChatInput({
 	gitRefreshKey?: number;
 	/** 切换或创建分支后通知外层刷新右侧 Git 面板 */
 	onBranchChanged?: () => void;
+	/** 会话统计（输出速率 / 缓存命中率来源）；可选，不传时托盘不显示这两项 */
+	stats?: WebStats | null;
 }) {
 	const [localDraft, setLocalDraft] = useState<ChatDraft>(initialDraft ?? EMPTY_CHAT_DRAFT);
 	const currentDraft = draft ?? localDraft;
@@ -243,7 +265,21 @@ export function ChatInput({
 	const mentionMenuRef = useRef<HTMLDivElement>(null);
 	const taRef = useRef<HTMLTextAreaElement>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
-	const { t } = useI18n();
+	const mirrorRef = useRef<HTMLDivElement>(null);
+	const chipMenuRef = useRef<HTMLDivElement>(null);
+	const pasteToastRef = useRef<HTMLDivElement>(null);
+	const plainPastePendingRef = useRef(false);
+	const ghRepoRef = useRef<string | null | undefined>(undefined);
+	/** IME 组字期间退回原生显示（隐藏镜像层、textarea 恢复文字色） */
+	const [composing, setComposing] = useState(false);
+	const [caret, setCaret] = useState({ start: 0, end: 0, focused: false });
+	/** 被用户「转为纯文本」的区间：不再渲染为胶囊 */
+	const [plainRanges, setPlainRanges] = useState<PlainRange[]>([]);
+	/** 刚粘贴为链接的区间（短暂高亮 + 顶部粘贴气泡） */
+	const [pastedRange, setPastedRange] = useState<PlainRange | null>(null);
+	const [pastedHighlight, setPastedHighlight] = useState<{ from: number; to: number } | null>(null);
+	const [chipMenu, setChipMenu] = useState<{ token: ComposerToken; x: number; y: number } | null>(null);
+	const { t } = useComposerT();
 	const isBlocked = !model?.id;
 	const enterBehavior = useEnterBehavior();
 	const handleRemoveImage = useCallback((index: number) => {
@@ -321,10 +357,6 @@ export function ChatInput({
 			document.removeEventListener("keydown", onKeyDown, true);
 		};
 	}, [showPlusMenu]);
-	// 输入框长高必须和文本同一次绘制完成；放到 useEffect 会先画旧高度、再跳一帧。
-	useComposerLayoutEffect(() => {
-		autoSize();
-	}, [text]);
 
 	// 补全光标处的 token，而不是只看草稿的第一个字符
 	const commandToken = slashCommandToken(text, commandCaret);
@@ -339,6 +371,35 @@ export function ChatInput({
 	const mentionMode = mention !== null;
 	const mentionQuery = mention?.query ?? null;
 	const files = useWorkspaceFiles(cwd ?? "", mentionMode);
+
+	// ---------- 外部托盘 Git 摘要 + 伪内联胶囊解析 ----------
+	const gitSummary = useGitSummary(cwd, gitRefreshKey);
+	// 工作区已知路径（候选清单打开过才有）：文件为相对路径、目录带尾斜杠
+	const knownPaths = useMemo(() => {
+		if (files.status !== "ready" || !files.candidates.length) return undefined;
+		const set = new Set<string>();
+		for (const candidate of files.candidates) set.add(candidate.dir ? `${candidate.path}/` : candidate.path);
+		return set;
+	}, [files.candidates, files.status]);
+	const commandTokenInfos = useMemo(() => (commands ?? []).map((c) => ({ name: c.name, kind: c.kind })), [commands]);
+	const gitIsRepo = gitSummary?.isRepo === true;
+	/** 只在正文仍与记录一致时保留纯文本区间（避免切会话/大改后错位误伤） */
+	const validPlainRanges = useMemo(() => cleanPlainRanges(plainRanges, text), [plainRanges, text]);
+	const tokens = useMemo(
+		() => findComposerTokens(text, { knownPaths, isGitRepo: gitIsRepo, commands: commandTokenInfos, plainRanges: validPlainRanges }),
+		[text, knownPaths, gitIsRepo, commandTokenInfos, validPlainRanges],
+	);
+	/**
+	 * 光标所在逻辑行及之前的 token 按原文等宽高亮（不折叠），只有更靠后行的 token 才折叠成胶囊，
+	 * 保证输入中折行与光标 x/y 始终和 textarea 对齐；未聚焦时全部折叠。
+	 */
+	const expandedFrom = useMemo(() => expandedTokenStarts(text, tokens, caret), [text, tokens, caret]);
+	const selectionActive = caret.focused && caret.start !== caret.end;
+	// IME 组字、有选区时退回原生 textarea 显示（选区/组字由浏览器原生绘制）；没有任何 token 时也无需镜像层
+	const mirrorActive = !composing && !selectionActive && tokens.length > 0;
+	const activePastedRange = pastedRange && text.slice(pastedRange.from, pastedRange.to) === pastedRange.text ? pastedRange : null;
+	const activeHighlight = activePastedRange && pastedHighlight ? pastedHighlight : null;
+	const chipMenuToken = chipMenu?.token ?? null;
 	// 只在候选清单或查询变了时重算：光标移动、其它状态变化引起的重渲染不该每次扫一遍全量清单
 	const suggestions = useMemo(
 		() => (mentionQuery === null ? [] : suggestPaths(files.candidates, mentionQuery)),
@@ -400,6 +461,7 @@ export function ChatInput({
 				ta.focus();
 				ta.setSelectionRange(start, start);
 			}
+			setCaret({ start, end: start, focused: true });
 		});
 	};
 	// 命令菜单滚动：.popover 的 overflow:hidden 会压掉 overflow-y-auto（unlayered CSS 优先），
@@ -425,6 +487,7 @@ export function ChatInput({
 			autoSize();
 			taRef.current?.focus();
 			taRef.current?.setSelectionRange(caret, caret);
+			setCaret({ start: caret, end: caret, focused: true });
 		});
 	};
 
@@ -501,10 +564,25 @@ export function ChatInput({
 	// 每次量高度都要强制浏览器重排一次。按键时 onChange 和下面的 effect 会先后各调一次，
 	// 文字和宽度都没变就不必再量。
 	const sizedFor = useRef({ value: "", width: -1 });
-	const autoSize = (force = false) => {
+	/** 镜像层与 textarea 同步宽度（滚动条出现时 clientWidth 会变窄）与滚动位置 */
+	const syncMirror = useCallback(() => {
+		const ta = taRef.current;
+		const mirror = mirrorRef.current;
+		if (!ta || !mirror) return;
+		if (ta.clientWidth > 0) mirror.style.width = `${ta.clientWidth}px`;
+		// 光标行之后的折叠胶囊可能让镜像内容比 textarea 短；补底部占位，避免滚动位置被 clamp 导致错位
+		mirror.style.paddingBottom = "0px";
+		const shortfall = ta.scrollHeight - mirror.scrollHeight;
+		mirror.style.paddingBottom = shortfall > 0 ? `${shortfall}px` : "0px";
+		mirror.scrollTop = ta.scrollTop;
+	}, []);
+	const autoSize = useCallback((force = false) => {
 		const ta = taRef.current;
 		if (!ta) return;
-		if (!force && sizedFor.current.value === ta.value && sizedFor.current.width === ta.clientWidth) return;
+		if (!force && sizedFor.current.value === ta.value && sizedFor.current.width === ta.clientWidth) {
+			syncMirror();
+			return;
+		}
 		if (!ta.value) {
 			ta.style.height = "";
 		} else {
@@ -512,15 +590,85 @@ export function ChatInput({
 			ta.style.height = `${Math.min(ta.scrollHeight, 336)}px`;
 		}
 		sizedFor.current = { value: ta.value, width: ta.clientWidth };
-	};
+		syncMirror();
+	}, [syncMirror]);
+	// 输入框长高必须和文本同一次绘制完成；放到 useEffect 会先画旧高度、再跳一帧。
+	// 镜像层挂载/卸载时也要同步宽度与滚动位置。
+	useComposerLayoutEffect(() => {
+		autoSize();
+	}, [text, mirrorActive, autoSize]);
 	useEffect(() => {
 		const resize = () => autoSize(true);
 		window.addEventListener("resize", resize);
 		return () => window.removeEventListener("resize", resize);
-	}, []);
+	}, [autoSize]);
 	useEffect(() => {
 		autoSize();
-	}, [adopted, text]);
+	}, [adopted, text, autoSize]);
+
+	// ---------- 伪内联胶囊：光标跟踪 / 粘贴气泡生命周期 / 菜单关闭 ----------
+	useEffect(() => {
+		ghRepoRef.current = undefined;
+	}, [cwd]);
+
+	useEffect(() => {
+		if (!pastedRange) return;
+		const toastTimer = window.setTimeout(() => setPastedRange(null), 6000);
+		const highlightTimer = window.setTimeout(() => setPastedHighlight(null), 4000);
+		return () => {
+			window.clearTimeout(toastTimer);
+			window.clearTimeout(highlightTimer);
+		};
+	}, [pastedRange]);
+
+	useEffect(() => {
+		if (pastedRange && text.slice(pastedRange.from, pastedRange.to) !== pastedRange.text) {
+			setPastedRange(null);
+			setPastedHighlight(null);
+		}
+	}, [text, pastedRange]);
+
+	useEffect(() => {
+		if (!activePastedRange) return;
+		const onDown = (event: MouseEvent) => {
+			const target = event.target as Node | null;
+			if (pasteToastRef.current?.contains(target)) return;
+			if (taRef.current === target) return;
+			setPastedRange(null);
+			setPastedHighlight(null);
+		};
+		document.addEventListener("mousedown", onDown);
+		return () => document.removeEventListener("mousedown", onDown);
+	}, [activePastedRange]);
+
+	useEffect(() => {
+		if (!chipMenu) return;
+		const onDown = (event: MouseEvent) => {
+			const target = event.target as Node | null;
+			if (chipMenuRef.current?.contains(target)) return;
+			setChipMenu(null);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape" && !event.isComposing) {
+				event.preventDefault();
+				event.stopPropagation();
+				setChipMenu(null);
+				taRef.current?.focus();
+			}
+		};
+		document.addEventListener("mousedown", onDown);
+		document.addEventListener("keydown", onKey, true);
+		return () => {
+			document.removeEventListener("mousedown", onDown);
+			document.removeEventListener("keydown", onKey, true);
+		};
+	}, [chipMenu]);
+
+	useEffect(() => {
+		if (!chipMenu) return;
+		const stillThere = tokens.some((token) => token.kind === chipMenu.token.kind && token.from === chipMenu.token.from && token.to === chipMenu.token.to);
+		if (!stillThere) setChipMenu(null);
+	}, [tokens, chipMenu]);
 
 	const doSend = (override?: "steer" | "followUp", forcedText?: string) => {
 		if (disabled || isBlocked || sendingRef.current || stoppingRef.current || pendingSend || uploadBusy) return;
@@ -615,7 +763,7 @@ export function ChatInput({
 		if (!restoreTick) return;
 		autoSize();
 		taRef.current?.focus();
-	}, [restoreTick]);
+	}, [restoreTick, autoSize]);
 	const stopAndRestore = async () => {
 		if (stoppingRef.current) return;
 		stoppingRef.current = true;
@@ -806,6 +954,217 @@ export function ChatInput({
 		};
 	}, []);
 
+	// ---------- 伪内联胶囊交互：原文高亮/折叠、点击菜单、粘贴链接气泡 ----------
+	const updateCaret = (ta: HTMLTextAreaElement, focused?: boolean) => {
+		const start = ta.selectionStart;
+		const end = ta.selectionEnd;
+		setCaret((prev) => {
+			const nextFocused = focused ?? prev.focused;
+			return prev.start === start && prev.end === end && prev.focused === nextFocused ? prev : { start, end, focused: nextFocused };
+		});
+	};
+
+	/** 把某个 token 区间转为纯文本（解除胶囊态，直到内容改动破坏该区间） */
+	const convertTokenToPlain = (token: ComposerToken) => {
+		setPlainRanges((prev) => (prev.some((range) => range.from === token.from && range.to === token.to) ? prev : [...prev, { from: token.from, to: token.to, text: token.text }]));
+		setChipMenu(null);
+		setCommandCaret(token.to);
+		requestAnimationFrame(() => {
+			const el = taRef.current;
+			if (!el) return;
+			el.focus();
+			el.setSelectionRange(token.to, token.to);
+			setCaret({ start: token.to, end: token.to, focused: true });
+		});
+	};
+
+	/** 从正文整体移除一个 token（命令胶囊 ✕ / 菜单「移除」） */
+	const removeTokenFromText = (token: ComposerToken) => {
+		const previous = draftRef.current.text;
+		if (previous.slice(token.from, token.to) !== token.text) return;
+		const next = previous.slice(0, token.from) + previous.slice(token.to);
+		setPlainRanges((ranges) => rebasePlainRanges(cleanPlainRanges(ranges, previous), previous, next));
+		setPastedRange(null);
+		setPastedHighlight(null);
+		setChipMenu(null);
+		setText(next);
+		setCommandCaret(token.from);
+		setCaret({ start: token.from, end: token.from, focused: true });
+		requestAnimationFrame(() => {
+			const el = taRef.current;
+			if (!el) return;
+			el.focus();
+			el.setSelectionRange(token.from, token.from);
+			autoSize();
+		});
+	};
+
+	/** 粘贴气泡「粘贴为文本」/ Ctrl+Shift+V：把刚粘贴的链接区间转为纯文本 */
+	const convertPastedToPlain = () => {
+		const range = activePastedRange;
+		if (!range) return;
+		setPlainRanges((prev) => (prev.some((r) => r.from === range.from && r.to === range.to) ? prev : [...prev, { from: range.from, to: range.to, text: range.text }]));
+		setPastedRange(null);
+		setPastedHighlight(null);
+		requestAnimationFrame(() => taRef.current?.focus());
+	};
+
+	const openChipMenu = (token: ComposerToken, anchor: HTMLElement) => {
+		const rect = typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect() : { left: 8, bottom: 8, top: 8 };
+		const menuWidth = 196;
+		const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1024;
+		const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 768;
+		const x = Math.max(8, Math.min(rect.left, Math.max(8, viewportWidth - menuWidth - 8)));
+		const below = rect.bottom + 6;
+		const y = below + 160 > viewportHeight && rect.top > 170 ? rect.top - 160 - 6 : below;
+		setPlusOpen(false);
+		setMention(null);
+		setChipMenu({ token, x, y });
+	};
+
+	/** GitHub 短引用：有 repo 就直接打开 issue；拿不到当前仓库身份就退回菜单（复制 / 转纯文本） */
+	const openGhRef = async (token: GitHubRefToken, anchor: HTMLElement) => {
+		let repo: string | null = token.owner && token.repo ? `${token.owner}/${token.repo}` : null;
+		if (!repo && cwd && !isNoWorkspaceSentinel(cwd)) {
+			if (ghRepoRef.current === undefined) {
+				ghRepoRef.current = null;
+				try {
+					const response = await fetch(`/api/github?cwd=${encodeURIComponent(cwd)}`);
+					const json = (await response.json().catch(() => null)) as { data?: { identity?: { repo?: unknown } | null } | null } | null;
+					const candidate = json?.data?.identity?.repo;
+					ghRepoRef.current = typeof candidate === "string" && candidate ? candidate : null;
+				} catch {
+					ghRepoRef.current = null;
+				}
+			}
+			repo = ghRepoRef.current ?? null;
+		}
+		if (repo) {
+			window.open(`https://github.com/${repo}/issues/${token.number}`, "_blank", "noopener");
+			setChipMenu(null);
+			return;
+		}
+		openChipMenu(token, anchor);
+	};
+
+	const handleChipClick = (token: ComposerToken, anchor: HTMLElement) => {
+		if (token.kind === "gh-ref") {
+			void openGhRef(token, anchor);
+			return;
+		}
+		openChipMenu(token, anchor);
+	};
+
+	/**
+	 * 在光标/选区（或指定区间）插入纯文本并记为 plainRange：
+	 * 用于 Ctrl+Shift+V 显式纯文本粘贴——即使剪贴板内容是一条 URL，也保持纯文本、不转成链接胶囊。
+	 */
+	const insertPlainTextAtSelection = (clip: string, at?: { start: number; end: number }) => {
+		if (!clip) return;
+		const ta = taRef.current;
+		const current = draftRef.current.text;
+		const rawStart = at ? at.start : (ta?.selectionStart ?? current.length);
+		const rawEnd = at ? at.end : (ta?.selectionEnd ?? current.length);
+		const from = Math.max(0, Math.min(rawStart, current.length));
+		const to = Math.max(from, Math.min(rawEnd, current.length));
+		const next = current.slice(0, from) + clip + current.slice(to);
+		const nextCaret = from + clip.length;
+		setPlainRanges((ranges) => [
+			...rebasePlainRanges(cleanPlainRanges(ranges, current), current, next),
+			{ from, to: nextCaret, text: clip },
+		]);
+		setPastedRange(null);
+		setPastedHighlight(null);
+		setChipMenu(null);
+		setText(next);
+		setMention(null);
+		setCmdDismissed(true);
+		setCommandCaret(nextCaret);
+		setPlusOpen(false);
+		setCaret({ start: nextCaret, end: nextCaret, focused: true });
+		requestAnimationFrame(() => {
+			const el = taRef.current;
+			if (el) {
+				el.focus();
+				el.setSelectionRange(nextCaret, nextCaret);
+			}
+			autoSize();
+		});
+	};
+
+	/**
+	 * 粘贴：剪贴板恰好是一条 URL（或纯链接 <a href> HTML）时转为链接胶囊并弹气泡；
+	 * 代码块内走原生粘贴；Ctrl+Shift+V 显式纯文本粘贴（含异步剪贴板不可用时的原生回退）一律按纯文本插入。
+	 */
+	const handlePasteLink = (e: React.ClipboardEvent<HTMLTextAreaElement>): boolean => {
+		const clipboard = e.clipboardData;
+		const read = (type: string) => (clipboard && typeof clipboard.getData === "function" ? clipboard.getData(type) ?? "" : "");
+		if (plainPastePendingRef.current) {
+			plainPastePendingRef.current = false;
+			const plain = read("text/plain");
+			if (!plain) return false;
+			e.preventDefault();
+			insertPlainTextAtSelection(plain);
+			return true;
+		}
+		const url = extractLinkFromClipboard(read("text/plain"), read("text/html"));
+		if (!url) return false;
+		const ta = e.currentTarget;
+		const value = ta.value;
+		const start = ta.selectionStart ?? value.length;
+		const end = ta.selectionEnd ?? value.length;
+		if (isInsideFencedCode(value, start)) return false;
+		e.preventDefault();
+		const before = value.slice(0, start);
+		const after = value.slice(end);
+		const prefix = before && !/[\s\n]$/.test(before) ? " " : "";
+		const suffix = after && !/^[\s\n]/.test(after) && !/^[，。！？,.!?;:)\]}]/.test(after) ? " " : "";
+		const next = before + prefix + url + suffix + after;
+		const urlFrom = start + prefix.length;
+		const urlTo = urlFrom + url.length;
+		const nextCaret = start + prefix.length + url.length + suffix.length;
+		// 普通粘贴插入的是链接：旧纯文本区间若与插入点重叠直接丢弃，不能把新链接吞成纯文本
+		setPlainRanges((ranges) => rebaseRanges(cleanPlainRanges(ranges, value), value, next));
+		setText(next);
+		setMention(null);
+		setCmdDismissed(true);
+		setCommandCaret(nextCaret);
+		setPlusOpen(false);
+		setPastedRange({ from: urlFrom, to: urlTo, text: url });
+		setPastedHighlight({ from: urlFrom, to: urlTo });
+		setCaret({ start: nextCaret, end: nextCaret, focused: true });
+		requestAnimationFrame(() => {
+			const el = taRef.current;
+			if (el) {
+				el.focus();
+				el.setSelectionRange(nextCaret, nextCaret);
+			}
+			autoSize();
+		});
+		return true;
+	};
+
+	const editorTextStyle = {
+		fontSize: "var(--piweb-chat-font-size, var(--dsh-content-font-size))",
+		lineHeight: 1.55,
+		padding: 0,
+		border: 0,
+		margin: 0,
+		background: "transparent",
+		letterSpacing: "normal",
+		fontFamily: "inherit",
+		tabSize: 4,
+	} as const;
+	// 运行中（未禁用、未阻塞、未采纳参数命令）：按 Enter 行为切 placeholder
+	const streamingPlaceholder = isStreaming && !disabled && !isBlocked
+		? (enterBehavior === "steer" ? t.composerSendSteerNow : t.composerSendQueueNow)
+		: null;
+	const placeholder = adopted
+		? (adopted.argumentHint ?? t.inputPlaceholder)
+		: !disabled && isBlocked
+			? t.blockedComposer
+			: (streamingPlaceholder ?? t.inputPlaceholder);
+
 	const hasDraft = adopted !== null || text.trim().length > 0 || images.length > 0 || uploads.length > 0 || references.length > 0;
 
 	return (
@@ -981,6 +1340,7 @@ export function ChatInput({
 
 			</div>}
 
+			<div className="relative w-full">
 			{/* 卡片（Iconsax .isx-composer：24px 圆角 + 聚焦高对比描边 + 底部流光短横条 + 运行中环绕虹彩流光轨道）—— 拖放由 document 级监听统一接管 */}
 			<div className="isx-composer relative w-full" data-streaming={isStreaming ? "true" : undefined}>
 				{topSlot}
@@ -1047,42 +1407,108 @@ export function ChatInput({
 							<span className="min-w-0 truncate">{adopted.name}</span>
 						</button>
 					)}
-					<textarea
-						ref={taRef}
-						value={text}
-						disabled={disabled || isBlocked || sendBusy}
-						rows={1}
-						placeholder={adopted ? (adopted.argumentHint ?? t.inputPlaceholder) : !disabled && isBlocked ? t.blockedComposer : t.inputPlaceholder}
-						suppressHydrationWarning
-						className={adopted && (text.includes("\n") || text.length > 36) ? "min-w-0 basis-full w-full resize-none" : "min-w-[140px] flex-1 resize-none"}
-						style={{ fontSize: "var(--piweb-chat-font-size, var(--dsh-content-font-size))", lineHeight: 1.55 }}
-						onChange={(e) => {
-							const value = e.target.value;
-							if (plusOpen) setPlusOpen(false);
-							if (branchOpen) setBranchOpen(false);
-							setText(value);
-							setCommandCaret(e.target.selectionStart);
-							setCmdDismissed(false);
-							setCmdIdx(0);
-							syncMention(value, e.target.selectionStart);
-							autoSize();
-						}}
-						onSelect={(e) => {
-							// 选中了一段文字时不弹：那时 Enter / Tab 应该照常工作
-							const ta = e.target as HTMLTextAreaElement;
-							const caret = ta.selectionStart === ta.selectionEnd ? ta.selectionStart : null;
-							setCommandCaret(caret);
-							if (slashCommandToken(ta.value, caret)?.start !== commandToken?.start) setCmdDismissed(false);
-							syncMention(ta.value, caret);
-						}}
-						onPaste={(e) => {
-							const files = Array.from(e.clipboardData.files);
-							if (files.length) {
-								e.preventDefault();
-								pickFiles(e.clipboardData.files);
-							}
-						}}
-						onKeyDown={(e) => {
+					<div
+						className={
+							adopted && (text.includes("\n") || text.length > 36)
+								? "pw-composer-editor relative min-w-0 basis-full w-full"
+								: "pw-composer-editor relative min-w-[140px] flex-1"
+						}
+					>
+						<textarea
+							ref={taRef}
+							value={text}
+							disabled={disabled || isBlocked || sendBusy}
+							rows={1}
+							placeholder={placeholder}
+							suppressHydrationWarning
+							data-mirror={mirrorActive ? "true" : undefined}
+							className="pw-composer-textarea"
+							style={{ ...editorTextStyle, caretColor: "var(--dsw-label-primary)" }}
+							onChange={(e) => {
+								const value = e.target.value;
+								const previous = draftRef.current.text;
+								if (plusOpen) setPlusOpen(false);
+								if (branchOpen) setBranchOpen(false);
+								setPlainRanges((ranges) => rebasePlainRanges(cleanPlainRanges(ranges, previous), previous, value));
+								setPastedHighlight(null);
+								setText(value);
+								setCommandCaret(e.target.selectionStart);
+								setCmdDismissed(false);
+								setCmdIdx(0);
+								syncMention(value, e.target.selectionStart);
+								updateCaret(e.target, true);
+								autoSize();
+							}}
+							onSelect={(e) => {
+								// 选中了一段文字时不弹：那时 Enter / Tab 应该照常工作
+								const ta = e.target as HTMLTextAreaElement;
+								const caretAt = ta.selectionStart === ta.selectionEnd ? ta.selectionStart : null;
+								setCommandCaret(caretAt);
+								if (slashCommandToken(ta.value, caretAt)?.start !== commandToken?.start) setCmdDismissed(false);
+								syncMention(ta.value, caretAt);
+								updateCaret(ta);
+							}}
+							onFocus={(e) => updateCaret(e.currentTarget, true)}
+							onBlur={(e) => updateCaret(e.currentTarget, false)}
+							onKeyUp={(e) => updateCaret(e.currentTarget)}
+							onClick={(e) => updateCaret(e.currentTarget)}
+							onScroll={(e) => {
+								const mirror = mirrorRef.current;
+								if (mirror) mirror.scrollTop = e.currentTarget.scrollTop;
+							}}
+							onCompositionStart={() => setComposing(true)}
+							onCompositionEnd={(e) => {
+								setComposing(false);
+								updateCaret(e.currentTarget, true);
+							}}
+							onPaste={(e) => {
+								const files = Array.from(e.clipboardData?.files ?? []);
+								if (files.length) {
+									plainPastePendingRef.current = false;
+									e.preventDefault();
+									pickFiles(e.clipboardData.files);
+									return;
+								}
+								handlePasteLink(e);
+							}}
+							onKeyDown={(e) => {
+								// Ctrl/⌘+Shift+V：刚粘贴的链接转纯文本；否则异步剪贴板按纯文本插入（不可用时不拦截原生行为，由 onPaste 回退为纯文本）
+								if (e.shiftKey && (e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "V") && !e.nativeEvent.isComposing) {
+									if (activePastedRange) {
+										e.preventDefault();
+										convertPastedToPlain();
+										return;
+									}
+									const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+									if (clipboard && typeof clipboard.readText === "function") {
+										e.preventDefault();
+										const start = e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+										const end = e.currentTarget.selectionEnd ?? e.currentTarget.value.length;
+										void clipboard.readText().then((clip) => {
+											if (!clip || !mountedRef.current) return;
+											insertPlainTextAtSelection(clip, { start, end });
+										}).catch(() => {});
+										return;
+									}
+									plainPastePendingRef.current = true;
+									window.setTimeout(() => { plainPastePendingRef.current = false; }, 400);
+								}
+								// 粘贴气泡：继续输入非光标移动按键 / Esc 时消失
+								if (activePastedRange && !e.nativeEvent.isComposing) {
+									if (e.key === "Escape") {
+										e.preventDefault();
+										setPastedRange(null);
+										setPastedHighlight(null);
+										return;
+									}
+									const navigationKey = e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Home" || e.key === "End" || e.key === "PageUp" || e.key === "PageDown" || e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta" || e.key === "Tab";
+									const copyShortcut = (e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C" || e.key === "a" || e.key === "A");
+									if (!navigationKey && !copyShortcut) {
+										setPastedRange(null);
+										setPastedHighlight(null);
+									}
+								}
+							// 退格保持浏览器原生逐字删除：光标所在行的 token 已按原文等宽渲染，不会出现“整段消失”
 							if (showPlusMenu && e.key === "Escape" && !e.nativeEvent.isComposing) {
 								e.preventDefault();
 								setPlusOpen(false);
@@ -1170,10 +1596,23 @@ export function ChatInput({
 								doSend(isStreaming && alt ? (otherBehavior(enterBehavior) === "steer" ? "steer" : "followUp") : undefined);
 							}
 						}}
-					/>
+						/>
+						{mirrorActive && (
+							<MirrorOverlay
+								text={text}
+								tokens={tokens}
+								expandedFrom={expandedFrom}
+								highlightRange={activeHighlight}
+								fontStyle={editorTextStyle}
+								mirrorRef={mirrorRef}
+								onChipClick={handleChipClick}
+								onCommandRemove={removeTokenFromText}
+							/>
+						)}
+					</div>
 				</div>
 
-				{/* 模型控制条常驻输入框；左侧 ＋ 提供附件上传与快捷触发。 */}
+				{/* 卡片底部工具行：左 ＋（附件 / 文件夹）；右 模型选择 + 停止 / 发送。BranchSelector 与 ContextMeter 已移到卡片下方外部托盘。 */}
 				<div
 					className="flex items-center gap-2"
 					style={{
@@ -1268,14 +1707,6 @@ export function ChatInput({
 							</div>
 						)}
 					</div>
-					<BranchSelector
-						cwd={cwd}
-						disabled={disabled}
-						refreshKey={gitRefreshKey}
-						open={branchOpen}
-						onOpenChange={handleBranchOpenChange}
-						onBranchChanged={onBranchChanged}
-					/>
 					<div className="flex-1" />
 
 					{/* 模型芯片（右组，dsh 分组菜单；/model 命令可受控打开） */}
@@ -1294,17 +1725,6 @@ export function ChatInput({
 						onOpenChange={setModelOpen}
 					/>
 					</div>
-
-					{/* 上下文圆环 */}
-					{contextVisible && (
-						<ContextMeter
-							percent={contextPercent}
-							tokens={contextTokens}
-							contextWindow={contextWindow}
-							model={model}
-							source={contextSource}
-						/>
-					)}
 
 					{/* 停止 / 发送圆钮：运行中没草稿 → 停止；运行中有草稿 → 幽灵停止钮 + 发送（发送即按设置插话 / 排队） */}
 					{isStreaming && !hasDraft ? (
@@ -1346,6 +1766,33 @@ export function ChatInput({
 					)}
 				</div>
 			</div>
+				{activePastedRange && (
+					<div ref={pasteToastRef} className="pw-paste-toast absolute bottom-full left-4 z-40 mb-2" data-testid="paste-link-toast" role="status">
+						<span>{t.chipPastedLink}</span>
+						<button type="button" className="pw-paste-toast-btn" onClick={convertPastedToPlain}>
+							<span>{t.chipPasteAsText}</span>
+							<span className="pw-paste-toast-kbd">Ctrl+Shift+V</span>
+						</button>
+					</div>
+				)}
+			</div>
+
+			<ComposerTray
+				cwd={cwd}
+				disabled={disabled}
+				branchOpen={branchOpen}
+				onBranchOpenChange={handleBranchOpenChange}
+				onBranchChanged={onBranchChanged}
+				gitRefreshKey={gitRefreshKey}
+				gitSummary={gitSummary}
+				stats={stats}
+				contextVisible={contextVisible}
+				contextPercent={contextPercent}
+				contextTokens={contextTokens}
+				contextWindow={contextWindow}
+				model={model}
+				contextSource={contextSource}
+			/>
 
 			{/* 全窗口拖放遮罩（dsh：拖文件悬停时高亮，松开即添加） */}
 			{dragActive && (
@@ -1374,6 +1821,105 @@ export function ChatInput({
 						</div>
 					</div>
 				</div>
+			)}
+			{chipMenu && chipMenuToken && typeof document !== "undefined" && createPortal(
+				<div
+					ref={chipMenuRef}
+					className="pw-chip-menu"
+					data-testid="chip-menu"
+					role="menu"
+					style={{ left: chipMenu.x, top: chipMenu.y }}
+					onMouseDown={(e) => e.preventDefault()}
+				>
+					{chipMenuToken.kind === "link" && (
+						<button
+							type="button"
+							role="menuitem"
+							className="pw-chip-menu-item"
+							onClick={() => {
+								if (chipMenuToken.kind === "link") window.open(chipMenuToken.url, "_blank", "noopener,noreferrer");
+								setChipMenu(null);
+							}}
+						>
+							{t.chipOpenInBrowser}
+						</button>
+					)}
+					{chipMenuToken.kind === "gh-ref" && chipMenuToken.owner && chipMenuToken.repo && (
+						<button
+							type="button"
+							role="menuitem"
+							className="pw-chip-menu-item"
+							onClick={() => {
+								if (chipMenuToken.kind === "gh-ref" && chipMenuToken.owner && chipMenuToken.repo) {
+									window.open(`https://github.com/${chipMenuToken.owner}/${chipMenuToken.repo}/issues/${chipMenuToken.number}`, "_blank", "noopener");
+								}
+								setChipMenu(null);
+							}}
+						>
+							{t.chipOpenInBrowser}
+						</button>
+					)}
+					{chipMenuToken.kind === "mention-file" || chipMenuToken.kind === "mention-folder" || chipMenuToken.kind === "mention-image" ? (
+						<>
+							{(chipMenuToken.kind === "mention-file" || chipMenuToken.kind === "mention-image") && onOpenWorkspaceFile ? (
+								knownPaths && !knownPaths.has(chipMenuToken.path) ? (
+									<button
+										type="button"
+										role="menuitem"
+										className="pw-chip-menu-item"
+										disabled
+										title={t.chipFileMissing}
+									>
+										{t.chipFileMissing}
+									</button>
+								) : (
+									<button
+										type="button"
+										role="menuitem"
+										className="pw-chip-menu-item"
+										onClick={() => {
+											if (chipMenuToken.kind === "mention-file" || chipMenuToken.kind === "mention-image") onOpenWorkspaceFile(chipMenuToken.path);
+											setChipMenu(null);
+										}}
+									>
+										{t.chipOpenFile}
+									</button>
+								)
+							) : null}
+							<button
+								type="button"
+								role="menuitem"
+								className="pw-chip-menu-item"
+								onClick={() => {
+									if (chipMenuToken.kind === "mention-file" || chipMenuToken.kind === "mention-folder" || chipMenuToken.kind === "mention-image") void copyText(chipMenuToken.path);
+									setChipMenu(null);
+								}}
+							>
+								{t.chipCopyPath}
+							</button>
+						</>
+					) : (
+						<button
+							type="button"
+							role="menuitem"
+							className="pw-chip-menu-item"
+							onClick={() => {
+								void copyText(chipMenuToken.kind === "link" ? chipMenuToken.url : chipMenuToken.text);
+								setChipMenu(null);
+							}}
+						>
+							{chipMenuToken.kind === "link" ? t.chipCopyLink : t.chipCopyText}
+						</button>
+					)}
+					<div className="pw-chip-menu-sep" />
+					<button type="button" role="menuitem" className="pw-chip-menu-item" onClick={() => convertTokenToPlain(chipMenuToken)}>
+						{t.chipConvertToText}
+					</button>
+					<button type="button" role="menuitem" className="pw-chip-menu-item" data-danger="true" onClick={() => removeTokenFromText(chipMenuToken)}>
+						{t.chipRemove}
+					</button>
+				</div>,
+				document.body,
 			)}
 			{folderPickerOpen && typeof document !== "undefined" && createPortal(
 				<DirectoryPicker

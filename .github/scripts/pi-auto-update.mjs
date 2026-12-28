@@ -16,6 +16,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PI_PACKAGE, piRuntimeSpecs, verifyPiRuntimePins } from "../../scripts/runtime/pi-packages.mjs";
 import { exactRegistryVersion, OFFICIAL_REGISTRY_ARGS } from "../../scripts/update-environment.mjs";
+import { isMainModule } from "../../scripts/entrypoint.mjs";
+import { npmCommand } from "../../scripts/npm-command.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PATCH_THRESHOLD = 2;
@@ -45,9 +47,23 @@ export function decide(current, latest) {
 	return { update: false, reason: `patch behind by ${behind} (< ${PATCH_THRESHOLD}); waiting` };
 }
 
+/**
+ * 解析实际要执行的命令。Windows 上 npm 是 `npm.cmd` shim，直接 spawnSync("npm") 会 ENOENT，
+ * 而 shell:true 既有注入风险又会破坏含空格路径；统一交给 npmCommand 用 node 直接跑 npm-cli.js。
+ * 非 npm 命令原样透传。
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {{ command: string, args: string[] }}
+ */
+export function resolveCommand(cmd, args, env = process.env) {
+	return cmd === "npm" ? npmCommand(args, env) : { command: cmd, args };
+}
+
 /** @param {string} cmd @param {string[]} args @param {{ capture?: boolean }} [options] */
-function run(cmd, args, { capture = false } = {}) {
-	const result = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit" });
+export function run(cmd, args, { capture = false } = {}) {
+	const invocation = resolveCommand(cmd, args);
+	const result = spawnSync(invocation.command, invocation.args, { cwd: ROOT, encoding: "utf8", stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit" });
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(`${cmd} ${args.join(" ")} exited with ${result.status}`);
 	return capture ? result.stdout : "";
@@ -153,11 +169,13 @@ function apply(target) {
 	output({ previous: before, pi: version, piweb });
 }
 
-const [command, arg] = process.argv.slice(2);
-if (command === "check") check();
-else if (command === "apply") apply(arg);
-else if (command === "decide") output(Object.fromEntries(Object.entries(decide(process.argv[3], process.argv[4])).map(([k, v]) => [k, String(v)])));
-else {
-	console.error("Usage: pi-auto-update.mjs check | apply <version> | decide <current> <latest>");
-	process.exit(2);
+if (isMainModule(import.meta.url)) {
+	const [command, arg] = process.argv.slice(2);
+	if (command === "check") check();
+	else if (command === "apply") apply(arg);
+	else if (command === "decide") output(Object.fromEntries(Object.entries(decide(process.argv[3], process.argv[4])).map(([k, v]) => [k, String(v)])));
+	else {
+		console.error("Usage: pi-auto-update.mjs check | apply <version> | decide <current> <latest>");
+		process.exit(2);
+	}
 }

@@ -98,8 +98,8 @@ describe("Hero workspace menu stays within its visible area", () => {
 		expect(within(list()).getByRole("button", { name: "workspace-79" }).title).toBe("/projects/workspace-79");
 	});
 
-	it("supports creating a workspace via modal, searching workspaces, and working without a folder", async () => {
-		mocks.createWorkspace.mockResolvedValue("/projects/new-workspace");
+	it("supports picking a workspace directly with the native picker, searching workspaces, and working without a folder", async () => {
+		mocks.addWorkspace.mockResolvedValue("/projects/new-workspace");
 		render(<AppShell />);
 		open();
 
@@ -114,19 +114,14 @@ describe("Hero workspace menu stays within its visible area", () => {
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
 		expect(trigger().textContent).toContain("不在文件夹中工作");
 
-		// Clicking "添加工作区" opens the CreateWorkspaceModal
+		// Clicking "添加工作区" opens the native folder picker directly (no name form modal)
 		open();
 		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
-		const modal = await screen.findByTestId("create-workspace-modal");
-		expect(modal).toBeTruthy();
-
-		// Creating a folderless named workspace calls createWorkspace({ name })
-		fireEvent.change(within(modal).getByPlaceholderText("工作区名称"), { target: { value: "独立对话区" } });
-		fireEvent.click(within(modal).getByTestId("create-workspace-submit"));
-		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith({ name: "独立对话区" }));
-		await waitFor(() => expect(trigger().textContent).toContain("new-workspace"));
+		await waitFor(() => expect(mocks.addWorkspace).toHaveBeenCalledTimes(1));
+		expect(mocks.createWorkspace).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("create-workspace-modal")).toBeNull();
+		await waitFor(() => expect(trigger().textContent).toContain("new-workspace"));
 
 		// Escape and outside click still close the Hero workspace menu
 		open();
@@ -136,6 +131,18 @@ describe("Hero workspace menu stays within its visible area", () => {
 		open();
 		fireEvent.mouseDown(document.body);
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
+	});
+
+	it("keeps the Hero selection unchanged when the native picker is canceled", async () => {
+		mocks.addWorkspace.mockResolvedValue(null);
+		render(<AppShell />);
+		open();
+		const before = trigger().textContent;
+		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
+		await waitFor(() => expect(mocks.addWorkspace).toHaveBeenCalledTimes(1));
+		expect(trigger().textContent).toBe(before);
+		expect(screen.queryByTestId("create-workspace-modal")).toBeNull();
+		expect(mocks.createWorkspace).not.toHaveBeenCalled();
 	});
 
 	it("keeps the add and no-folder actions available with no registered workspaces", () => {

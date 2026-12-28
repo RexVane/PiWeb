@@ -13,7 +13,9 @@ import { recycleFixture } from "./fixtures/recycle";
 
 describe("install-build staging layout", () => {
 	it("resolves Next from the hoisted dependency of a scoped global installation", async () => {
-		const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-hoisted-next-"));
+		// macOS 的 os.tmpdir() 是 /var/folders/...（指向 /private/var/folders/... 的符号链接）：
+		// require.resolve 返回的是规范化后的真实路径，临时根也先规范化，才能继续对确切文件做 toBe 断言。
+		const prefix = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "piweb-hoisted-next-")));
 		try {
 			const root = path.join(prefix, "node_modules", "@rexvane", "piweb");
 			const nextRoot = path.join(prefix, "node_modules", "next");

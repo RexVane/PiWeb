@@ -77,7 +77,7 @@ describe("SessionSidebar missing workspaces", () => {
 		expect(aliveBtn.style.opacity).toBe("");
 		expect(aliveRow.querySelector('[title="在此工作区新会话"]')).not.toBeNull();
 
-		const ungroupedBtn = screen.getByRole("button", { name: "未分组" });
+		const ungroupedBtn = screen.getByRole("button", { name: "无项目" });
 		expect(ungroupedBtn.parentElement?.getAttribute("data-workspace-missing")).toBeNull();
 		expect(ungroupedBtn.style.opacity).toBe("");
 	});

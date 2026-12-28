@@ -1,32 +1,41 @@
 /**
  * 外观 = 素雪晴空（Frost & Sky）+ 北欧纸墨（Nord & Paper）+ 暮色微光（Dusk & Mist）
+ *      + 墨曜（Ink Fox，Kettu 视觉令牌，默认深色）
  *      + 亮暗模式三选一（light / dark / system，见 dsh ui-theme 的 theme-settings.ts）。
  * 两者独立持久化：配色 piweb.pebrelTheme，亮暗 piweb.theme。
  * 未保存或已下线的历史配色自动回落为素雪晴空（浅色）。
+ * 墨曜样式只在 src/styles/ink-fox-theme.css 维护一份，由 src/app/layout.tsx 在 globals.css 之后导入；
+ * 首屏内联脚本与本模块共用 ink-fox-css.ts 的外观白名单、默认亮暗与 theme-color 回落色。
  */
 
-export type PebrelTheme = 'frost-sky' | 'nord-paper' | 'dusk-mist';
+import {
+	THEME_BOOT_DEFAULT_MODES,
+	THEME_BOOT_IDS,
+	THEME_COLOR_FALLBACKS,
+	type BootThemeId,
+} from './ink-fox-css';
+
+export type PebrelTheme = BootThemeId;
 
 /** dsh 的 THEME_PREFERENCES：浅色/深色/跟随系统 */
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-export const PEBREL_THEME_IDS: PebrelTheme[] = ['frost-sky', 'nord-paper', 'dusk-mist'];
+/** 与首屏引导脚本共用同一份外观 id 白名单（含墨曜） */
+export const PEBREL_THEME_IDS: PebrelTheme[] = [...THEME_BOOT_IDS];
 
 export const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
 
 export const DEFAULT_PEBREL_THEME: PebrelTheme = 'frost-sky';
 export const DEFAULT_THEME_MODE: ThemeMode = 'light';
 
-/** 各外观首次选择时的默认亮暗模式：素雪晴空默认浅色，另外两套默认深色。 */
-export const PEBREL_THEME_DEFAULT_MODES: Readonly<Record<PebrelTheme, ThemeMode>> = {
-	'frost-sky': 'light',
-	'nord-paper': 'dark',
-	'dusk-mist': 'dark',
-};
+/** 各外观首次选择时的默认亮暗模式：素雪晴空默认浅色，其余（含墨曜）默认深色。 */
+export const PEBREL_THEME_DEFAULT_MODES: Readonly<Record<PebrelTheme, ThemeMode>> = THEME_BOOT_DEFAULT_MODES;
 
 const THEME_KEY = 'piweb.pebrelTheme';
 const MODE_KEY = 'piweb.theme';
 const THEME_MODES_KEY = 'piweb.pebrelThemeModes';
+/** 旧版墨曜兜底影子键：已由 layout.tsx 首屏脚本直接识别 ink-fox 取代，启动时顺手清掉残留 */
+const LEGACY_INK_FOX_SHADOW_KEY = 'piweb.inkFoxPreferred';
 
 export function defaultThemeModeFor(theme: PebrelTheme): ThemeMode {
 	return PEBREL_THEME_DEFAULT_MODES[theme] ?? DEFAULT_THEME_MODE;
@@ -91,7 +100,7 @@ function saveThemeModeMap(map: Partial<Record<PebrelTheme, ThemeMode>>): void {
 }
 
 /**
- * 切换外观：首次选到某外观时应用该外观的默认亮暗（素雪晴空→浅色，北欧纸墨/暮色微光→深色）；
+ * 切换外观：首次选到某外观时应用该外观的默认亮暗（素雪晴空→浅色，北欧纸墨/暮色微光/墨曜→深色）；
  * 用户手动改过亮暗或再次切回该外观时保留用户选择，不再覆盖。
  */
 export function selectPebrelTheme(
@@ -193,9 +202,8 @@ function syncThemeColorMeta(theme: PebrelTheme, isDark: boolean): void {
 		typeof getComputedStyle === 'function'
 			? getComputedStyle(document.documentElement).getPropertyValue('--dsw-bg-base').trim()
 			: '';
-	const fallbackDark = theme === 'dusk-mist' ? '#141a2e' : theme === 'frost-sky' ? '#0f1115' : '#2e3440';
-	const fallbackLight = theme === 'frost-sky' ? '#ffffff' : '#fcfbf9';
-	const color = computedBg || (isDark ? fallbackDark : fallbackLight);
+	const fallback = THEME_COLOR_FALLBACKS[theme] ?? THEME_COLOR_FALLBACKS[DEFAULT_PEBREL_THEME];
+	const color = computedBg || (isDark ? fallback.dark : fallback.light);
 	const metas = document.head.querySelectorAll('meta[name="theme-color"]');
 	if (metas.length > 0) {
 		metas.forEach((meta) => {
@@ -227,6 +235,7 @@ export function applyPebrelTheme(
 	try {
 		localStorage.setItem(THEME_KEY, resolved);
 		localStorage.setItem(MODE_KEY, effectiveMode);
+		localStorage.removeItem(LEGACY_INK_FOX_SHADOW_KEY);
 	} catch {
 		/* ignore */
 	}

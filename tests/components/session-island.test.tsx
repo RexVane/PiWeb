@@ -192,7 +192,7 @@ describe("SessionIslandToggle behavior", () => {
 		// 1) Single running category (background tasks = 1) -> expands into [ >_ 后台任务 1 ] with border glow
 		await waitFor(() => expect(toggle.hasAttribute("data-summarized")).toBe(true));
 		expect(toggle.hasAttribute("data-running")).toBe(true);
-		expect(toggle.getAttribute("aria-label")).toBe("摘要 后台任务 1");
+		expect(toggle.getAttribute("aria-label")).toBe("看板 后台任务 1");
 		const bgPart = toggle.querySelector('[data-part-id="background"]') as HTMLElement;
 		expect(bgPart.hasAttribute("data-collapsed")).toBe(false);
 		expect(bgPart.textContent).toContain("后台任务");
@@ -218,7 +218,7 @@ describe("SessionIslandToggle behavior", () => {
 				/>
 			</I18nProvider>,
 		);
-		expect(toggle.getAttribute("aria-label")).toBe("摘要 后台任务 1，执行中 2");
+		expect(toggle.getAttribute("aria-label")).toBe("看板 后台任务 1，执行中 2");
 		const toolsPart = toggle.querySelector('[data-part-id="tools"]') as HTMLElement;
 		expect(bgPart.hasAttribute("data-collapsed")).toBe(false);
 		expect(toolsPart.hasAttribute("data-collapsed")).toBe(false);
@@ -244,7 +244,7 @@ describe("SessionIslandToggle behavior", () => {
 		);
 		expect(toggle.hasAttribute("data-running")).toBe(true);
 		expect(toggle.hasAttribute("data-summarized")).toBe(false);
-		expect(toggle.getAttribute("aria-label")).toBe("摘要");
+		expect(toggle.getAttribute("aria-label")).toBe("看板");
 		expect(bgPart.hasAttribute("data-collapsed")).toBe(true);
 
 		// 4) No running work -> returns to idle icon with no glow

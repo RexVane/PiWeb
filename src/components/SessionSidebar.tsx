@@ -15,11 +15,11 @@ import { htmlLangOf, type Lang } from "@/lib/lang";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnchoredRowMenu, MenuItem } from "@/components/RowMenu";
-import { BrandPi, PiMark } from "@/components/PiMark";
 import {
 	IconArchiveOutline20,
 	IconBranchOutline16,
 	IconCheckOutline14,
+	IconDataOutline16,
 	IconDownloadOutline16,
 	IconEditOutline16,
 	IconEllipsisOutline16,
@@ -27,7 +27,6 @@ import {
 	IconFolderClose16,
 	IconFolderOpenOutline16,
 	IconNewChatOutline16,
-	IconPanelLeftOutline16,
 	IconPersonalizationOutline16,
 	IconPinFill16,
 	IconPinOutline16,
@@ -39,11 +38,52 @@ import {
 	IconSettingsOutline16,
 	IconSkillOutline16,
 	IconTrashOutline16,
-	IconTriangleRightFill14,
 } from "@/components/icons";
+import {
+	IconArchiveBox16,
+	IconChevronRightOutline12,
+	IconFolderDashed16,
+	IconFolderSwap16,
+	IconImportTray16,
+	IconSidebarSplit16,
+} from "@/components/icons-kettu";
 import { useI18n } from "@/i18n";
+import { useShellKettuT } from "@/i18n-shell-kettu";
 import type { SessionListItem } from "@/hooks/usePiWeb";
 import { useDialog } from "@/hooks/useDialog";
+import { notifySessionsChanged } from "@/lib/session-change-events";
+import type {
+	WorkspaceFolderChangeCheck,
+	WorkspaceFolderChangeResult,
+} from "@/lib/contracts/kettu-refresh";
+import {
+	WorkspaceHoverCard,
+	type WorkspaceHoverAnchor,
+} from "@/components/workspace-menu/WorkspaceHoverCard";
+import {
+	WorkspaceProjectDialogs,
+	type WorkspaceProjectDialogRequest,
+} from "@/components/workspace-menu/WorkspaceProjectDialogs";
+import {
+	fetchFolderChangeCheck,
+	runArchiveProject,
+	runFolderChange,
+} from "@/components/workspace-menu/folder-change-client";
+
+async function fallbackChangeWorkspaceFolder(from: string, to: string): Promise<WorkspaceFolderChangeResult> {
+	const result = await runFolderChange(from, to);
+	notifySessionsChanged();
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new CustomEvent("piweb:workspace-folder-changed", { detail: { from: result.from, to: result.to } }));
+	}
+	return result;
+}
+
+async function fallbackArchiveWorkspaceProject(cwd: string) {
+	const result = await runArchiveProject(cwd);
+	notifySessionsChanged();
+	return result;
+}
 
 const REL_TIME_UNITS: Record<Lang, { now: string; minute: string; hour: string; day: string; month: string }> = {
 	zh: { now: "刚刚", minute: "分钟", hour: "小时", day: "天", month: "个月" },
@@ -73,7 +113,7 @@ function basename(p: string): string {
 
 type GroupBy = "workspace" | "flat";
 type OrderBy = "updated" | "manual";
-export type WorkspaceView = "chat" | "skills" | "plugins" | "prompts";
+export type WorkspaceView = "chat" | "skills" | "plugins" | "prompts" | "usage";
 
 interface WorkspaceGroup {
 	cwd: string;
@@ -119,6 +159,9 @@ function SessionSidebarImpl({
 	onDeleteWorkspace,
 	onOpenSettings,
 	onAddWorkspace,
+	onChangeWorkspaceFolderCheck,
+	onChangeWorkspaceFolder,
+	onArchiveWorkspaceProject,
 	draftCwd,
 	activeView = "chat",
 	onSelectView,
@@ -165,6 +208,11 @@ function SessionSidebarImpl({
 	onDeleteWorkspace?: (cwd: string) => Promise<void>;
 	onOpenSettings: () => void;
 	onAddWorkspace: () => void;
+	/** 更换项目文件夹：检查 / 执行（缺省时走组件内置客户端调用） */
+	onChangeWorkspaceFolderCheck?: (from: string, to: string) => Promise<WorkspaceFolderChangeCheck>;
+	onChangeWorkspaceFolder?: (from: string, to: string) => Promise<WorkspaceFolderChangeResult>;
+	/** 归档项目（缺省时走组件内置客户端调用） */
+	onArchiveWorkspaceProject?: (cwd: string) => Promise<unknown>;
 	/** 新会话草稿所在的工作区：条目显示在该分组内，发送第一条消息才真正创建 */
 	draftCwd?: string | null;
 	/** 当前主区域展示的视图：会话对话或顶部工作区视图 */
@@ -173,6 +221,7 @@ function SessionSidebarImpl({
 	/** 已启用的资源面板（placement=panel）：在侧栏各占一项，点开在主区域渲染 */
 }) {
 	const { t, lang } = useI18n();
+	const { t: shellT } = useShellKettuT();
 	const missingSet = useMemo(() => new Set(missingWorkspaces.map(normPath)), [missingWorkspaces]);
 	const [q, setQ] = useState("");
 	const deferredQ = useDeferredValue(q);
@@ -212,6 +261,71 @@ function SessionSidebarImpl({
 	const [archivePending, setArchivePending] = useState(false);
 	const [archiveError, setArchiveError] = useState<string | null>(null);
 	const archiveInFlight = useRef(false);
+	const [projectDialog, setProjectDialog] = useState<WorkspaceProjectDialogRequest | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const showNotice = useCallback((message: string) => {
+		setNotice(message);
+		if (noticeTimer.current) clearTimeout(noticeTimer.current);
+		noticeTimer.current = setTimeout(() => { noticeTimer.current = null; setNotice(null); }, 4500);
+	}, []);
+	useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
+	/** 项目行悬浮信息卡 */
+	const [hoverCard, setHoverCard] = useState<{
+		cwd: string;
+		name: string;
+		top: number;
+		right: number;
+		sessions: number;
+		running: number;
+	} | null>(null);
+	const hoverOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const rowMenuCwdRef = useRef<string | null>(null);
+	rowMenuCwdRef.current = rowMenu;
+	const renameTargetRef = useRef<RenameTarget | null>(null);
+	renameTargetRef.current = renameTarget;
+	const clearHoverTimers = useCallback(() => {
+		if (hoverOpenTimer.current) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null; }
+		if (hoverCloseTimer.current) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+	}, []);
+	const hideHoverCard = useCallback(() => {
+		clearHoverTimers();
+		setHoverCard(null);
+	}, [clearHoverTimers]);
+	const scheduleHoverOpen = useCallback((cwd: string, name: string, element: HTMLElement, sessionCount: number, runningCount: number) => {
+		if (rowMenuCwdRef.current === cwd) return;
+		if (renameTargetRef.current?.type === "workspace" && normPath(renameTargetRef.current.cwd) === normPath(cwd)) return;
+		clearHoverTimers();
+		const rect = element.getBoundingClientRect();
+		const sidebarRight = typeof document !== "undefined"
+			? (document.getElementById("piweb-session-sidebar")?.getBoundingClientRect().right || rect.right)
+			: rect.right;
+		hoverOpenTimer.current = setTimeout(() => {
+			hoverOpenTimer.current = null;
+			if (rowMenuCwdRef.current === cwd) return;
+			if (renameTargetRef.current?.type === "workspace" && normPath(renameTargetRef.current.cwd) === normPath(cwd)) return;
+			setHoverCard({ cwd, name, top: rect.top, right: sidebarRight, sessions: sessionCount, running: runningCount });
+		}, 350);
+	}, [clearHoverTimers]);
+	const scheduleHoverClose = useCallback(() => {
+		if (hoverOpenTimer.current) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null; }
+		if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current);
+		hoverCloseTimer.current = setTimeout(() => {
+			hoverCloseTimer.current = null;
+			setHoverCard(null);
+		}, 150);
+	}, []);
+	const cancelHoverClose = useCallback(() => {
+		if (hoverCloseTimer.current) { clearTimeout(hoverCloseTimer.current); hoverCloseTimer.current = null; }
+	}, []);
+	useEffect(() => () => { clearTimeout(hoverOpenTimer.current ?? undefined); clearTimeout(hoverCloseTimer.current ?? undefined); }, []);
+	useEffect(() => {
+		if (rowMenu) hideHoverCard();
+	}, [rowMenu, hideHoverCard]);
+	useEffect(() => {
+		if (renameTarget?.type === "workspace") hideHoverCard();
+	}, [renameTarget, hideHoverCard]);
 
 	useEffect(() => {
 		setMounted(true);
@@ -457,6 +571,7 @@ function SessionSidebarImpl({
 		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={15} />, railIcon: <IconSkillOutline16 size={16} /> },
 		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={15} />, railIcon: <IconPluginOutline16 size={16} /> },
 		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={15} />, railIcon: <IconFileOutline16 size={16} /> },
+		{ id: "usage", label: shellT.usageNavLabel, icon: <IconDataOutline16 size={15} />, railIcon: <IconDataOutline16 size={16} /> },
 	];
 
 	if (collapsed) {
@@ -465,10 +580,15 @@ function SessionSidebarImpl({
 				className="flex h-full flex-col items-center"
 				style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 10, paddingBottom: 10 }}
 			>
-				{/* 收起态导轨：顶部品牌标，悬停柔和切换为展开侧栏图标 */}
-				<button className="rail-btn rail-brand-btn" title="»" aria-label="Expand sidebar" onClick={onToggleCollapse}>
-					<span className="rail-brand-mark"><PiMark size={19} /></span>
-					<span className="rail-brand-expand"><IconPanelLeftOutline16 size={16} /></span>
+				{/* 收起态导轨：顶部抽屉图标（与展开态同一个图标），点击展开侧栏 */}
+				<button
+					className="rail-btn"
+					title={shellT.expandSidebar}
+					aria-label={shellT.expandSidebar}
+					data-testid="sidebar-collapse-toggle"
+					onClick={onToggleCollapse}
+				>
+					<IconSidebarSplit16 size={16} />
 				</button>
 
 				<div className="rail-divider" aria-hidden />
@@ -717,14 +837,16 @@ function SessionSidebarImpl({
 				: normPath(g.cwd) === normPath(draftCwd))
 			: false;
 		const displayName = isUngrouped
-			? (t.ungrouped || "未分组")
+			? shellT.noProjectLabel
 			: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd));
+		const runningCount = g.sessions.filter((session) => Boolean((session as { streaming?: boolean }).streaming)).length;
 
 		return (
 			<div key={g.cwd} className="relative">
 				<div
 					data-workspace-missing={isMissing ? "true" : undefined}
 					data-no-invert={isMissing ? "true" : undefined}
+					data-ungrouped={isUngrouped ? "true" : undefined}
 					className="isx-menu-item group relative flex items-center rounded-lg"
 					style={{
 						background: open || isCurrent ? "var(--dsw-hover)" : "transparent",
@@ -736,6 +858,13 @@ function SessionSidebarImpl({
 						marginTop: 2,
 						marginBottom: 2,
 					}}
+					onMouseEnter={(e) => {
+						if (isUngrouped) return;
+						scheduleHoverOpen(g.cwd, displayName, e.currentTarget, g.sessions.length, runningCount);
+					}}
+					onMouseLeave={() => {
+						if (!isUngrouped) scheduleHoverClose();
+					}}
 				>
 					<button
 						className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -744,18 +873,6 @@ function SessionSidebarImpl({
 						title={isMissing ? `${displayName} · ${t.workspaceMissing} (${g.cwd})` : displayName}
 					>
 						<span
-							className="isx-menu-sub"
-							style={{
-								color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)",
-								display: "inline-flex",
-								transform: open ? "rotate(90deg)" : "none",
-								transition: "transform 180ms var(--isx-ease)",
-								flex: "none",
-							}}
-						>
-							<IconTriangleRightFill14 size={11} />
-						</span>
-						<span
 							className="isx-menu-icon"
 							style={{
 								color: isMissing ? "var(--dsw-label-caption)" : isCurrent ? "var(--dsw-accent)" : "var(--dsw-label-tertiary)",
@@ -763,7 +880,9 @@ function SessionSidebarImpl({
 								flex: "none",
 							}}
 						>
-							{open ? <IconFolderOpenOutline16 size={15} /> : <IconFolderClose16 size={15} />}
+							{isUngrouped
+								? <IconFolderDashed16 size={15} />
+								: open ? <IconFolderOpenOutline16 size={15} /> : <IconFolderClose16 size={15} />}
 						</span>
 						<span
 							className="isx-menu-shift truncate"
@@ -776,7 +895,26 @@ function SessionSidebarImpl({
 							{displayName}
 						</span>
 					</button>
-					<span className="pw-touch-actions hidden flex-none items-center gap-0.5 pl-1 group-hover:flex group-focus-within:flex" style={{ color: "var(--dsw-label-tertiary)" }}>
+					<span className="pw-touch-actions flex flex-none items-center gap-0.5 pl-1" style={{ color: "var(--dsw-label-tertiary)" }}>
+						{!isUngrouped && (
+							<button
+								type="button"
+								className="icon-btn"
+								style={{ width: 22, height: 22 }}
+								title={open ? shellT.projectCollapse : shellT.projectExpand}
+								aria-label={open ? shellT.projectCollapse : shellT.projectExpand}
+								aria-expanded={open}
+								data-testid="workspace-chevron"
+								onClick={(e) => {
+									e.stopPropagation();
+									toggleOpen(g.cwd);
+								}}
+							>
+								<span style={{ display: "inline-flex", transform: open ? "rotate(90deg)" : "none", transition: "transform 180ms var(--isx-ease)" }}>
+									<IconChevronRightOutline12 size={12} />
+								</span>
+							</button>
+						)}
 						{!isUngrouped && (
 							<button
 								className="icon-btn"
@@ -799,7 +937,12 @@ function SessionSidebarImpl({
 								className="icon-btn"
 								style={{ width: 22, height: 22 }}
 								title={isUngrouped ? t.newChat : t.newSessionHere}
-								onClick={() => (isUngrouped ? onNew() : onNewInWorkspace(g.cwd))}
+								aria-label={isUngrouped ? t.newChat : t.newSessionHere}
+								onClick={(e) => {
+									e.stopPropagation();
+									if (isUngrouped) onNew();
+									else onNewInWorkspace(g.cwd);
+								}}
 							>
 								<IconPlusOutline16 size={14} />
 							</button>
@@ -810,7 +953,7 @@ function SessionSidebarImpl({
 					<AnchoredRowMenu anchor={rowMenuAnchorRef.current} menuRef={rowMenuRef} onClose={closeRowMenu}>
 						<MenuItem
 							icon={<IconEditOutline16 size={14} />}
-							label={t.rename}
+							label={shellT.menuRename}
 							onClick={(e) => {
 								e.stopPropagation();
 								setRowMenu(null);
@@ -822,8 +965,46 @@ function SessionSidebarImpl({
 							}}
 						/>
 						<MenuItem
+							icon={<IconImportTray16 size={14} />}
+							label={shellT.menuImportSessions}
+							onClick={(e) => {
+								e.stopPropagation();
+								setRowMenu(null);
+								if (typeof window !== "undefined") {
+									window.dispatchEvent(new CustomEvent("piweb:open-drawer-section", {
+										detail: { section: "import", projectFilter: g.cwd },
+									}));
+								}
+							}}
+						/>
+						<MenuItem
+							icon={<IconFolderSwap16 size={14} />}
+							label={shellT.menuChangeFolder}
+							onClick={(e) => {
+								e.stopPropagation();
+								setRowMenu(null);
+								setProjectDialog({ kind: "change-folder", cwd: g.cwd, name: displayName });
+							}}
+						/>
+						<MenuItem
+							icon={<IconArchiveBox16 size={14} />}
+							label={shellT.menuArchiveProject}
+							onClick={(e) => {
+								e.stopPropagation();
+								setRowMenu(null);
+								setProjectDialog({
+									kind: "archive",
+									cwd: g.cwd,
+									name: displayName,
+									sessionCount: g.sessions.length,
+									runningCount,
+								});
+							}}
+						/>
+						<div className="my-1 h-px" style={{ background: "var(--dsw-border-l1)" }} aria-hidden="true" />
+						<MenuItem
 							icon={<IconTrashOutline16 size={14} />}
-							label={t.deleteWorkspace}
+							label={shellT.menuRemoveProject}
 							danger
 							onClick={(e) => {
 								e.stopPropagation();
@@ -868,13 +1049,20 @@ function SessionSidebarImpl({
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{/* 品牌行 */}
-			<div className="flex items-center gap-1 px-4 pb-2 pt-4">
-				<BrandPi />
-				<div className="flex-1" />
-				<button className="icon-btn" onClick={onToggleCollapse} title="«">
-					<IconPanelLeftOutline16 size={15} />
+			{/* 顶部工具条：只保留抽屉开合图标（去掉品牌字标） */}
+			<div className="flex items-center gap-1" style={{ height: 42, padding: "10px 12px 6px 14px" }}>
+				<button
+					type="button"
+					className="icon-btn"
+					style={{ width: 28, height: 28 }}
+					onClick={onToggleCollapse}
+					title={shellT.collapseSidebar}
+					aria-label={shellT.collapseSidebar}
+					data-testid="sidebar-collapse-toggle"
+				>
+					<IconSidebarSplit16 size={16} />
 				</button>
+				<div className="flex-1" />
 			</div>
 
 			{/* 新会话（Iconsax .button-gradient 光晕胶囊） */}
@@ -944,7 +1132,15 @@ function SessionSidebarImpl({
 				</div>
 			) : (
 				<div className="flex items-center gap-0.5 px-4 pb-1 pt-3">
-					<span style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}>{t.workspaces}</span>
+					<span data-testid="projects-title" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}>
+						{shellT.projectsTitle}
+						<span
+							data-testid="projects-count"
+							style={{ marginLeft: 4, fontWeight: 400, color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}
+						>
+							{workspaceGroups.length}
+						</span>
+					</span>
 					<div className="flex-1" />
 					<button className="icon-btn" style={{ width: 26, height: 26 }} title={t.search} onClick={() => setSearchOpen(true)}>
 						<IconSearchOutline16 size={14} />
@@ -1013,7 +1209,7 @@ function SessionSidebarImpl({
 						const isUngrouped = g.cwd === "__ungrouped__";
 						const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
 						const label = isUngrouped
-							? (t.ungrouped || "未分组")
+							? shellT.noProjectLabel
 							: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd));
 						return (
 							<div
@@ -1029,7 +1225,7 @@ function SessionSidebarImpl({
 								title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
 							>
 								<span className="isx-menu-icon" style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-									<IconFolderClose16 size={15} />
+									{isUngrouped ? <IconFolderDashed16 size={15} /> : <IconFolderClose16 size={15} />}
 								</span>
 								<span className="isx-menu-shift truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
 									{label}
@@ -1076,7 +1272,7 @@ function SessionSidebarImpl({
 								const isUngrouped = g.cwd === "__ungrouped__";
 								const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
 								const label = isUngrouped
-									? (t.ungrouped || "未分组")
+									? shellT.noProjectLabel
 									: (getWorkspaceName ? getWorkspaceName(g.cwd) : basename(g.cwd));
 								return (
 									<div
@@ -1087,7 +1283,7 @@ function SessionSidebarImpl({
 										title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
 									>
 										<span style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-											<IconFolderClose16 size={15} />
+											{isUngrouped ? <IconFolderDashed16 size={15} /> : <IconFolderClose16 size={15} />}
 										</span>
 										<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
 											{label}
@@ -1258,6 +1454,57 @@ function SessionSidebarImpl({
 							</button>
 						</div>
 					</div>
+				</div>,
+				document.body
+			)}
+
+			{/* 项目行悬浮信息卡 */}
+			{mounted && hoverCard && (
+				<WorkspaceHoverCard
+					cwd={hoverCard.cwd}
+					name={hoverCard.name}
+					anchor={{ top: hoverCard.top, right: hoverCard.right } satisfies WorkspaceHoverAnchor}
+					sessionCount={hoverCard.sessions}
+					runningCount={hoverCard.running}
+					onMouseEnter={cancelHoverClose}
+					onMouseLeave={scheduleHoverClose}
+				/>
+			)}
+
+			{/* 更换文件夹 / 归档项目弹窗 */}
+			{mounted && projectDialog && (
+				<WorkspaceProjectDialogs
+					key={`${projectDialog.kind}:${projectDialog.cwd}`}
+					request={projectDialog}
+					onClose={() => setProjectDialog(null)}
+					onCheck={onChangeWorkspaceFolderCheck ?? fetchFolderChangeCheck}
+					onChangeFolder={onChangeWorkspaceFolder ?? fallbackChangeWorkspaceFolder}
+					onArchive={onArchiveWorkspaceProject ?? fallbackArchiveWorkspaceProject}
+					onNotice={showNotice}
+				/>
+			)}
+
+			{/* 轻提示（更换文件夹 / 归档项目成功） */}
+			{mounted && notice && createPortal(
+				<div
+					role="status"
+					data-testid="sidebar-notice"
+					style={{
+						position: "fixed",
+						left: "50%",
+						bottom: 24,
+						transform: "translateX(-50%)",
+						zIndex: 10000,
+						padding: "8px 14px",
+						borderRadius: 12,
+						background: "var(--dsw-glass-popover)",
+						border: "0.5px solid var(--dsw-border-l2)",
+						boxShadow: "var(--dsw-elevation-prominent)",
+						color: "var(--dsw-label-primary)",
+						fontSize: 13,
+					}}
+				>
+					{notice}
 				</div>,
 				document.body
 			)}

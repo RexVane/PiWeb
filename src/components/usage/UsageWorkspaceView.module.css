@@ -1,0 +1,1717 @@
+/* 用量页样式：全部颜色走 var(--dsw-*) 与页面内定义的亮/暗两套分类色板。 */
+
+.root {
+	--usage-c1: #257de0;
+	--usage-c2: #f47230;
+	--usage-c3: #00b894;
+	--usage-other: #8b8b93;
+	--usage-bar: #5c9ef0;
+	--usage-bar-strong: #338ced;
+	--usage-hour: #f47230;
+	--usage-hour-peak: #e76624;
+	--usage-hour-band: rgba(244, 114, 48, 0.11);
+	--usage-heat-0: #eef1f5;
+	--usage-heat-1: #b6d5f8;
+	--usage-heat-2: #6aabf1;
+	--usage-heat-3: #338ced;
+	--usage-heat-4: #1757ac;
+	--usage-spark: #d8dde5;
+	--usage-track: rgba(0, 0, 0, 0.06);
+	--usage-grid: rgba(0, 0, 0, 0.07);
+	--usage-tooltip-bg: #18181b;
+	--usage-tooltip-text: #f4f4f5;
+	--usage-green: var(--dsw-green-500, #22c55e);
+
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background: var(--dsw-bg-base);
+	color: var(--dsw-label-primary);
+	box-sizing: border-box;
+}
+
+.root *,
+.root *::before,
+.root *::after {
+	box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .root {
+		--usage-c1: #338ced;
+		--usage-c2: #e76624;
+		--usage-c3: #00a888;
+		--usage-bar: #4f8fe6;
+		--usage-bar-strong: #338ced;
+		--usage-hour: #e76624;
+		--usage-hour-peak: #f47230;
+		--usage-hour-band: rgba(231, 102, 36, 0.16);
+		--usage-heat-0: #22252c;
+		--usage-heat-1: #163a63;
+		--usage-heat-2: #1f5c99;
+		--usage-heat-3: #338ced;
+		--usage-heat-4: #6db3ff;
+		--usage-spark: #2c303a;
+		--usage-track: rgba(255, 255, 255, 0.08);
+		--usage-grid: rgba(255, 255, 255, 0.08);
+	}
+}
+
+:global(html[data-ds-dark-theme]) .root,
+:global(body[data-ds-dark-theme]) .root {
+	--usage-c1: #338ced;
+	--usage-c2: #e76624;
+	--usage-c3: #00a888;
+	--usage-bar: #4f8fe6;
+	--usage-bar-strong: #338ced;
+	--usage-hour: #e76624;
+	--usage-hour-peak: #f47230;
+	--usage-hour-band: rgba(231, 102, 36, 0.16);
+	--usage-heat-0: #22252c;
+	--usage-heat-1: #163a63;
+	--usage-heat-2: #1f5c99;
+	--usage-heat-3: #338ced;
+	--usage-heat-4: #6db3ff;
+	--usage-spark: #2c303a;
+	--usage-track: rgba(255, 255, 255, 0.08);
+	--usage-grid: rgba(255, 255, 255, 0.08);
+}
+
+/* ── 顶部 header ─────────────────────────────── */
+
+.header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 24px;
+	border-bottom: 0.5px solid var(--dsw-border-l1);
+	flex: none;
+}
+
+.headerTitle {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 22px;
+	color: var(--dsw-label-primary);
+}
+
+.headerRight {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.syncText {
+	font-size: 12.5px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.iconButton {
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	cursor: pointer;
+	flex: none;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.iconButton:hover:not(:disabled) {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.iconButton:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.iconButton:focus-visible,
+.segButton:focus-visible,
+.toolButton:focus-visible,
+.ghostButton:focus-visible,
+.primaryButton:focus-visible,
+.menuItem:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--dsw-accent-soft);
+}
+
+.spinning {
+	animation: usage-spin 0.9s linear infinite;
+}
+
+@keyframes usage-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* ── 滚动内容区 ─────────────────────────────── */
+
+.scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+.content {
+	max-width: 1240px;
+	margin: 0 auto;
+	padding: 18px 24px 32px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.card {
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l1);
+	border-radius: 16px;
+	min-width: 0;
+}
+
+.rowHero {
+	display: grid;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+	gap: 14px;
+}
+
+.rowMetrics {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 14px;
+}
+
+.rowCharts {
+	display: grid;
+	grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+	gap: 14px;
+}
+
+.rowActivity {
+	display: grid;
+	grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+	gap: 14px;
+}
+
+/* ── 工具栏 ─────────────────────────────── */
+
+.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 2px 0;
+}
+
+.segmented {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 10px;
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l1);
+}
+
+.segmentedSmall {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 9px;
+	background: var(--dsw-bg-base);
+	border: 0.5px solid var(--dsw-border-l1);
+	flex: none;
+}
+
+.segButton {
+	height: 28px;
+	padding: 0 11px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	font-size: 13px;
+	line-height: 28px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.segButton:hover {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.segButton[data-active="true"] {
+	background: var(--dsw-active);
+	color: var(--dsw-label-primary);
+	font-weight: 600;
+}
+
+.segButtonSmall {
+	height: 24px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--dsw-label-caption);
+	font-size: 12px;
+	line-height: 24px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.segButtonSmall:hover {
+	color: var(--dsw-label-primary);
+}
+
+.segButtonSmall[data-active="true"] {
+	background: var(--dsw-bg-elevated);
+	color: var(--dsw-label-primary);
+	font-weight: 600;
+	box-shadow: 0 0 0 0.5px var(--dsw-border-l2);
+}
+
+.toolButton {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 34px;
+	padding: 0 11px;
+	border-radius: 9px;
+	border: 0.5px solid var(--dsw-border-l1);
+	background: var(--dsw-bg-elevated);
+	color: var(--dsw-label-secondary);
+	font-size: 13px;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.toolButton:hover {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.toolButton[data-active="true"] {
+	border-color: var(--dsw-accent);
+	color: var(--dsw-accent);
+	background: var(--dsw-accent-soft);
+}
+
+.toolbarRight {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.rangeText {
+	font-size: 12.5px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+}
+
+.popoverAnchor {
+	position: relative;
+	display: inline-flex;
+}
+
+.popover {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 260px;
+	padding: 12px;
+	border-radius: 12px;
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+	box-shadow: var(--dsw-elevation-panel, 0 10px 34px rgba(0, 0, 0, 0.14));
+}
+
+.exportPopover {
+	position: absolute;
+	top: calc(100% + 6px);
+	right: 0;
+	left: auto;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 148px;
+	padding: 6px;
+	border-radius: 12px;
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+	box-shadow: var(--dsw-elevation-panel, 0 10px 34px rgba(0, 0, 0, 0.14));
+}
+
+.menuItem {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-primary);
+	font-size: 13px;
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.menuItem:hover {
+	background: var(--dsw-hover);
+}
+
+.dateFields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+.dateField {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+}
+
+.dateInput {
+	height: 32px;
+	padding: 0 8px;
+	border-radius: 8px;
+	border: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+	background: var(--dsw-input-major, var(--dsw-bg-base));
+	color: var(--dsw-label-primary);
+	font-size: 12.5px;
+}
+
+.primaryButton {
+	flex: none;
+	height: 32px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--dsw-accent);
+	color: #ffffff;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.primaryButton:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.ghostButton {
+	/* 按钮文字与内边距不再被长名单挤压：固定为 max-content，必要时由父级 flex-wrap 换行 */
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 8px;
+	border: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+	background: transparent;
+	color: var(--dsw-label-primary);
+	font-size: 12.5px;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 120ms ease;
+}
+
+.ghostButton:hover:not(:disabled) {
+	background: var(--dsw-hover);
+}
+
+.ghostButton:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* ── 提示条 / 错误 / 空态 ─────────────────────────────── */
+
+.banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+	padding: 10px 14px;
+	border-radius: 12px;
+	background: var(--dsw-bg-elevated);
+	border: 0.5px solid var(--dsw-border-l1);
+	font-size: 13px;
+	color: var(--dsw-label-secondary);
+}
+
+.bannerError {
+	color: var(--dsw-danger, #e2162a);
+}
+
+.bannerSpacer {
+	margin-left: auto;
+}
+
+.errorState {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 36px 24px;
+	text-align: center;
+	color: var(--dsw-label-secondary);
+	font-size: 13.5px;
+}
+
+.footer {
+	padding: 4px 2px 0;
+	font-size: 12px;
+	line-height: 1.6;
+	color: var(--dsw-label-caption);
+	text-align: center;
+}
+
+.srOnly {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* ── 骨架屏 ─────────────────────────────── */
+
+.skeleton {
+	border-radius: 8px;
+	background: linear-gradient(90deg, var(--dsw-hover) 25%, var(--dsw-active) 37%, var(--dsw-hover) 63%);
+	background-size: 400% 100%;
+	animation: usage-shimmer 1.4s ease infinite;
+}
+
+.skeletonHero {
+	height: 132px;
+	border-radius: 16px;
+}
+
+.skeletonMetric {
+	height: 132px;
+	border-radius: 16px;
+}
+
+.skeletonChart {
+	height: 296px;
+	border-radius: 16px;
+}
+
+.skeletonLine {
+	height: 14px;
+	width: 60%;
+}
+
+@keyframes usage-shimmer {
+	0% {
+		background-position: 100% 0;
+	}
+	100% {
+		background-position: 0 0;
+	}
+}
+
+/* ── 大卡通用 ─────────────────────────────── */
+
+.cardTitleRow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 24px;
+}
+
+.cardTitle {
+	margin: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 20px;
+	color: var(--dsw-label-primary);
+	white-space: nowrap;
+}
+
+.cardTitleIcon {
+	flex: none;
+	color: var(--dsw-label-tertiary);
+}
+
+.cardMeta {
+	font-size: 12px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ── 行 1：用量统计大卡 ─────────────────────────────── */
+
+.heroCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 18px 20px;
+	min-height: 132px;
+	container-type: inline-size;
+	container-name: usage-hero;
+}
+
+.heroBody {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 10px 16px;
+	flex: 1;
+	min-width: 0;
+}
+
+.heroMain {
+	flex: 1 1 150px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.heroValueRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 8px;
+	min-width: 0;
+}
+
+.heroValue {
+	max-width: 100%;
+	font-size: 30px;
+	line-height: 36px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.heroUnit {
+	min-width: 0;
+	font-size: 13px;
+	color: var(--dsw-label-tertiary);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.heroFoot {
+	min-width: 0;
+	font-size: 12.5px;
+	line-height: 17px;
+	color: var(--dsw-label-caption);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.sparkBars {
+	flex: none;
+	display: block;
+	max-width: 100%;
+}
+
+.sparkBar {
+	fill: var(--usage-spark);
+}
+
+.sparkBarToday {
+	fill: var(--dsw-accent);
+}
+
+/* ── 行 1：套餐额度大卡 ─────────────────────────────── */
+
+.planCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 18px 20px;
+	min-height: 132px;
+}
+
+.planHeadRight {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+}
+
+.planBody {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	min-width: 0;
+}
+
+.planMain {
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+}
+
+.planBigRow {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+}
+
+.planValue {
+	font-size: 28px;
+	line-height: 34px;
+	font-weight: 700;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.planValueWord {
+	font-size: 21px;
+	line-height: 32px;
+	font-weight: 700;
+	color: var(--dsw-label-primary);
+	white-space: nowrap;
+}
+
+.planUnit {
+	font-size: 13px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+}
+
+.planFoot {
+	min-width: 0;
+	max-width: 100%;
+	font-size: 12.5px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.planHint {
+	max-width: 430px;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--dsw-label-secondary);
+}
+
+.planHintActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+	min-width: 0;
+	margin-top: 2px;
+}
+
+.planFootRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 8px;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.planFootMuted {
+	/* 未配置名单是弹性文本：可收缩并单行省略，绝不挤压按钮或撑破卡片 */
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	font-size: 12px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 提供方切换徽章：可横向滚动，不挤压主数字 */
+.planBadges {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 1px 1px 3px;
+	margin: 0 -1px;
+	flex: none;
+	min-width: 0;
+	scrollbar-width: thin;
+	-webkit-overflow-scrolling: touch;
+}
+
+.planBadge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 999px;
+	border: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	font-size: 12.5px;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	flex: none;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.planBadge:hover {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.planBadge[data-active="true"] {
+	background: var(--dsw-accent-soft);
+	border-color: var(--dsw-accent);
+	color: var(--dsw-label-primary);
+	font-weight: 600;
+}
+
+.planBadge:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--dsw-accent-soft);
+}
+
+.planBadgeDot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex: none;
+	background: var(--dsw-label-caption);
+}
+
+.planBadgeDot[data-status="quota"] {
+	background: var(--dsw-success);
+}
+
+.planBadgeDot[data-status="error"] {
+	background: var(--dsw-danger);
+}
+
+.planBadgeDot[data-status="pending"] {
+	background: var(--dsw-label-caption);
+}
+
+.planBadgeName {
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* 当前提供方的全部额度窗口：每个窗口一个圆环 + 标签 + 各自倒计时，超宽横滚 */
+.planWindowsWrap {
+	flex: 0 1 auto;
+	display: flex;
+	justify-content: flex-end;
+	min-width: 0;
+	max-width: 62%;
+}
+
+.planWindows {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 2px 2px 4px;
+	scrollbar-width: thin;
+	-webkit-overflow-scrolling: touch;
+}
+
+.planWindowItem {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	flex: none;
+	min-width: 72px;
+	max-width: 112px;
+	padding: 1px 2px 0;
+}
+
+.planRingSvg {
+	display: block;
+}
+
+.planWindowLabel {
+	max-width: 100%;
+	font-size: 11.5px;
+	line-height: 16px;
+	font-weight: 500;
+	color: var(--dsw-label-secondary);
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.planWindowReset {
+	max-width: 100%;
+	font-size: 10.5px;
+	line-height: 14px;
+	color: var(--dsw-label-caption);
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ── 行 3：4 张指标卡 ─────────────────────────────── */
+
+.metricCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 14px 16px;
+	min-width: 0;
+}
+
+.metricHead {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 18px;
+	min-width: 0;
+}
+
+.metricLabel {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+	flex: none;
+}
+
+.metricLabelIcon {
+	color: var(--dsw-label-caption);
+	flex: none;
+}
+
+.metricCompare {
+	margin-left: auto;
+	min-width: 0;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: right;
+}
+
+.cacheHit {
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--usage-green);
+	white-space: nowrap;
+}
+
+.metricValue {
+	font-size: 26px;
+	line-height: 32px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.metricSummary {
+	font-size: 12px;
+	line-height: 17px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.metricSpark {
+	display: block;
+	width: 100%;
+	height: 34px;
+	margin-top: auto;
+}
+
+.metricSparkBar {
+	fill: var(--usage-spark);
+}
+
+.metricSparkBarLast {
+	fill: var(--dsw-accent);
+}
+
+.cacheStack {
+	display: flex;
+	gap: 2px;
+	height: 6px;
+	margin-top: auto;
+	border-radius: 3px;
+	background: transparent;
+}
+
+.cacheStack[data-empty="true"] {
+	background: var(--usage-track);
+}
+
+.cacheSeg {
+	display: block;
+	height: 6px;
+	min-width: 2px;
+	border-radius: 3px;
+}
+
+.cacheSegRead {
+	background: var(--usage-c1);
+}
+
+.cacheSegInput {
+	background: var(--usage-c3);
+}
+
+.cacheSegOutput {
+	background: var(--usage-c2);
+}
+
+.cacheLegend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 10px;
+	font-size: 11.5px;
+	line-height: 16px;
+	color: var(--dsw-label-caption);
+}
+
+.cacheLegendItem {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+
+.cacheLegendDot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	flex: none;
+}
+
+/* ── 行 4：趋势图 ─────────────────────────────── */
+
+.chartCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px 18px 12px;
+	min-width: 0;
+}
+
+.chartHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+	min-height: 24px;
+}
+
+.legend {
+	margin-left: auto;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 12px;
+	font-size: 12px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+}
+
+.legendItem {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.legendDot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2.5px;
+	background: var(--dsw-accent);
+	flex: none;
+}
+
+.legendDash {
+	display: inline-block;
+	width: 14px;
+	height: 0;
+	border-top: 1.5px dashed var(--dsw-label-tertiary);
+	flex: none;
+}
+
+.trendPlotWrap {
+	position: relative;
+	width: 100%;
+	min-height: 220px;
+	flex: 1;
+}
+
+.trendSvg {
+	display: block;
+	width: 100%;
+	height: 220px;
+	overflow: visible;
+}
+
+.gridLine {
+	stroke: var(--usage-grid);
+	stroke-width: 1;
+	stroke-dasharray: 3 4;
+}
+
+.axisLabel {
+	fill: var(--dsw-label-caption);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.barLow {
+	fill: var(--usage-bar);
+}
+
+.barHigh {
+	fill: var(--usage-bar-strong);
+}
+
+.avgLine {
+	stroke: var(--dsw-label-tertiary);
+	stroke-width: 1.3;
+	stroke-dasharray: 4 4;
+	opacity: 0.8;
+}
+
+.hoverBand {
+	fill: var(--dsw-hover);
+}
+
+.hitRect {
+	fill: transparent;
+	cursor: pointer;
+}
+
+.tooltip {
+	position: absolute;
+	z-index: 10;
+	pointer-events: none;
+	min-width: 128px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--usage-tooltip-bg);
+	color: var(--usage-tooltip-text);
+	font-size: 12px;
+	line-height: 17px;
+	white-space: nowrap;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+	transform: translate(-50%, -100%);
+}
+
+.tooltipTitle {
+	margin-bottom: 3px;
+	font-weight: 600;
+}
+
+.tooltipRow {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	opacity: 0.92;
+}
+
+.tooltipRow b {
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+
+.chartFoot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 12px;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--dsw-label-caption);
+}
+
+.chartFootStrong {
+	color: var(--dsw-label-secondary);
+	font-weight: 500;
+}
+
+/* ── 行 4：明细环图 ─────────────────────────────── */
+
+.breakdownBody {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+
+.donutRow {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding: 2px 0 4px;
+	min-width: 0;
+}
+
+.donutSvg {
+	flex: none;
+	display: block;
+}
+
+.donutTrack {
+	fill: none;
+	stroke: var(--usage-track);
+}
+
+.donutSeg {
+	fill: none;
+	transition: opacity 150ms ease;
+}
+
+.donutSeg[data-dim="true"] {
+	opacity: 0.28;
+}
+
+.donutSummary {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+}
+
+.donutTotal {
+	font-size: 22px;
+	line-height: 28px;
+	font-weight: 700;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.donutSub {
+	font-size: 12px;
+	line-height: 17px;
+	color: var(--dsw-label-caption);
+}
+
+.bdGrid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 72px 68px 44px;
+	column-gap: 8px;
+	align-items: center;
+	min-width: 0;
+	font-size: 12.5px;
+}
+
+.bdGridType {
+	grid-template-columns: minmax(0, 1fr) 72px 44px;
+}
+
+.bdHead {
+	padding: 4px 4px 6px;
+	border-bottom: 0.5px solid var(--dsw-border-l1);
+	color: var(--dsw-label-caption);
+	font-size: 11.5px;
+}
+
+.bdColRight {
+	text-align: right;
+}
+
+.bdRow {
+	padding: 6px 4px;
+	border-bottom: 0.5px solid var(--dsw-border-l1);
+	border-radius: 6px;
+	min-height: 28px;
+	color: var(--dsw-label-primary);
+}
+
+.bdRow:last-child {
+	border-bottom: 0;
+}
+
+.bdRow:hover {
+	background: var(--dsw-hover);
+}
+
+.bdRow[data-dim="true"] {
+	opacity: 0.5;
+}
+
+.bdNameCell {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+
+.bdDot {
+	width: 8px;
+	height: 8px;
+	border-radius: 2.5px;
+	flex: none;
+}
+
+.bdName {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-label-primary);
+}
+
+.bdNum {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--dsw-label-primary);
+}
+
+.bdShare {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--dsw-label-caption);
+}
+
+.bdEmpty {
+	padding: 14px 4px;
+	font-size: 12.5px;
+	color: var(--dsw-label-caption);
+	text-align: center;
+}
+
+/* ── 行 5：活动热力图 ─────────────────────────────── */
+
+.activityCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px 18px 14px;
+	min-width: 0;
+}
+
+.heatLegend {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	flex: none;
+}
+
+.heatLegendSwatch {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2.5px;
+}
+
+.heatLegendSwatch[data-level="0"] {
+	background: var(--usage-heat-0);
+}
+
+.heatLegendSwatch[data-level="1"] {
+	background: var(--usage-heat-1);
+}
+
+.heatLegendSwatch[data-level="2"] {
+	background: var(--usage-heat-2);
+}
+
+.heatLegendSwatch[data-level="3"] {
+	background: var(--usage-heat-3);
+}
+
+.heatLegendSwatch[data-level="4"] {
+	background: var(--usage-heat-4);
+}
+
+.heatWrap {
+	position: relative;
+	min-width: 0;
+}
+
+.heatScroll {
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding-bottom: 2px;
+}
+
+.heatSvg {
+	display: block;
+	width: 100%;
+	height: auto;
+	min-width: 560px;
+}
+
+.heatMonthLabel {
+	fill: var(--dsw-label-caption);
+	font-size: 10.5px;
+}
+
+.heatDayLabel {
+	fill: var(--dsw-label-caption);
+	font-size: 10.5px;
+}
+
+.heatCell {
+	stroke: none;
+}
+
+.heatCell[data-level="0"] {
+	fill: var(--usage-heat-0);
+}
+
+.heatCell[data-level="1"] {
+	fill: var(--usage-heat-1);
+}
+
+.heatCell[data-level="2"] {
+	fill: var(--usage-heat-2);
+}
+
+.heatCell[data-level="3"] {
+	fill: var(--usage-heat-3);
+}
+
+.heatCell[data-level="4"] {
+	fill: var(--usage-heat-4);
+}
+
+.heatCell[data-future="true"] {
+	fill: transparent;
+}
+
+.heatCellToday {
+	stroke: var(--dsw-label-secondary);
+	stroke-width: 1.2;
+}
+
+.activityStats {
+	display: flex;
+	margin: 0;
+	padding: 10px 0 0;
+	border-top: 0.5px solid var(--dsw-border-l1);
+}
+
+.activityStat {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 0 10px;
+	border-left: 0.5px solid var(--dsw-border-l1);
+}
+
+.activityStat:first-child {
+	padding-left: 0;
+	border-left: 0;
+}
+
+.activityStatLabel {
+	font-size: 11.5px;
+	line-height: 16px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.activityStatValue {
+	font-size: 15px;
+	line-height: 21px;
+	font-weight: 700;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.activityStatTail {
+	margin-left: 4px;
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--dsw-label-caption);
+}
+
+.activityStatSub {
+	font-size: 11px;
+	line-height: 15px;
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ── 行 5：按小时的分布 ─────────────────────────────── */
+
+.hourCard {
+	composes: card;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px 18px 14px;
+	min-width: 0;
+}
+
+.hourPlot {
+	position: relative;
+	margin-top: 4px;
+	min-width: 0;
+}
+
+.hourBars {
+	position: relative;
+	display: grid;
+	grid-template-columns: repeat(24, minmax(0, 1fr));
+	align-items: end;
+	gap: 3px;
+	height: 130px;
+	border-bottom: 0.5px solid var(--dsw-border-l2, var(--dsw-border-l1));
+}
+
+.hourBand {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-radius: 4px;
+	background: var(--usage-hour-band);
+	pointer-events: none;
+}
+
+.hourBarSlot {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	align-items: flex-end;
+	justify-content: center;
+	height: 100%;
+	min-width: 0;
+}
+
+.hourBar {
+	display: block;
+	width: 100%;
+	border-radius: 3px 3px 0 0;
+	background: var(--usage-hour);
+	transition: opacity 120ms ease;
+}
+
+.hourBarSlot[data-peak="true"] .hourBar {
+	background: var(--usage-hour-peak);
+}
+
+.hourBarSlot[data-on="true"] .hourBar {
+	opacity: 0.72;
+}
+
+.hourAxis {
+	position: relative;
+	height: 18px;
+	margin-top: 4px;
+	font-size: 11px;
+	color: var(--dsw-label-caption);
+}
+
+.hourAxisTick {
+	position: absolute;
+	top: 0;
+	white-space: nowrap;
+}
+
+.hourSummary {
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--dsw-label-caption);
+}
+
+.hourSummaryStrong {
+	color: var(--dsw-label-secondary);
+	font-weight: 500;
+}
+
+/* ── 响应式 ─────────────────────────────── */
+
+/* 窄卡（手机 390px 或桌面窄列）：数值 + 单位占满整行、30 天费用完整换行，迷你柱移到下方并等比撑满，不再与数值重叠 */
+@container usage-hero (max-width: 420px) {
+	.heroBody {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.heroMain {
+		flex: 0 1 auto;
+	}
+	.heroValue {
+		font-size: 28px;
+		line-height: 34px;
+	}
+	.sparkBars {
+		width: 100%;
+		height: auto;
+		aspect-ratio: 180 / 44;
+	}
+}
+
+@media (max-width: 980px) {
+	.rowCharts,
+	.rowActivity {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 960px) {
+	.rowMetrics {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 900px) {
+	.rowHero {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 560px) {
+	.planBody {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.planWindowsWrap {
+		max-width: 100%;
+		justify-content: flex-start;
+	}
+	.planValue {
+		font-size: 24px;
+		line-height: 30px;
+	}
+	.planValueWord {
+		font-size: 19px;
+		line-height: 28px;
+	}
+	.planBadgeName {
+		max-width: 110px;
+	}
+}
+
+@media (max-width: 720px) {
+	.content {
+		padding: 14px 16px 28px;
+	}
+	.activityStats {
+		flex-wrap: wrap;
+		row-gap: 10px;
+	}
+	.activityStat {
+		flex: 1 1 40%;
+		padding-left: 8px;
+	}
+	.activityStat:nth-child(odd) {
+		border-left: 0;
+		padding-left: 0;
+	}
+}
+
+/* ≤840px：对齐 globals.css `.pi-main > .hairline-b`，给左上角固定的 44px 工作区按钮（12px 内边距）让出
+   calc(env(safe-area-inset-left, 0px) + 68px) 左边距，并兼顾顶部纵向安全区（刘海/状态栏）；放在 720 规则之后确保覆盖。 */
+@media (max-width: 840px) {
+	.header {
+		padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+		padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+		padding-bottom: 12px;
+		padding-left: calc(env(safe-area-inset-left, 0px) + 68px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.spinning,
+	.skeleton {
+		animation: none;
+	}
+}

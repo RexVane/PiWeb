@@ -1,0 +1,193 @@
+/* ============================================================
+   墨曜 / Ink Fox —— Kettu 视觉令牌移植（第 4 套外观）
+   独立文件，不修改 globals.css；运行时由 theme.ts 以 <style id="piweb-ink-fox-theme">
+   幂等注入，构建期也会随组件导入进入样式包。
+   亮/暗两套：html/body[data-pebrel-theme="ink-fox"] 与 [data-ds-dark-theme]。
+   ============================================================ */
+
+/* ---------- 亮色 ---------- */
+html[data-pebrel-theme="ink-fox"],
+body[data-pebrel-theme="ink-fox"] {
+	--dsw-bg-base: #ffffff;
+	--pw-page-bg: #f4f4f5;
+	--dsw-sidebar-fill: #f8f8f8;
+	--dsw-drawer-fill: #f8f8f8;
+	--dsw-bg-elevated: #ffffff;
+	--dsw-input-major: #ffffff;
+	--dsw-bubble: #f4f4f5;
+	--dsw-hover: rgba(0, 0, 0, 0.04);
+	--dsw-active: rgba(0, 0, 0, 0.06);
+	--dsw-selector: rgba(0, 0, 0, 0.05);
+	--dsw-label-primary: #262626;
+	--dsw-label-secondary: #5c5c5c;
+	--dsw-label-tertiary: #686868;
+	--dsw-label-caption: #747474;
+	--dsw-border-l1: rgba(0, 0, 0, 0.06);
+	--dsw-border-l2: rgba(0, 0, 0, 0.10);
+	--dsw-border-l3: rgba(0, 0, 0, 0.16);
+	--dsw-border-l4: rgba(0, 0, 0, 0.24);
+	--dsw-border-strong: rgba(0, 0, 0, 0.32);
+	--dsw-accent: #d94a14;
+	--dsw-accent-fill: #f2581b;
+	--dsw-accent-soft: rgba(242, 88, 27, 0.11);
+	--dsw-warn: #b06f12;
+	--dsw-success: #1f8a56;
+	--dsw-danger: #c93a33;
+	--dsw-layer-2: #ffffff;
+	--dsw-layer-3: #f5f5f6;
+	--dsw-btn-elevated: #ffffff;
+	--dsw-btn-floating-hover: #efeff1;
+	--dsw-module-platform: #f4f4f5;
+	--dsw-glass-popover: rgba(255, 255, 255, 0.97);
+	--dsw-glass-input: #ffffff;
+	--dsw-glass-modal: rgba(255, 255, 255, 0.98);
+	--dsw-mask: rgba(0, 0, 0, 0.28);
+	--dsw-elevation-stroke: var(--dsw-border-l2);
+	--pw-radius-control: 9px;
+	--pw-radius-card: 14px;
+	--pw-radius-panel: 18px;
+	--pw-radius-modal: 20px;
+	--pw-user-bubble-bg: #f4f4f5;
+	--pw-user-bubble-border: rgba(0, 0, 0, 0.06);
+	--pw-user-bubble-border-hover: rgba(0, 0, 0, 0.10);
+	--pw-user-bubble-text: #262626;
+}
+
+/* ---------- 暗色（默认） ---------- */
+html[data-pebrel-theme="ink-fox"][data-ds-dark-theme],
+body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] {
+	--dsw-bg-base: #141416;
+	--pw-page-bg: #0e0e10;
+	--dsw-sidebar-fill: #0e0e10;
+	--dsw-drawer-fill: #0e0e10;
+	--dsw-bg-elevated: #212124;
+	--dsw-input-major: #1b1b1e;
+	--dsw-bubble: #212124;
+	--dsw-hover: rgba(255, 255, 255, 0.05);
+	--dsw-active: rgba(255, 255, 255, 0.07);
+	--dsw-selector: rgba(255, 255, 255, 0.06);
+	--dsw-label-primary: #d0d0d0;
+	--dsw-label-secondary: #ababab;
+	--dsw-label-tertiary: #98989b;
+	--dsw-label-caption: #85858a;
+	--dsw-border-l1: rgba(255, 255, 255, 0.06);
+	--dsw-border-l2: rgba(255, 255, 255, 0.10);
+	--dsw-border-l3: rgba(255, 255, 255, 0.16);
+	--dsw-border-l4: rgba(255, 255, 255, 0.24);
+	--dsw-border-strong: rgba(255, 255, 255, 0.30);
+	--dsw-accent: #f2581b;
+	--dsw-accent-fill: #f2581b;
+	--dsw-accent-soft: rgba(242, 88, 27, 0.14);
+	--dsw-warn: #d9942c;
+	--dsw-success: #1f9d63;
+	--dsw-danger: #d8423b;
+	--dsw-layer-2: #212124;
+	--dsw-layer-3: #2a2a2d;
+	--dsw-btn-elevated: #212124;
+	--dsw-btn-floating-hover: #2a2a2d;
+	--dsw-module-platform: #1b1b1e;
+	--dsw-glass-popover: rgba(30, 30, 32, 0.96);
+	--dsw-glass-input: #1b1b1e;
+	--dsw-glass-modal: rgba(28, 28, 30, 0.97);
+	--dsw-mask: rgba(0, 0, 0, 0.55);
+	--dsw-elevation-stroke: var(--dsw-border-l2);
+	--pw-user-bubble-bg: #2a2a2d;
+	--pw-user-bubble-border: rgba(255, 255, 255, 0.06);
+	--pw-user-bubble-border-hover: rgba(255, 255, 255, 0.10);
+	--pw-user-bubble-text: #d0d0d0;
+	--pw-specular-rim: rgba(255, 255, 255, 0.05);
+	--pw-specular-inner: rgba(0, 0, 0, 0.25);
+	--pw-code-header-bg: rgba(255, 255, 255, 0.03);
+}
+
+/* ---------- 用户消息气泡：低饱和柔和灰（不用亮蓝） ---------- */
+html[data-pebrel-theme="ink-fox"] .msg-user-bubble,
+body[data-pebrel-theme="ink-fox"] .msg-user-bubble {
+	background: var(--pw-user-bubble-bg);
+	border-color: var(--pw-user-bubble-border);
+	color: var(--pw-user-bubble-text);
+	border-radius: 16px;
+}
+html[data-pebrel-theme="ink-fox"] .msg-user-bubble:hover,
+body[data-pebrel-theme="ink-fox"] .msg-user-bubble:hover {
+	border-color: var(--pw-user-bubble-border-hover);
+}
+html[data-pebrel-theme="ink-fox"] .msg-user-bubble .md :not(pre) > code,
+body[data-pebrel-theme="ink-fox"] .msg-user-bubble .md :not(pre) > code {
+	background: rgba(0, 0, 0, 0.05);
+	border-color: rgba(0, 0, 0, 0.06);
+	color: inherit;
+}
+html[data-pebrel-theme="ink-fox"][data-ds-dark-theme] .msg-user-bubble .md :not(pre) > code,
+body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] .msg-user-bubble .md :not(pre) > code {
+	background: rgba(255, 255, 255, 0.08);
+	border-color: rgba(255, 255, 255, 0.08);
+	color: inherit;
+}
+
+/* ---------- 输入卡：发丝线 + 18px 圆角 ---------- */
+html[data-pebrel-theme="ink-fox"] .isx-composer,
+body[data-pebrel-theme="ink-fox"] .isx-composer {
+	border-radius: var(--pw-radius-panel) !important;
+	border: 1px solid var(--dsw-border-l2);
+	background: var(--dsw-glass-input);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+html[data-pebrel-theme="ink-fox"][data-ds-dark-theme] .isx-composer,
+body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] .isx-composer {
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+html[data-pebrel-theme="ink-fox"] .isx-composer:focus-within,
+body[data-pebrel-theme="ink-fox"] .isx-composer:focus-within {
+	border-color: color-mix(in srgb, var(--dsw-accent-fill) 55%, var(--dsw-border-l2));
+}
+html[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"],
+body[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"] {
+	border-color: color-mix(in srgb, var(--dsw-accent-fill) 42%, transparent) !important;
+	box-shadow: 0 0 0 1px rgba(242, 88, 27, 0.22), 0 6px 20px -8px rgba(242, 88, 27, 0.35);
+}
+html[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"]::before,
+body[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"]::before {
+	background: linear-gradient(115deg, rgba(242, 88, 27, 0.12) 0%, #f2581b 28%, #ffb36b 50%, #f2581b 72%, rgba(242, 88, 27, 0.12) 100%);
+	background-size: 260% 260%;
+}
+html[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"]::after,
+body[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"]::after {
+	background: linear-gradient(90deg, #f2581b, #ffb36b);
+}
+
+/* ---------- 发送圆钮：狐橙填充 ---------- */
+html[data-pebrel-theme="ink-fox"] .btn-primary-circle,
+body[data-pebrel-theme="ink-fox"] .btn-primary-circle {
+	background: var(--dsw-accent-fill);
+	color: #ffffff;
+	box-shadow: 0 2px 10px rgba(242, 88, 27, 0.28);
+}
+html[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled),
+body[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled) {
+	box-shadow: 0 0 16px rgba(242, 88, 27, 0.42), 0 0 22px rgba(242, 88, 27, 0.2);
+}
+
+/* ---------- 发丝线卡片 / 角色圆点等轻微收敛 ---------- */
+html[data-pebrel-theme="ink-fox"] .isx-card,
+body[data-pebrel-theme="ink-fox"] .isx-card {
+	border-color: var(--dsw-border-l1);
+}
+html[data-pebrel-theme="ink-fox"] .isx-ring-btn,
+body[data-pebrel-theme="ink-fox"] .isx-ring-btn {
+	border-radius: 8px;
+}
+html[data-pebrel-theme="ink-fox"] .pw-ref-chip,
+body[data-pebrel-theme="ink-fox"] .pw-ref-chip {
+	border-radius: 8px;
+}
+html[data-pebrel-theme="ink-fox"] .pw-cmd-chip,
+body[data-pebrel-theme="ink-fox"] .pw-cmd-chip {
+	background: var(--dsw-accent-soft);
+	border-color: color-mix(in srgb, var(--dsw-accent) 26%, transparent);
+	color: var(--dsw-accent);
+}
+html[data-pebrel-theme="ink-fox"] ::selection,
+body[data-pebrel-theme="ink-fox"] ::selection {
+	background: color-mix(in srgb, var(--dsw-accent-fill) 26%, transparent);
+}

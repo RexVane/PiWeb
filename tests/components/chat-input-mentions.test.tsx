@@ -32,7 +32,8 @@ function stubIndex(files: string[] = FILES, extra: { source?: "git" | "disk"; tr
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
-			if (url.startsWith("/api/git?") && url.includes("branches=1")) {
+			// 分支选择器与托盘行都会读 Git 摘要：不计入 @ 候选清单的请求统计
+			if (url.startsWith("/api/git?") && (url.includes("branches=1") || url.includes("summary=1"))) {
 				return {
 					ok: true,
 					status: 200,

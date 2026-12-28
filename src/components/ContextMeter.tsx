@@ -33,7 +33,7 @@ type ContextSource = {
 
 const EMPTY_MESSAGES: ContextMessage[] = [];
 
-export const ContextMeter = memo(function ContextMeter({ percent, tokens, contextWindow, model, source, label }: {
+export const ContextMeter = memo(function ContextMeter({ percent, tokens, contextWindow, model, source, label, showPercent = false }: {
 	percent: number | null;
 	tokens: number | null;
 	contextWindow: number | null;
@@ -42,6 +42,8 @@ export const ContextMeter = memo(function ContextMeter({ percent, tokens, contex
 	/** 覆盖「上下文估算」这个措辞：拿到真实用量时不该叫估算 */
 	label?: string;
 	source?: ContextSource;
+	/** 在圆环旁显示紧凑占用百分比（外部托盘传 true；默认关闭，避免看板等位置重复百分比） */
+	showPercent?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const { t } = useI18n();
@@ -109,24 +111,40 @@ export const ContextMeter = memo(function ContextMeter({ percent, tokens, contex
 		: percent === null && !recomputed
 			? t.contextUnknown
 			: `${fmtPercent(p)} ${label ?? t.contextEstimated}`;
+	const displayPercent = postCompactionPercent !== null
+		? postCompactionPercent
+		: percent === null && !recomputed
+			? null
+			: p;
+	const percentText = displayPercent === null ? "—" : `${Math.round(Math.max(0, Math.min(100, displayPercent)))}%`;
 	const barAnchor = anchor ?? estimatedFromChars;
 
 	return (
 		<div className="relative">
 			<button
-				className="icon-btn isx-ring-btn"
-				style={{ width: 28, height: 28 }}
+				className={`icon-btn isx-ring-btn${showPercent ? " isx-ring-btn-percent" : ""}`}
+				style={showPercent ? { width: "auto", height: 24, minWidth: 24, padding: "0 5px 0 3px", gap: 4 } : { width: 28, height: 28 }}
 				title={usageLabel}
 				aria-label={usageLabel}
 				onMouseEnter={() => void loadContextInspectorModal()}
 				onFocus={() => void loadContextInspectorModal()}
 				onClick={() => setOpen((o) => !o)}
 			>
-				<svg width="14" height="14" viewBox="0 0 14 14">
+				<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
 					<circle cx="7" cy="7" r={r} fill="none" stroke="var(--dsw-border-l3)" strokeWidth="2" />
 					<circle cx="7" cy="7" r={r} fill="none" stroke={ringPercent > 85 ? "var(--dsw-warn)" : "var(--dsw-label-primary)"} strokeWidth="2"
 						strokeDasharray={`${circumference * Math.max(0, Math.min(100, ringPercent)) / 100} ${circumference}`} transform="rotate(-90 7 7)" strokeLinecap="round" />
 				</svg>
+				{showPercent && (
+					<span
+						className="isx-ring-percent"
+						data-testid="context-meter-percent"
+						aria-hidden="true"
+						style={{ fontSize: 12, fontWeight: 500, lineHeight: 1, color: "var(--dsw-label-secondary)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+					>
+						{percentText}
+					</span>
+				)}
 			</button>
 			{open && (
 				<ContextInspectorModal

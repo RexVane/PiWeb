@@ -99,4 +99,19 @@ describe("workspace picker API and native process", () => {
 		expect(await response.json()).toEqual({ success: true, data: { path: null, canceled: false, remote: true } });
 		await expect(fs.stat(called)).rejects.toMatchObject({ code: "ENOENT" });
 	});
+
+	it("uses the 打开项目 title and an ASCII-only picker script whose button label is 选择文件夹", async () => {
+		const ps1 = await fs.readFile(path.join(process.cwd(), "scripts", "pick-folder.ps1"));
+		// Windows PowerShell 5.1 无 BOM 按 GBK 解析脚本：必须保持纯 ASCII
+		expect([...ps1].every((byte) => byte < 128)).toBe(true);
+		const text = ps1.toString("ascii");
+		const match = text.match(/OkLabel\s*=\s*"([^"]+)"/);
+		expect(match).toBeTruthy();
+		// 脚本里的 \uXXXX 转义解出来必须正确（UTF-8 语义）
+		expect(JSON.parse(`"${match![1]}"`)).toBe("选择文件夹");
+
+		const source = await fs.readFile(path.join(process.cwd(), "src", "lib", "workspace-store.ts"), "utf8");
+		expect(source).toContain('purpose === "source" ? "选择本地目录" : "打开项目"');
+		expect(source).not.toContain("选择工作区文件夹");
+	});
 });
