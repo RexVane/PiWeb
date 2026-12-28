@@ -741,8 +741,9 @@ describe("格式化与 0 除保护", () => {
 });
 
 describe("CSV 导出与请求 URL", () => {
-	const t1 = new Date(2026, 9, 20, 9, 5).getTime();
-	const t2 = new Date(2026, 9, 20, 10, 30).getTime();
+	// 固定 UTC 时间点，与下方固定的 ISO 断言（2026-10-20T01:05:00.000Z / 02:30:00.000Z）对应，不依赖运行机器的本地时区。
+	const t1 = Date.UTC(2026, 9, 20, 1, 5);
+	const t2 = Date.UTC(2026, 9, 20, 2, 30);
 	const records: UsageRecord[] = [
 		record({ ts: t2, model: 'gpt,"x"', provider: "openai", cwd: "D:\\workspace\\demo-app, Inc", input: 2000, output: 100, tokens: 2600, cost: 0, hasCost: false }),
 		record({ ts: t1, model: "grok-4.7", provider: "xai", cwd: "D:\\workspace\\demo-app", input: 4669, output: 463, cacheRead: 1152, cacheWrite: 0, tokens: 6284, cost: 0.0126, hasCost: true }),
