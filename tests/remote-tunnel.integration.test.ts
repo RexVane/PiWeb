@@ -44,13 +44,19 @@ afterAll(async () => {
 	vi.unstubAllEnvs();
 });
 
+/** 只保留 Node 网络错误的稳定 code（DNS/超时/TLS 等）；原始 message 可能含主机名，绝不进日志。 */
+function networkErrorCode(error: unknown): string {
+	const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+	return typeof code === "string" && /^[A-Z0-9_-]{2,64}$/.test(code) ? code : "NETWORK_ERROR";
+}
+
 /** 用 node:http(s) 而不是 fetch —— 只有它能自定义 Host 头，也避开 fetch 的代理行为差异 */
 function get(url: string, host?: string, timeoutMs = 25_000, extraHeaders: http.OutgoingHttpHeaders = {}) {
 	const target = new URL(url);
 	const mod = target.protocol === "https:" ? https : http;
-	return new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders; error?: string }>((resolve) => {
+	return new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders; error?: string; errorCode?: string }>((resolve) => {
 		const agent = mod === https ? new https.Agent({ proxyEnv: process.env.NODE_USE_ENV_PROXY === "1" ? { ...process.env } : undefined }) : new http.Agent({ proxyEnv: { NODE_ENV: "test" } });
-		const finish = (result: { status: number; body: string; headers?: http.IncomingHttpHeaders; error?: string }) => { agent.destroy(); resolve({ headers: {}, ...result }); };
+		const finish = (result: { status: number; body: string; headers?: http.IncomingHttpHeaders; error?: string; errorCode?: string }) => { agent.destroy(); resolve({ headers: {}, ...result }); };
 		const request = mod.request({
 			host: target.hostname,
 			port: target.port || (target.protocol === "https:" ? 443 : 80),
@@ -63,10 +69,10 @@ function get(url: string, host?: string, timeoutMs = 25_000, extraHeaders: http.
 			const chunks: Buffer[] = [];
 			response.on("data", (chunk: Buffer) => chunks.push(chunk));
 			response.on("end", () => finish({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
-			response.on("error", (error) => finish({ status: 0, body: "", error: error.message }));
+			response.on("error", (error) => finish({ status: 0, body: "", error: error.message, errorCode: networkErrorCode(error) }));
 		});
-		request.on("timeout", () => { request.destroy(); finish({ status: 0, body: "", error: "timeout" }); });
-		request.on("error", (error) => finish({ status: 0, body: "", error: error.message }));
+		request.on("timeout", () => { request.destroy(); finish({ status: 0, body: "", error: "timeout", errorCode: "ETIMEDOUT" }); });
+		request.on("error", (error) => finish({ status: 0, body: "", error: error.message, errorCode: networkErrorCode(error) }));
 		request.end();
 	});
 }
@@ -125,7 +131,7 @@ describe("real cloudflared tunnel", () => {
 		vi.stubEnv("PIWEB_REMOTE_LAN_PORT", String(lanPort));
 
 		const lan = await startLan(lanPort, "127.0.0.1", upstreamPort);
-		expect(lan.running, `局域网入口没起来：${lan.error}`).toBe(true);
+		expect(lan.running, "局域网入口没起来").toBe(true);
 
 		// 第一步：本地就验证「代理 + 注入」是通的（不带 Host 或回环 Host 都不该注入）
 		const loopback = await get(`http://127.0.0.1:${lanPort}/`);
@@ -144,7 +150,14 @@ describe("real cloudflared tunnel", () => {
 			await refreshPublicStatus();
 		}
 		const pub = remoteStatus().public;
-		expect(pub.error, `隧道失败：${pub.error}`).toBeNull();
+		// 就绪超时诊断：只在本测试创建的 quick tunnel 尚未就绪时，对该隧道自己的 /api/health
+		// 做一次有界、无凭证检查；只输出固定字段与 HTTP 状态/安全错误 code，绝不打印地址、响应体或原始错误。
+		if (!pub.ready && pub.url && /^https:\/\/[a-z0-9][a-z0-9-]*\.trycloudflare\.com$/.test(pub.url)) {
+			const health = await get(`${pub.url}/api/health`, undefined, 10_000);
+			const outcome = health.status > 0 ? `status=${health.status}` : `errorCode=${health.errorCode ?? "NETWORK_ERROR"}`;
+			console.log(`tunnel diagnostic: running=${pub.running} hasUrl=${Boolean(pub.url)} ${outcome}`);
+		}
+		expect(pub.error, "隧道未就绪").toBeNull();
 		expect(pub.ready).toBe(true);
 		expect(pub.url).toMatch(/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/);
 		expect((process.env.PI_WEB_TRUSTED_HOSTS ?? "").split(",")).toContain(new URL(pub.url!).hostname);
@@ -155,7 +168,7 @@ describe("real cloudflared tunnel", () => {
 		for (let attempt = 0; Date.now() < pageDeadline && !html; attempt += 1) {
 			const result = await get(pub.url!, undefined, 15_000);
 			if (result.status === 200) html = result.body;
-			else console.log(`attempt ${attempt + 1}: status=${result.status} error=${result.error ?? "-"} body=${result.body.slice(0, 160)}`);
+			else console.log(`attempt ${attempt + 1}: status=${result.status}${result.errorCode ? ` code=${result.errorCode}` : ""}`);
 			if (!html) await new Promise((resolve) => setTimeout(resolve, 4_000));
 		}
 		expect(html, "公网地址没拉到页面").not.toBe("");
