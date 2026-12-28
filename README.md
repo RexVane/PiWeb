@@ -87,7 +87,9 @@ npm install -g @rexvane/piweb@latest
 | `--public-url <url>` | Public origin for login link &amp; Host allowlist (`PI_WEB_PUBLIC_URL`) |
 | `--dev` / `--no-open` / `-h` | Dev mode (loopback only) / skip browser launch / help |
 
-For mobile access, scan the QR code in **Settings → Remote access** (`0.0.0.0:30142` proxy + Cloudflare quick tunnel). Full environment variables (`PI_CODING_AGENT_DIR`, auth, proxies) and rollback steps live in the docs below.
+For mobile access, scan the QR code in **Settings → Remote access** (`0.0.0.0:30142` proxy + Cloudflare quick tunnel). A new tunnel's DNS record can take several minutes to appear. Leave the connection open while PiWeb checks the public address. You can use the LAN address in the meantime if both devices are on the same network.
+
+The docs below cover environment variables (`PI_CODING_AGENT_DIR`, auth, proxies) and rollback steps.
 
 ## Documentation
 
