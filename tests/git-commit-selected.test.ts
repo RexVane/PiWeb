@@ -257,9 +257,14 @@ describe("gitCommitSelected", () => {
 			git("add", "staged.txt");
 			await fs.writeFile(path.join(dir, "new.txt"), "n\n");
 
-			const hook = path.join(dir, ".git", "hooks", "pre-commit");
-			await fs.mkdir(path.dirname(hook), { recursive: true });
+			// 显式指定本测试仓库的 hooks 目录，避免被用户级 core.hooksPath 覆盖
+			const hooksDir = path.join(dir, ".git", "hooks");
+			git("config", "core.hooksPath", hooksDir.replace(/\\/g, "/"));
+			const hook = path.join(hooksDir, "pre-commit");
+			await fs.mkdir(hooksDir, { recursive: true });
 			await fs.writeFile(hook, "#!/bin/sh\nexit 1\n");
+			// POSIX 上 Git 只执行带可执行位的钩子；Windows 由 Git for Windows 通过 sh 运行
+			if (process.platform !== "win32") await fs.chmod(hook, 0o755);
 
 			const headBefore = git("rev-parse", "HEAD");
 			const statusBefore = statusOf(git);
