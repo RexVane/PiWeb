@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { Profiler, type ComponentProps } from "react";
 import { GitWorkbench } from "@/components/git-workbench";
 import type {
 	WorkbenchBranches,
@@ -403,6 +403,30 @@ describe("GitWorkbench top bar, branch menu and explicit Git actions", () => {
 		expect(pullBtn.getAttribute("title")).toContain("尚未设置上游");
 		expect(screen.queryByTestId("git-workbench-github-link")).toBeNull();
 		expect(callBodies(calls, "pull")).toHaveLength(0);
+	});
+
+	it("preserves a branch click as soon as the top bar appears, then closes the menu on workspace change", async () => {
+		const gate = deferred();
+		installFetch({ infoDelay: gate.promise });
+		let clicked = false;
+		const openOnMount = () => {
+			const button = screen.queryByTestId("git-workbench-branch-btn");
+			if (!button || clicked) return;
+			clicked = true;
+			button.click();
+		};
+		const workbench = (cwd: string) => (
+			<Profiler id="branch-menu" onRender={openOnMount}>
+				<GitWorkbench cwd={cwd} active />
+			</Profiler>
+		);
+		const view = render(workbench(CWD));
+		await act(async () => gate.resolve());
+		expect(screen.getByTestId("git-workbench-branch-btn").getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("git-workbench-branch-item-main")).toBeTruthy();
+		view.rerender(workbench("/repo/other"));
+		await waitReady();
+		expect(screen.queryByTestId("git-workbench-branch-menu")).toBeNull();
 	});
 
 	it("switches branches through the real branch menu and resets drafts / refreshes", async () => {

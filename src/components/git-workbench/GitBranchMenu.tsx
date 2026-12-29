@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	IconBranchOutline16,
 	IconCheckOutline14,
@@ -41,7 +41,8 @@ export function GitBranchMenu({ cwd, info, branches, t, disabled, acquireWrite, 
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 
-	useEffect(() => {
+	// 工作区变化会重新挂载菜单。在卸载时立即作废旧仓库的切换请求。
+	useLayoutEffect(() => {
 		aliveRef.current = true;
 		return () => {
 			aliveRef.current = false;
@@ -49,14 +50,6 @@ export function GitBranchMenu({ cwd, info, branches, t, disabled, acquireWrite, 
 			switchingRef.current = false;
 		};
 	}, []);
-
-	useEffect(() => {
-		seqRef.current += 1;
-		switchingRef.current = false;
-		setSwitching(null);
-		setOpen(false);
-		setError(null);
-	}, [cwd]);
 
 	const closeMenu = useCallback(() => {
 		setOpen(false);

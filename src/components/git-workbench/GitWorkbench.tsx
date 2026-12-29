@@ -413,6 +413,7 @@ export function GitWorkbench({ cwd, active = true, gitRefreshKey, command, onOpe
 				<div className={css.topBar} data-testid="git-workbench-topbar">
 					<div className={css.branchArea}>
 						<GitBranchMenu
+							key={cwd}
 							cwd={cwd}
 							info={info}
 							branches={branches}
