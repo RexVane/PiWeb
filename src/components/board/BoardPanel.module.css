@@ -203,22 +203,30 @@
 	gap: 6px;
 }
 
+/* 看板项目卡上下文入口：点击范围固定，平时无胶囊底色和描边，仅指针悬停时绘制胶囊。 */
 .ctxPill {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
 	gap: 7px;
 	height: 22px;
-	padding: 0 9px;
-	border: 1px solid var(--dsw-border-l1);
+	padding: 0 8px;
+	border: 0;
 	border-radius: 999px;
-	background: var(--board-badge-bg);
-	transition: background-color 140ms ease, border-color 140ms ease;
+	background: transparent;
+	box-shadow: none;
+	transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
-.ctxPill:hover {
-	background: var(--dsw-hover);
-	border-color: var(--dsw-border-l2);
+@media (hover: hover) and (pointer: fine) {
+	.ctxPill:hover {
+		background: var(--dsw-hover);
+		box-shadow: inset 0 0 0 1px var(--dsw-border-l1);
+	}
+
+	.ctxPill:hover .ctxPct:not(.ctxPctWarn) {
+		color: var(--dsw-label-primary);
+	}
 }
 
 .ctxPill:has(:focus-visible) {
@@ -1638,6 +1646,7 @@
 	.projectChevron,
 	.secCaret,
 	.moreChev,
+	.ctxPill,
 	.ctxFill {
 		transition: none;
 	}

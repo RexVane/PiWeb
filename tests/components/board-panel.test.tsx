@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BoardFloatingRail } from "@/components/board/BoardFloatingRail";
@@ -804,6 +806,18 @@ describe("BoardPanel", () => {
 		expect(meterButton.getAttribute("title")).toContain("28.00%");
 		fireEvent.click(meterButton);
 		expect(await screen.findByTestId("context-inspector-modal")).toBeTruthy();
+	});
+
+	it("keeps the project card context capsule borderless until pointer hover", () => {
+		const css = readFileSync(path.join(process.cwd(), "src/components/board/BoardPanel.module.css"), "utf8");
+		const baseRule = css.match(/\.ctxPill\s*\{[^}]*\}/)?.[0] ?? "";
+		expect(baseRule).toContain("border: 0;");
+		expect(baseRule).toContain("background: transparent;");
+		expect(baseRule).toContain("box-shadow: none;");
+		const hoverBlock = css.match(/@media \(hover: hover\) and \(pointer: fine\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+		expect(hoverBlock).toContain(".ctxPill:hover");
+		expect(hoverBlock).toContain("background: var(--dsw-hover);");
+		expect(hoverBlock).toContain("box-shadow: inset 0 0 0 1px var(--dsw-border-l1);");
 	});
 
 	it("expands project details, copies the path and invokes quick actions", async () => {
