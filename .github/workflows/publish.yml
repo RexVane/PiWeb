@@ -165,8 +165,31 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
 
       - name: Publish
+        id: registry
         working-directory: ${{ runner.temp }}/piweb-release
+        env:
+          NPM_CONFIG_LOGS_DIR: ${{ runner.temp }}/piweb-npm-logs
         run: npm publish ./rexvane-piweb-${{ needs.validate.outputs.version }}.tgz --ignore-scripts --provenance --access public --registry=https://registry.npmjs.org
+
+      # npm reports ENEEDAUTH for both identity and exchange failures. Only emit HTTP
+      # status codes. Never print the request URLs, credentials or raw debug logs.
+      - name: Diagnose npm trusted publishing
+        if: failure() && steps.registry.outcome == 'failure'
+        run: |
+          node --input-type=module <<'JS'
+          import { existsSync, readdirSync, readFileSync } from "node:fs";
+          const dir = process.env.RUNNER_TEMP + "/piweb-npm-logs";
+          if (!existsSync(dir)) process.exit(0);
+          const log = readdirSync(dir).filter(name => name.endsWith(".log"))
+            .map(name => readFileSync(dir + "/" + name, "utf8")).join("\n");
+          if (!log.includes("ENEEDAUTH")) process.exit(0);
+          const github = log.match(/http fetch GET https:\/\/\S+audience=npm%3Aregistry\.npmjs\.org\S* (\d{3})\b/i)?.[1];
+          const npm = log.match(/http fetch POST (\d{3}) https:\/\/registry\.npmjs\.org\/-\/npm\/v1\/oidc\//)?.[1];
+          console.error(`::error::GitHub OIDC HTTP ${github ?? "unknown"}, npm OIDC exchange HTTP ${npm ?? "unknown"}`);
+          if (["400", "401", "403", "404"].includes(npm)) {
+            console.error("::error::Check @rexvane/piweb trusted publisher for RexVane/PiWeb, publish.yml, no environment, and Allow npm publish.");
+          }
+          JS
 
       - name: Push the release tag
         run: |
