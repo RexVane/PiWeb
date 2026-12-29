@@ -14,6 +14,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -195,8 +196,8 @@ export function BranchSummaryPopover({
 		setNote(null);
 	}, [cwd]);
 
-	// 统一 Esc：先关确认弹窗 → 下拉；返回 false 时由 BranchSelector 关闭整个浮窗
-	useEffect(() => {
+	// Esc 先关确认弹窗、再关下拉。随 DOM 同步更新，避免错误已显示时仍按推送中处理。
+	useLayoutEffect(() => {
 		escapeHandlerRef.current = () => {
 			if (confirmOpen) {
 				if (!pushBusy) {
@@ -216,7 +217,7 @@ export function BranchSummaryPopover({
 		return () => {
 			escapeHandlerRef.current = null;
 		};
-	});
+	}, [escapeHandlerRef, confirmOpen, pushBusy, navMenuOpen]);
 
 	// 确认弹窗打开后聚焦主按钮
 	useEffect(() => {

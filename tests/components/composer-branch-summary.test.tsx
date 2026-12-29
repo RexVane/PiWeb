@@ -6,7 +6,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
+import { Profiler, type ComponentProps } from "react";
 import { BranchSelector } from "@/components/composer/BranchSelector";
 import { BRANCH_SUMMARY_DICTS } from "@/i18n-branch-summary";
 import { I18nProvider } from "@/i18n";
@@ -435,6 +435,32 @@ describe("BranchSelector 分支摘要浮窗", () => {
 		await waitFor(() => expect(screen.queryByTestId("branch-summary-confirm")).toBeNull());
 		expect(screen.getByTestId("branch-summary-popover")).toBeTruthy();
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+	});
+
+	it("推送错误刚显示时按一次 Esc 就关闭确认框并还原焦点", async () => {
+		stubGitFetch({ onPost: () => ({ success: false, error: "no remote configured" }) });
+		// 在错误写入 DOM 的同一次提交中按键，避免等待被动 effect 掩盖旧的忙碌状态。
+		let pressed = false;
+		const escapeOnError = () => {
+			if (pressed || !screen.queryByTestId("branch-summary-push-error")) return;
+			pressed = true;
+			document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		};
+		render(
+			<I18nProvider initialLang="zh">
+				<Profiler id="push" onRender={escapeOnError}>
+					<BranchSelector cwd="/tmp/repo" compact />
+				</Profiler>
+			</I18nProvider>,
+		);
+		await openSummary();
+		const trigger = await screen.findByTestId("branch-summary-push-btn");
+		fireEvent.click(trigger);
+		fireEvent.click(screen.getByTestId("branch-summary-confirm-push"));
+		await waitFor(() => expect(pressed).toBe(true));
+		expect(screen.queryByTestId("branch-summary-confirm")).toBeNull();
+		expect(screen.getByTestId("branch-summary-popover")).toBeTruthy();
+		expect(document.activeElement).toBe(trigger);
 	});
 
 	it("推送确认里的 PR 入口只导航到 Git 工作台 PR 页，浮窗不直接创建 PR", async () => {
