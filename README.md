@@ -26,26 +26,30 @@
 
 <table>
   <tr>
+    <td width="50%"><img src="assets/readme-desktop-git.jpg" alt="Desktop Git workbench and branch switcher popover" /><br /><strong>Git workbench &amp; branch switcher</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-usage.jpg" alt="Desktop Pi usage analytics and subscription quota" /><br /><strong>Pi usage &amp; subscription quota</strong></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="Desktop project files and growth tree" /><br /><strong>Project files &amp; growth tree</strong></td>
     <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="Desktop split diff and FileViewer zoom" /><br /><strong>Side-by-side diff &amp; zoom</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="Desktop context inspector treemap" /><br /><strong>Context inspector</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="Desktop Dusk &amp; Mist theme with attachments and Artifacts panel" /><br /><strong>Dusk &amp; Mist theme &amp; Artifacts</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="Desktop session import" /><br /><strong>Session import</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="Desktop model provider picker" /><br /><strong>Model providers</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="Desktop context inspector treemap" /><br /><strong>Context inspector</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="Desktop skills workspace" /><br /><strong>Skills</strong></td>
-  </tr>
-  <tr>
     <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="Desktop prompt templates workspace" /><br /><strong>Prompt templates</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="Desktop Dusk &amp; Mist theme" /><br /><strong>Dusk &amp; Mist theme</strong></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/readme-mobile-showcase.png" width="840" alt="Mobile UI screens: chat, workspaces, session import, file viewer, model providers, context inspector, and prompt templates" /><br />
-  <strong>Mobile UI</strong> — Chat · Workspaces · Session import · File viewer · Providers · Context inspector · Prompt templates
+  <img src="assets/readme-mobile-showcase.png" width="840" alt="Mobile UI screens: chat, attachments and dark theme, project files, branch switcher, context treemap, usage and quota, 400-cell grid, and Git workbench" /><br />
+  <strong>Mobile UI</strong> — Chat · Attachments · Project files · Branch switcher · Context treemap · Usage &amp; quota · 400-cell grid · Git
 </p>
 
 ## Contents
@@ -57,13 +61,14 @@
 
 ## Features
 
-- **Chat &amp; workspaces** — Streaming reasoning/tools, offline **KaTeX** &amp; **Mermaid**, `+` file refs, inline **Git branch switching**, day-grouped timeline, session branching/pinning/drafts, and redacted JSONL/HTML export.
-- **Session import** — Read-only search &amp; import from Claude Code, Codex, OpenCode, Cursor, Antigravity, Kimi Code, WorkBuddy, Qwen Code, Grok, ZCode, and dsh.
-- **Board and files** — Open the board or the project tree from the top right. Dock the board or float it alongside chat, and reorder Git, agent activity, terminals, status and outputs.
-- **Tool tabs** — Open a **PTY terminal** (`node-pty` + `xterm`), Git or session import from the right panel. Select files to commit, browse history or draft a GitHub pull request. The file viewer supports per-round history, zoomable Markdown, inline and side-by-side diffs and hunk staging.
-- **Pi usage** — Explore local usage by model, project or token type and export CSV or JSON. The plan card shows remaining quota and reset times for supported subscriptions.
-- **Models, skills &amp; extensions** — Custom/built-in providers with thinking probing, MCP tools, package/skill toggles, editable `.md` [prompt templates](docs/resources.md), and inline [extension Web UI](docs/extension-web-ui.md).
-- **Context and mobile** — Click the ring beside the speed indicator to inspect context as a treemap or a 400-cell grid and adjust the context window. QR pairing, five interface languages and four themes including **Ink Fox** are available.
+- **Chat and title menu** — Streaming reasoning and tools, offline **KaTeX** and **Mermaid**, day-grouped timeline, session title dropdown (rename, pin, branch, archive, export), inline user-message edit or re-edit rewind keeping file changes, drafts, and redacted JSONL/HTML export.
+- **Composer and status tray** — Attach files, folders, and images inside the composer via `+`, `@`, paste, or drop. Below the composer sit independent clickable controls for project and **Git branch switching**, **output speed**, **cache hit rate**, and **context percentage**.
+- **Board, files, and right panel** — Top-right buttons open the **board**, **project files**, or **right panel**. Dock the board or float it beside chat, and reorder Git, agent activity, terminals, status, and outputs.
+- **Panel home and tools** — Open **PTY terminal** (`node-pty` + `xterm`), **Git** (staging, commit, history, GitHub PR drafts), **Artifacts** (session, project, and device file outputs with version history), or **session import** from the panel home, with a tab overview menu and panel maximize. The file viewer adds per-round history, zoomable Markdown, inline/split diffs, and hunk staging.
+- **Session import** — Read-only search and import from Claude Code, Codex, OpenCode, Cursor, Antigravity, Kimi Code, WorkBuddy, Qwen Code, Grok, ZCode, and dsh.
+- **Context inspector** — Click the context bar below the composer or the board ring to view usage, remaining capacity, and prompt-cache summary cards, switch between the **treemap** and **400-cell grid**, filter categories, inspect items, and adjust the context window.
+- **Pi usage and subscriptions** — First-screen summary with today/30-day totals and **subscription quota** windows (reset countdowns and provider switching), four clickable metrics, trend, breakdown, heatmap, and hourly charts, CSV/JSON export, and narrow-screen mobile layout.
+- **Models, skills, extensions, and mobile** — Built-in and custom providers with thinking probing, MCP tools, package/skill toggles, editable `.md` [prompt templates](docs/resources.md), inline [extension Web UI](docs/extension-web-ui.md), QR mobile pairing, five languages, and four themes including **Ink Fox**.
 
 ## Install &amp; update
 

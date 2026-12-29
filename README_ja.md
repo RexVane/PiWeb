@@ -26,26 +26,30 @@
 
 <table>
   <tr>
+    <td width="50%"><img src="assets/readme-desktop-git.jpg" alt="デスクトップの Git ワークベンチとブランチ切替ポップオーバー" /><br /><strong>Git ワークベンチとブランチ切替</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-usage.jpg" alt="デスクトップの Pi 使用量とサブスクリプション枠" /><br /><strong>Pi 使用量とプラン枠</strong></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="デスクトップのプロジェクトファイルと変更履歴" /><br /><strong>プロジェクトファイルと変更履歴</strong></td>
     <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="デスクトップの左右並列差分とズーム" /><br /><strong>左右並列の差分・ズーム</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="デスクトップのコンテキストインスペクター" /><br /><strong>コンテキストインスペクター</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="デスクトップの Dusk &amp; Mist テーマ、添付と成果物パネル" /><br /><strong>Dusk &amp; Mist テーマと成果物</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="デスクトップの会話インポート" /><br /><strong>会話のインポート</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="デスクトップのモデルプロバイダー選択" /><br /><strong>モデルプロバイダー</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="デスクトップのコンテキストインスペクター" /><br /><strong>コンテキストインスペクター</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="デスクトップのスキル" /><br /><strong>スキル</strong></td>
-  </tr>
-  <tr>
     <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="デスクトップのプロンプトテンプレート" /><br /><strong>プロンプトテンプレート</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="デスクトップの Dusk &amp; Mist テーマ" /><br /><strong>Dusk &amp; Mist テーマ</strong></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/readme-mobile-showcase.png" width="840" alt="モバイル UI まとめ：チャット、ワークスペース、会話インポート、ファイルビューアー、プロバイダー、コンテキスト、テンプレート" /><br />
-  <strong>モバイル UI</strong> — チャット · ワークスペース · 会話インポート · ファイルビューアー · プロバイダー · コンテキスト · テンプレート
+  <img src="assets/readme-mobile-showcase.png" width="840" alt="モバイル UI まとめ：チャット、添付とダークテーマ、プロジェクトファイル、ブランチ切替、ツリーマップ、使用量とプラン枠、400 マスグリッド、Git" /><br />
+  <strong>モバイル UI</strong> — チャット · 添付とダークテーマ · プロジェクトファイル · ブランチ切替 · ツリーマップ · 使用量とプラン枠 · 400 マスグリッド · Git
 </p>
 
 ## 目次
@@ -57,13 +61,14 @@
 
 ## 機能
 
-- **チャット＆ワークスペース** — ストリーミング推論とツール呼び出し、オフライン **KaTeX** / **Mermaid**、`+` ファイル参照、入力欄の **Git ブランチ切替**、日別タイムライン、分岐・ピン留め・下書き復元、JSONL/HTML 秘匿エクスポート。
-- **セッションインポート** — Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh の履歴を元の場所のまま検索・取り込み。
-- **ボードとファイル** — 右上からボードやプロジェクトのファイルツリーを開けます。ボードは固定表示とフローティング表示を切り替えられ、Git、エージェント、ターミナル、ステータス、成果物をドラッグで並べ替えられます。
-- **ツールのタブ** — 右パネルから **PTY ターミナル**（`node-pty` + `xterm`）、Git、セッションのインポートを開けます。ファイルを選んでコミットし、履歴を確認して GitHub PR の下書きを作成できます。ビューアはターン別の履歴、Markdown の拡大縮小、インラインと左右並列の差分、部分ステージングに対応しています。
-- **Pi の使用量** — ローカルの使用量をモデル、プロジェクト、トークン種別ごとに確認し、CSV や JSON に書き出せます。対応するサブスクリプションを接続すると、各期間の残量とリセット時刻が表示されます。
-- **モデル・スキル・拡張機能** — 思考レベル探索付きプロバイダー設定、MCP ツール、パッケージ／スキル切替、ビューアー内編集対応の `.md` [プロンプトテンプレート](docs/resources.md)、インライン非ブロッキング[拡張 Web UI](docs/extension-web-ui.md)。
-- **コンテキストとモバイル** — 速度表示の横にあるリングを押すと、ツリーマップや 400 マスのグリッドで使用状況を確認し、コンテキスト長を調整できます。QR コード接続、5 言語の UI、**墨曜**を含む 4 種類のテーマに対応しています。
+- **チャット＆タイトルメニュー** — ストリーミング推論とツール呼び出し、オフライン **KaTeX** / **Mermaid**、日別タイムライン、タイトルのドロップダウンメニュー（名前変更・ピン留め・分岐・アーカイブ・出力）、ユーザーメッセージのその場編集やファイル変更を残したやり直し再送信、下書き復元、JSONL/HTML 秘匿エクスポートに対応しています。
+- **入力欄と下部トレイ** — 入力欄の中で `+`、`@`、貼り付け、ドラッグ＆ドロップによりファイルやフォルダー、画像を添付でき、入力欄の下ではプロジェクトと **Git ブランチ切替**、**出力速度**、**キャッシュヒット率**、**コンテキスト使用率**をそれぞれ個別にクリックできます。
+- **ボードとファイル** — 右上のボタンから**ボード**、**プロジェクトファイル**、**右パネル**を直接開けます。ボードは固定表示とフローティング表示を切り替えられ、Git・エージェント・ターミナル・ステータス・成果物をドラッグで並べ替えられます。
+- **パネルホームとツール** — 右パネルのホームから **PTY ターミナル**（`node-pty` + `xterm`）、**Git**（コミット・履歴閲覧・GitHub PR 下書き）、**成果物**（セッション／プロジェクト／PC の出力ファイルと履歴）、**セッションインポート**を開け、上部にタブ一覧メニューとパネル最大化を備えています。ビューアーはターン別履歴、Markdown 拡大縮小、インライン／並列差分、部分ステージングに対応しています。
+- **セッションインポート** — Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh の履歴を元の場所のまま検索・取り込みできます。
+- **コンテキストダイアログ** — 入力欄下の使用率バーやボードのリングを押すと、使用量・残量・キャッシュヒットの概要カードに加え、**ツリーマップ**と **400 マスグリッド**の切替、種別フィルター、項目詳細、コンテキスト長編集を利用できます。
+- **Pi の使用量とサブスク枠** — ファーストビューで当日と直近 30 日の使用量や**プラン枠**（残量ウィンドウ・リセットカウントダウン・プロバイダー切替）を表示し、クリック可能な 4 枚の指標カード、推移・内訳・ヒートマップ・時間帯グラフ、CSV/JSON 書き出し、狭幅画面向けの最適化を備えています。
+- **モデル・スキル・拡張機能・モバイル** — 思考レベル探索付きプロバイダー設定、MCP ツール、パッケージ／スキル切替、ビューアー内編集対応の `.md` [プロンプトテンプレート](docs/resources.md)、インライン非ブロッキング[拡張 Web UI](docs/extension-web-ui.md)、QR コード接続、5 言語 UI、**墨曜**を含む 4 種類のテーマに対応しています。
 
 ## インストールと更新
 

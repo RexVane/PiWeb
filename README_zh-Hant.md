@@ -26,26 +26,30 @@
 
 <table>
   <tr>
+    <td width="50%"><img src="assets/readme-desktop-git.jpg" alt="桌面端 Git 工作台與分支切換浮窗" /><br /><strong>Git 工作台與分支切換</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-usage.jpg" alt="桌面端 Pi 用量統計與訂閱額度" /><br /><strong>Pi 用量與訂閱額度</strong></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端專案檔案與生長樹" /><br /><strong>專案檔案與生長樹</strong></td>
     <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端並排 Diff 與檔案檢視器縮放" /><br /><strong>並排 Diff 與縮放</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文檢查器" /><br /><strong>上下文檢查器</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光外觀、附件與產物面板" /><br /><strong>暮色微光外觀與產物面板</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="桌面端會話匯入" /><br /><strong>會話匯入</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="桌面端模型供應商選擇" /><br /><strong>模型供應商</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文檢查器" /><br /><strong>上下文檢查器</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="桌面端技能工作區" /><br /><strong>技能</strong></td>
-  </tr>
-  <tr>
     <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="桌面端提示詞範本工作區" /><br /><strong>提示詞範本</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光外觀" /><br /><strong>暮色微光外觀</strong></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/readme-mobile-showcase.png" width="840" alt="手機端介面合集：對話、工作區、會話匯入、檔案檢視器、模型供應商、上下文檢查器、提示詞範本" /><br />
-  <strong>手機端介面</strong> — 對話 · 工作區 · 會話匯入 · 檔案檢視器 · 模型供應商 · 上下文檢查器 · 提示詞範本
+  <img src="assets/readme-mobile-showcase.png" width="840" alt="手機端介面合集：對話、附件與深色主題、專案檔案、分支切換、上下文樹圖、用量與額度、400 格矩陣、Git" /><br />
+  <strong>手機端介面</strong> — 對話 · 附件與深色主題 · 專案檔案 · 分支切換 · 上下文樹圖 · 用量與額度 · 400 格矩陣 · Git
 </p>
 
 ## 目錄
@@ -57,13 +61,14 @@
 
 ## 特色功能
 
-- **對話與工作區** — 串流推理與工具呼叫、離線 **KaTeX** 公式與 **Mermaid** 圖表、`+` 檔案/資料夾參照、內嵌 **Git 分支切換**、按日時間軸大綱、會話分支/釘選/草稿恢復及去識別化 JSONL/HTML 匯出。
-- **多端會話匯入** — 唯讀檢索並匯入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh 歷史。
-- **看板與檔案** — 從右上角開啟看板或專案檔案樹。看板可停駐或浮動，Git、智慧體、終端機、狀態和產物五個區塊可拖曳排序。
-- **工具分頁** — 從右側面板開啟 **PTY 終端機**（`node-pty` + `xterm`）、Git 或匯入會話。可勾選檔案提交、瀏覽歷史、草擬 GitHub PR。檔案檢視器支援按輪回溯、縮放 Markdown、行內或並排檢視差異與分區段暫存。
-- **Pi 用量** — 依模型、專案或 token 類型檢視本機用量，匯出 CSV 或 JSON。連結支援的訂閱後，方案額度卡會顯示各時段的剩餘額度和重設時間。
-- **模型、技能與擴充** — 端點能力偵測與思考檔位探測、MCP 工具、套件與技能開關、可直接在檢視器內編輯的 `.md` [提示詞範本](docs/resources.md)，以及非阻塞內嵌[擴充功能 Web UI](docs/extension-web-ui.md)。
-- **上下文與行動體驗** — 點選速度旁的上下文圓環，以樹狀矩形圖或 400 格華夫格檢視用量並調整上下文視窗。支援掃碼連線手機、五種介面語言和包括**墨曜**在內的四套主題。
+- **對話與標題選單** — 串流推理與工具呼叫、離線 **KaTeX** 公式與 **Mermaid** 圖表、按日時間軸大綱、頂部標題下拉選單（重新命名、釘選、分支、封存、匯出）、使用者訊息原地編輯或撤銷重發並保留檔案改動、草稿恢復及去識別化 JSONL/HTML 匯出。
+- **輸入框與底部托盤** — 輸入框內可透過 `+`、`@`、貼上或拖放加入檔案、資料夾與圖片附件，輸入框下方獨立排列專案與 **Git 分支切換**、**輸出速率**、**快取命中率**及**上下文百分比**按鈕並各自可點。
+- **看板與檔案** — 右上角按鈕可直達**看板**、**專案檔案**或**右欄**。看板支援停駐或浮動，Git、智慧體、終端機、狀態與產物五個區塊可拖曳排序。
+- **右欄首頁與工具** — 右欄首頁整合 **PTY 終端機**（`node-pty` + `xterm`）、**Git**（選檔提交、歷史瀏覽、GitHub PR 草稿）、**產物**（會話、專案與本機檔案產物及版本歷史）和**會話匯入**，頂部提供分頁總覽選單與面板最大化。檔案檢視器支援按輪回溯、縮放 Markdown、行內或並排差異及分區段暫存。
+- **多端會話匯入** — 唯讀檢索並匯入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode 與 dsh 歷史。
+- **上下文彈窗** — 點選輸入框下方上下文百分比或看板圓環，檢視佔用、餘量與快取命中卡片，切換**樹狀矩形圖**與 **400 格矩陣**、依分類篩選明細並調整上下文視窗。
+- **Pi 用量與訂閱額度** — 首屏集中顯示今日與近 30 天用量及**訂閱額度**視窗（支援供應商切換與重設倒數），搭配四張可點指標卡、趨勢與明細圖表、熱力圖、小時分佈、CSV/JSON 匯出及窄螢幕適配。
+- **模型、技能與擴充** — 端點能力偵測與思考檔位探測、MCP 工具、套件與技能開關、可直接在檢視器內編輯的 `.md` [提示詞範本](docs/resources.md)、非阻塞內嵌[擴充功能 Web UI](docs/extension-web-ui.md)、掃碼連手機、五種介面語言及包括**墨曜**在內的四套主題。
 
 ## 安裝與更新
 

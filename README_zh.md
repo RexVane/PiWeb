@@ -26,26 +26,30 @@
 
 <table>
   <tr>
+    <td width="50%"><img src="assets/readme-desktop-git.jpg" alt="桌面端 Git 工作台与分支切换浮窗" /><br /><strong>Git 工作台与分支切换</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-usage.jpg" alt="桌面端 Pi 用量统计与订阅额度" /><br /><strong>Pi 用量与订阅额度</strong></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="assets/readme-desktop-project.jpg" alt="桌面端项目文件与生长树" /><br /><strong>项目文件与生长树</strong></td>
     <td width="50%"><img src="assets/readme-desktop-files.jpg" alt="桌面端并排 Diff 与文件查看器缩放" /><br /><strong>并排 Diff 与缩放</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文检查器" /><br /><strong>上下文检查器</strong></td>
+    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光皮肤、附件与产物面板" /><br /><strong>暮色微光皮肤与产物面板</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme-desktop-import.jpg" alt="桌面端会话导入" /><br /><strong>会话导入</strong></td>
     <td width="50%"><img src="assets/readme-desktop-models.jpg" alt="桌面端模型提供方选择" /><br /><strong>模型提供方</strong></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/readme-desktop-context.jpg" alt="桌面端上下文检查器" /><br /><strong>上下文检查器</strong></td>
     <td width="50%"><img src="assets/readme-desktop-skills.jpg" alt="桌面端技能工作区" /><br /><strong>技能</strong></td>
-  </tr>
-  <tr>
     <td width="50%"><img src="assets/readme-desktop-prompts.jpg" alt="桌面端提示词模板工作区" /><br /><strong>提示词模板</strong></td>
-    <td width="50%"><img src="assets/readme-desktop-dusk.jpg" alt="桌面端暮色微光皮肤" /><br /><strong>暮色微光皮肤</strong></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="assets/readme-mobile-showcase.png" width="840" alt="手机端界面合集：对话、工作区、会话导入、文件查看器、模型提供方、上下文检查器、提示词模板" /><br />
-  <strong>手机端界面</strong> — 对话 · 工作区 · 会话导入 · 文件查看器 · 模型提供方 · 上下文检查器 · 提示词模板
+  <img src="assets/readme-mobile-showcase.png" width="840" alt="手机端界面合集：对话、附件与深色主题、项目文件、分支切换、上下文树图、用量与额度、400 格矩阵、Git" /><br />
+  <strong>手机端界面</strong> — 对话 · 附件与深色主题 · 项目文件 · 分支切换 · 上下文树图 · 用量与额度 · 400 格矩阵 · Git
 </p>
 
 ## 目录
@@ -57,13 +61,14 @@
 
 ## 特色功能
 
-- **对话与工作区** — 流式推理与工具调用、离线 **KaTeX** 公式与 **Mermaid** 图表、`+` 文件/文件夹引用、内联 **Git 分支切换**、按日时间轴大纲、会话分支/置顶/草稿恢复及脱敏 JSONL/HTML 导出。
-- **多端会话导入** — 只读检索并导入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode、dsh 历史。
-- **看板与文件** — 从右上角打开看板或项目文件树。看板可停靠或悬浮，Git、智能体、终端、状态和产物五个分区可拖动排序。
-- **工具标签页** — 从右栏打开 **PTY 终端**（`node-pty` + `xterm`）、Git 或导入会话。可勾选文件提交、浏览历史、起草 GitHub PR。文件查看器支持按轮追溯、缩放 Markdown、行内或并排查看差异及分块暂存。
-- **Pi 用量** — 按模型、项目或 token 类型查看本机用量，导出 CSV 或 JSON。接入受支持的订阅后，套餐额度卡会显示各窗口剩余额度及重置时间。
-- **模型、技能与扩展** — 端点能力探测与思考档位识别、MCP 工具、包与技能开关、可直接在查看器内编辑的 `.md` [提示词模板](docs/resources.md)，以及非阻塞内联[扩展 Web UI](docs/extension-web-ui.md)。
-- **上下文与移动体验** — 点击速度旁的上下文圆环，用矩形树图或 400 格华夫格查看占用并调整上下文窗口。支持扫码连接手机、五种界面语言和包括**墨曜**在内的四套主题。
+- **对话与标题菜单** — 流式推理与工具调用、离线 **KaTeX** 公式与 **Mermaid** 图表、按日时间轴大纲、顶部标题下拉菜单（重命名、置顶、分支、归档、导出）、用户消息原地编辑或撤销重发并保留文件改动、草稿恢复及脱敏 JSONL/HTML 导出。
+- **输入框与底部托盘** — 输入框内可通过 `+`、`@`、粘贴或拖放添加文件、文件夹与图片附件，输入框下方独立排列项目与 **Git 分支切换**、**输出速率**、**缓存命中率**及**上下文百分比**按钮并各自可点。
+- **看板与文件** — 右上角按钮可直达**看板**、**项目文件**或**右栏**。看板支持停靠或悬浮，Git、智能体、终端、状态与产物五个分区可拖动排序。
+- **右栏首页与工具** — 右栏首页集成 **PTY 终端**（`node-pty` + `xterm`）、**Git**（选文件提交、历史浏览、GitHub PR 草稿）、**产物**（会话、项目与本机文件产物及版本历史）和**会话导入**，顶部提供标签总览菜单与面板最大化。文件查看器支持按轮追溯、缩放 Markdown、行内或并排差异及分块暂存。
+- **多端会话导入** — 只读检索并导入 Claude Code、Codex、OpenCode、Cursor、Antigravity、Kimi Code、WorkBuddy、Qwen Code、Grok、ZCode 与 dsh 历史。
+- **上下文弹窗** — 点击输入框下方上下文百分比或看板圆环，查看占用、余量与缓存命中卡片，切换**矩形树图**与 **400 格矩阵**、按分类筛选明细并调整上下文窗口。
+- **Pi 用量与订阅额度** — 首屏集中展示今日与近 30 天用量及**订阅额度**窗口（支持提供方切换与重置倒计时），配合四张可点指标卡、趋势与明细图表、热力图、小时分布、CSV/JSON 导出及窄屏适配。
+- **模型、技能与扩展** — 端点能力探测与思考档位识别、MCP 工具、包与技能开关、可直接在查看器内编辑的 `.md` [提示词模板](docs/resources.md)、非阻塞内联[扩展 Web UI](docs/extension-web-ui.md)、扫码连手机、五种界面语言及包括**墨曜**在内的四套主题。
 
 ## 安装与更新
 
