@@ -15,6 +15,8 @@ import { useBoardT } from "@/i18n-board";
 import { useGitWorkbenchT } from "@/i18n-git-workbench";
 import { basenameOfPath } from "@/lib/kettu-board-client";
 import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
+import type { DrawerHomeTool } from "./drawer-tabs";
+import { IconArtifacts } from "./IconArtifacts";
 import css from "./Drawer.module.css";
 
 export interface DrawerHomeProps {
@@ -22,7 +24,7 @@ export interface DrawerHomeProps {
 	workspaceName: string;
 	/** 外部 Git 变更版本号：变化时重新读取首页 Git 卡片预览 */
 	gitRefreshKey?: string | number;
-	onSelect: (section: "terminal" | "git" | "import") => void;
+	onSelect: (section: DrawerHomeTool) => void;
 }
 
 interface GitPreviewState {
@@ -34,11 +36,11 @@ interface GitPreviewState {
 const PREVIEW_FILE_LIMIT = 3;
 
 /**
- * 右侧抽屉首页（home）：居中成组的三张精致工具卡片，顺序固定为 终端（T） / Git（G） / 导入会话（I）。
+ * 右侧抽屉首页包含终端（T）、Git（G）、产物（A）和导入会话（I）。
  * - 终端：纯 CSS 微缩终端 + 真实项目名；
  * - Git：紫灰底深色小窗，分支胶囊与变更文件使用真实 /api/git 数据（无数据时只画示意线条，绝不编造分支名）；
  * - 导入会话：蓝紫底 + 错落纸页 + 导入箭头（纯装饰，不伪造任何会话数据）。
- * 卡片为原生 button：Tab 可聚焦、Enter / Space 激活，T / G / I 快捷键由 DrawerPanel 监听。
+ * 卡片为原生 button，快捷键由 DrawerPanel 监听。
  * 进入首页不会挂载终端面板，因此不会自动启动终端。
  */
 export const DrawerHome = memo(function DrawerHome({ cwd, workspaceName, gitRefreshKey, onSelect }: DrawerHomeProps) {
@@ -217,6 +219,24 @@ export const DrawerHome = memo(function DrawerHome({ cwd, workspaceName, gitRefr
 						<kbd className={css.keycap} aria-hidden="true">
 							G
 						</kbd>
+					</span>
+				</button>
+
+				<button
+					type="button"
+					className={css.card}
+					data-testid="drawer-home-card-artifacts"
+					aria-keyshortcuts="A"
+					title={`${t("sectionArtifacts")} · A`}
+					onClick={() => onSelect("artifacts")}
+				>
+					<span className={`${css.cardPreview} ${css.artifactsPreview}`} aria-hidden="true">
+						<span className={css.artifactsPaper}><IconArtifacts size={26} /></span>
+					</span>
+					<span className={css.cardFooter}>
+						<span className={css.cardIcon}><IconArtifacts size={15} /></span>
+						<span className={css.cardTitle}>{t("sectionArtifacts")}</span>
+						<kbd className={css.keycap} aria-hidden="true">A</kbd>
 					</span>
 				</button>
 

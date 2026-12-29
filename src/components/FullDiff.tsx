@@ -676,7 +676,7 @@ export const FullDiff = memo(function FullDiff({
 			setSplitVp({ leftTop: leftEl.scrollTop, rightTop: rightEl.scrollTop, width: vpWidth, height: vpHeight });
 			setCurrent(0);
 		}
-	}, [getBridgeSize, layout, inlineModel, splitModel, blockCount, initialChange]);
+	}, [getBridgeSize, layout, inlineModel, splitModel, blockCount, initialChange, rowHeight]);
 
 	const html = useCallback((text: string): string | null => {
 		if (!canHighlight || !text.trim()) return null;

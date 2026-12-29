@@ -14,7 +14,7 @@ import {
 	terminalsForScope,
 	useTerminalStore,
 } from "@/lib/terminal-client";
-import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
+import { normalizeTerminalScopeKey, terminalTabLabel } from "@/lib/terminal-types";
 
 function estimateDimensions(container: HTMLDivElement | null): { cols: number; rows: number } {
 	if (!container) return { cols: 80, rows: 24 };
@@ -203,9 +203,7 @@ export function TerminalPanel({
 				>
 					{terminals.map((term, index) => {
 						const active = activeTerminal?.id === term.id;
-						const label = terminals.filter((item) => item.title === term.title).length > 1
-							? `${term.title} · ${index + 1}`
-							: term.title;
+						const label = terminalTabLabel(terminals, index, t.terminalPanel);
 						return (
 							<div
 								key={term.id}

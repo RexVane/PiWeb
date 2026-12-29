@@ -20,10 +20,10 @@ import {
 	computeMostActiveLabel,
 	computeMostActiveWeekday,
 	computeStreaks,
-	computeTotals,
+	computeTotalsFromWindow,
 	dateKeyToMonthDay,
 	describeUsageWindow,
-	filterRecordsInWindow,
+	recordsInSortedWindow,
 	formatChangePercent,
 	formatCompactNumber,
 	formatCountdownParts,
@@ -54,6 +54,10 @@ import {
 
 const NOW = new Date(2026, 9, 20, 16, 30, 0, 0).getTime(); // 2026-10-20 16:30 本地时间（周二）
 const TODAY_START = localDayStart(NOW);
+
+function computeTotals(records: UsageRecord[], from: number, to: number) {
+	return computeTotalsFromWindow(recordsInSortedWindow([...records].sort((a, b) => a.ts - b.ts), from, to));
+}
 
 function record(overrides: Partial<UsageRecord> & { ts: number }): UsageRecord {
 	const input = overrides.input ?? 0;
@@ -275,7 +279,7 @@ describe("极端日期与时间戳保护（不会生成海量桶）", () => {
 			["2026-10-11", 0],
 			["2026-10-12", 20],
 		]);
-		expect(filterRecordsInWindow(records, plan.from, plan.to)).toHaveLength(2);
+		expect(recordsInSortedWindow([...records].sort((a, b) => a.ts - b.ts), plan.from, plan.to)).toHaveLength(2);
 	});
 });
 
@@ -340,9 +344,24 @@ describe("computeTotals 与桶累加", () => {
 		expect(hourBuckets[8]!.requests).toBe(0);
 	});
 
-	it("filterRecordsInWindow 过滤并按时间升序", () => {
-		const filtered = filterRecordsInWindow([records[3]!, records[0]!, records[4]!], TODAY_START, NOW);
-		expect(filtered.map((item) => item.ts)).toEqual([records[0]!.ts, records[3]!.ts]);
+	it("在已排序的会话中定位窗口，保留重复的起止时间且不修改来源", () => {
+		const ordered = [1, 2, 2, 3, 4, 4, 5].map((ts) => record({ ts }));
+		expect(recordsInSortedWindow(ordered, 2, 4)).toEqual(ordered.slice(1, 6));
+		expect(recordsInSortedWindow(ordered, 2, 2)).toEqual(ordered.slice(1, 3));
+		expect(recordsInSortedWindow(ordered, 7, 12)).toEqual([]);
+		expect(recordsInSortedWindow(ordered, 4, 3)).toEqual([]);
+		expect(recordsInSortedWindow([], 0, 7)).toEqual([]);
+		expect(ordered).toHaveLength(7);
+	});
+
+	it("短区间查询只读取边界与区间内的记录", () => {
+		let reads = 0;
+		const sorted = Array.from({ length: 8192 }, (_, ts) => ({
+			...record({ ts }),
+			get ts() { reads += 1; return ts; },
+		}));
+		expect(recordsInSortedWindow(sorted, 8170, 8179)).toHaveLength(10);
+		expect(reads).toBeLessThan(40);
 	});
 });
 

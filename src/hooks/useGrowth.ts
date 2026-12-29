@@ -327,9 +327,9 @@ export function useGrowth({
 	const rounds = useMemo(() => numberRounds(mergeRounds(fetched.key === key ? fetched.rounds : [], liveRounds)), [fetched, key, liveRounds]);
 	const latest = rounds[rounds.length - 1] ?? null;
 	// 磁盘目录只在提交了新的一轮时重拉，不用每次渲染都重拉一遍全部目录
-	const diskPulse = latest?.commit ?? "";
+	const diskPulse = latest?.commit;
 	useEffect(() => {
-		if (!active || !cwd || !latest) return;
+		if (!active || !cwd || diskPulse === undefined) return;
 		const controller = beginRequest();
 		const timer = setTimeout(() => {
 			if (!isCurrent(controller)) return;

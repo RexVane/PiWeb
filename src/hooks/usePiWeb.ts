@@ -1344,7 +1344,7 @@ export function usePiWeb() {
 					retryDelayMs = 2000;
 					const receivedMessages = Array.isArray(parsed.snapshot.messages) ? parsed.snapshot.messages.map((message: WebMessage) => previewMessage(message)) : [];
 					// 聊天窗口保留完整历史（不再按窗口截断）；单条体积仍受 previewMessage 限制。
-					let snap = { ...parsed.snapshot, sessionPath: parsed.snapshot.sessionPath ?? currentPath, messages: receivedMessages, trajectory: recentTrajectory(Array.isArray(parsed.snapshot.trajectory) ? parsed.snapshot.trajectory : []) } as WebSnapshot;
+					let snap = { ...parsed.snapshot, sessionPath: parsed.snapshot.sessionPath ?? currentPathRef.current, messages: receivedMessages, trajectory: recentTrajectory(Array.isArray(parsed.snapshot.trajectory) ? parsed.snapshot.trajectory : []) } as WebSnapshot;
 					if (typeof snap.seq === "number") {
 						const prevSeq = lastSessionSeqRef.current.get(currentId);
 						if (!prevSeq || (eventEpoch && prevSeq.epoch !== eventEpoch) || snap.seq > prevSeq.seq) {

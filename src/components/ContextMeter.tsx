@@ -2,7 +2,7 @@
 import { clientFetch as fetch } from "@/lib/client-fetch";
 
 
-/** 上下文用量圆环：点击直接打开 Magpie 风格上下文分布与检查器；模型窗口编辑内嵌于弹窗头部。 */
+/** 输入框用进度条，看板用圆环，点击打开同一套上下文详情。 */
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useI18n } from "@/i18n";
@@ -42,7 +42,7 @@ export const ContextMeter = memo(function ContextMeter({ percent, tokens, contex
 	/** 覆盖「上下文估算」这个措辞：拿到真实用量时不该叫估算 */
 	label?: string;
 	source?: ContextSource;
-	/** 在圆环旁显示紧凑占用百分比（外部托盘传 true；默认关闭，避免看板等位置重复百分比） */
+	/** 输入框托盘显示水平进度条和百分比。 */
 	showPercent?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
@@ -105,45 +105,43 @@ export const ContextMeter = memo(function ContextMeter({ percent, tokens, contex
 	 */
 	const estimatedFromChars = anchor === null && window_ > 0 && isPostCompaction && charTotal > 0 ? Math.min(window_, Math.ceil(charTotal / 4)) : null;
 	const postCompactionPercent = estimatedFromChars !== null && window_ > 0 ? Math.max(0, Math.min(100, estimatedFromChars / window_ * 100)) : null;
-	const ringPercent = postCompactionPercent ?? p;
+	const progress = Math.max(0, Math.min(100, postCompactionPercent ?? p));
 	const usageLabel = postCompactionPercent !== null
 		? `${fmtPercent(postCompactionPercent)} ${t.contextCompactedEstimated}`
 		: percent === null && !recomputed
 			? t.contextUnknown
 			: `${fmtPercent(p)} ${label ?? t.contextEstimated}`;
-	const displayPercent = postCompactionPercent !== null
-		? postCompactionPercent
-		: percent === null && !recomputed
-			? null
-			: p;
-	const percentText = displayPercent === null ? "—" : `${Math.round(Math.max(0, Math.min(100, displayPercent)))}%`;
+	const percentText = postCompactionPercent === null && percent === null && !recomputed ? "—" : `${Math.round(progress)}%`;
 	const barAnchor = anchor ?? estimatedFromChars;
 
 	return (
 		<div className="relative">
 			<button
-				className={`icon-btn isx-ring-btn${showPercent ? " isx-ring-btn-percent" : ""}`}
-				style={showPercent ? { width: "auto", height: 24, minWidth: 24, padding: "0 5px 0 3px", gap: 4 } : { width: 28, height: 28 }}
+				type="button"
+				className={showPercent ? "pw-tray-context-btn" : "icon-btn isx-ring-btn"}
+				style={showPercent ? undefined : { width: 28, height: 28 }}
+				aria-haspopup="dialog"
+				aria-expanded={open}
 				title={usageLabel}
 				aria-label={usageLabel}
 				onMouseEnter={() => void loadContextInspectorModal()}
 				onFocus={() => void loadContextInspectorModal()}
 				onClick={() => setOpen((o) => !o)}
 			>
-				<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-					<circle cx="7" cy="7" r={r} fill="none" stroke="var(--dsw-border-l3)" strokeWidth="2" />
-					<circle cx="7" cy="7" r={r} fill="none" stroke={ringPercent > 85 ? "var(--dsw-warn)" : "var(--dsw-label-primary)"} strokeWidth="2"
-						strokeDasharray={`${circumference * Math.max(0, Math.min(100, ringPercent)) / 100} ${circumference}`} transform="rotate(-90 7 7)" strokeLinecap="round" />
-				</svg>
-				{showPercent && (
-					<span
-						className="isx-ring-percent"
-						data-testid="context-meter-percent"
-						aria-hidden="true"
-						style={{ fontSize: 12, fontWeight: 500, lineHeight: 1, color: "var(--dsw-label-secondary)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-					>
-						{percentText}
-					</span>
+				{showPercent ? (
+					<>
+						<svg width="26" height="4" aria-hidden="true">
+							<rect width="100%" height="4" rx="2" fill="var(--dsw-border-l2)" />
+							<rect width={`${progress}%`} height="4" rx="2" fill={progress > 85 ? "var(--dsw-warn)" : "var(--dsw-accent)"} />
+						</svg>
+						<span data-testid="context-meter-percent" aria-hidden="true">{percentText}</span>
+					</>
+				) : (
+					<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+						<circle cx="7" cy="7" r={r} fill="none" stroke="var(--dsw-border-l3)" strokeWidth="2" />
+						<circle cx="7" cy="7" r={r} fill="none" stroke={progress > 85 ? "var(--dsw-warn)" : "var(--dsw-label-primary)"} strokeWidth="2"
+							strokeDasharray={`${circumference * progress / 100} ${circumference}`} transform="rotate(-90 7 7)" strokeLinecap="round" />
+					</svg>
 				)}
 			</button>
 			{open && (

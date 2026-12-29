@@ -1,40 +1,119 @@
 .shell {
-	/* The first HTML paint already has the right columns, before matchMedia runs. */
 	grid-template-columns: var(--pw-sidebar-width) minmax(0, 1fr) var(--pw-right-width);
-	/* 画布底色：衬托左大卡与右小卡两张浮卡，自动适配所有主题 */
-	background: var(--pw-shell-desk-bg, var(--pw-page-bg, var(--dsw-sidebar-fill)));
+	grid-template-rows: auto minmax(0, 1fr);
+	background: var(--dsw-sidebar-fill);
 }
 
 .sidebar {
-	/* 贴边通栏（从窗口顶到底），保持原有侧栏底色 */
-	background: var(--dsw-sidebar-fill);
-	border-right: 0.5px solid var(--dsw-border-l1);
+	grid-row: 1 / -1;
+	grid-column: 1;
+	min-width: 0;
 }
 
-.sidebar[data-desktop-collapsed="true"] {
-	border-right: 0;
+.chatHeader {
+	grid-column: 2;
+	grid-row: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 44px;
+	padding: 5px 14px 5px 18px;
 }
 
-/* 左大圆角卡片：与侧栏、右小卡之间各留 10px 缝隙 */
-.mainCard {
-	position: relative;
-	background: var(--dsw-bg-base);
-	border: 0.5px solid var(--dsw-border-l2);
-	border-radius: 14px;
+.chatHeader > :last-child {
+	margin-left: auto;
+}
+
+.titleButton {
+	min-width: 0;
+	margin-left: -7px;
+	padding: 6px 7px;
+}
+
+.titleSummary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 10px;
+}
+
+.titleSummary > div { min-width: 0; }
+.titleSummary strong, .titleSummary div > span {
+	display: block;
 	overflow: hidden;
-	margin: 10px 10px 10px 10px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.titleSummary strong { font-weight: 550; }
+.titleSummary div > span { margin-top: 2px; color: var(--dsw-label-secondary); font-size: 12px; }
+
+.chatTitle {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-label-primary);
+	font-size: var(--dsh-ui-font-135);
+	font-weight: 550;
 }
 
-/* 右小圆角卡片：左缘贴右栏网格列起点（左侧 10px 缝隙由左大卡的 margin-right 提供） */
+.mainCard {
+	grid-column: 2;
+	grid-row: 2;
+	container: chatSurface / inline-size;
+	position: relative;
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	background: var(--dsw-bg-base);
+	border: 1px solid var(--dsw-border-l1);
+	border-radius: 12px;
+	overflow: hidden;
+	margin: 0 5px 2px 0;
+}
+
+@media (min-width: 841px) {
+	/* 默认跟随看板和右栏让出的空间，.pi-main 上用户拖出的宽度优先。 */
+	.mainCard[data-split="true"] {
+		--dsh-chat-content-width: max(480px, 100% - 64px);
+		--dsh-composer-card-max-width: 100%;
+	}
+}
+.mainCard [data-resizable="false"] > :global(.piweb-conversation-width-handle) { display: none; }
+
+.mainCard:not([data-view="chat"]) {
+	margin-top: 5px;
+}
+
+.rightColumn,
+.rightPlaceholder {
+	grid-column: 3;
+	grid-row: 1 / -1;
+	min-width: 0;
+}
+
 .rightColumn {
+	/* 覆盖完整的网格区域，最大化时保持聊天列和右栏组件的原始布局与状态。 */
+	grid-column: 1 / -1;
+	justify-self: end;
+	width: calc(var(--pw-drawer-width) - 5px);
+	--drawer-offset: 22px;
 	background: var(--dsw-drawer-fill, var(--dsw-sidebar-fill));
 	backdrop-filter: blur(18px);
 	-webkit-backdrop-filter: blur(18px);
-	border: 0.5px solid var(--dsw-border-l2);
-	border-radius: 14px;
-	margin: 10px 10px 10px 0;
+	border: 1px solid var(--dsw-border-l1);
+	border-radius: 12px;
+	margin: 4px 5px 2px 0;
 	overflow: hidden;
-	box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+}
+
+.rightColumn[data-maximized="true"] {
+	width: 100%;
+	z-index: 92;
+	margin: 0;
+	border-radius: 0;
+	background: var(--dsw-bg-base);
 }
 
 .shell .mobileMenu,
@@ -42,19 +121,46 @@
 	display: none;
 }
 
+.rightColumn[data-open="false"], .mobileBackdrop[data-open="false"] {
+	pointer-events: none;
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.rightColumn, .mobileBackdrop {
+		transition: translate 220ms var(--isx-ease), opacity 180ms var(--isx-ease);
+	}
+
+	.shell:not(:has(.desktopResizeHandle:active)) .rightColumn {
+		transition: translate 220ms var(--isx-ease), opacity 180ms var(--isx-ease),
+			width 230ms var(--isx-ease), margin 230ms var(--isx-ease), border-radius 200ms var(--isx-ease);
+	}
+
+	.rightColumn[data-open="false"] { translate: var(--drawer-offset) 0; }
+	@starting-style {
+		.rightColumn[data-open="true"] { translate: var(--drawer-offset) 0; opacity: 0; }
+		.mobileBackdrop[data-open="true"] { opacity: 0; }
+	}
+}
+
 @media (max-width: 840px) {
 	.shell {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
+	.chatHeader {
+		grid-column: 1;
+		min-height: calc(56px + env(safe-area-inset-top, 0px));
+		padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px calc(68px + env(safe-area-inset-left, 0px));
+		background: var(--dsw-bg-base);
+	}
+
 	/* 移动端恢复全屏通栏，不保留浮卡边距与圆角 */
-	.mainCard {
+	.shell .mainCard {
+		grid-column: 1;
 		margin: 0;
 		border-radius: 0;
-		border-left: none;
-		border-right: none;
-		border-top: none;
-		border-bottom: none;
+		border: 0;
 	}
 
 	.sidebar {
@@ -80,6 +186,7 @@
 	}
 
 	.rightColumn {
+		--drawer-offset: 100%;
 		position: fixed;
 		inset: 0 0 0 auto;
 		width: min(92vw, 640px);
@@ -104,4 +211,7 @@
 	.mobileBackdrop {
 		display: block;
 	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sidebar { transition: none; }
 }

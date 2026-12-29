@@ -15,13 +15,15 @@ export class TrashUnavailableError extends Error {
 	}
 }
 
+type TrashIdentity<T extends number | bigint> = { dev: T; ino: T; size?: T; mtimeMs?: T };
+
 export interface TrashOptions {
 	/** Trusted, service-selected source boundary; never a client-supplied destination. */
 	managedRoot: string;
 	expectedLink?: boolean;
 	expectedCanonical?: string;
 	expectedKind?: "file" | "directory";
-	expectedIdentity?: { dev: number; ino: number; size?: number; mtimeMs?: number };
+	expectedIdentity?: TrashIdentity<number> | TrashIdentity<bigint>;
 }
 
 type ItemStat = Awaited<ReturnType<typeof fs.lstat>>;
@@ -40,7 +42,8 @@ async function existing(file: string): Promise<ItemStat | undefined> {
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
 
-function unchanged(initial: ItemStat, current: ItemStat): boolean {
+async function unchanged(initial: ItemStat, source: string): Promise<boolean> {
+	const current = await fs.lstat(source, { bigint: typeof initial.ino === "bigint" });
 	return initial.dev === current.dev && initial.ino === current.ino
 		&& initial.isSymbolicLink() === current.isSymbolicLink() && initial.isDirectory() === current.isDirectory();
 }
@@ -70,7 +73,7 @@ async function trashLinuxItem(removed: string, source: string, stat: ItemStat): 
 		await fs.mkdir(directory, { recursive: true, mode: 0o700 });
 		const value = await fs.lstat(directory);
 		if (!value.isDirectory() || value.isSymbolicLink() || value.uid !== process.getuid?.()
-			|| (value.mode & 0o077) !== 0 || !samePath(await fs.realpath(directory), directory) || value.dev !== stat.dev) {
+			|| (value.mode & 0o077) !== 0 || !samePath(await fs.realpath(directory), directory) || BigInt(value.dev) !== BigInt(stat.dev)) {
 			// Do not copy across volumes or fall back to unlink on a server without
 			// a usable Trash. The source remains in place for the user to handle.
 			throw new TrashUnavailableError();
@@ -90,7 +93,7 @@ async function trashLinuxItem(removed: string, source: string, stat: ItemStat): 
 		try {
 			await withProtectedRemovalSource(destination, async (target) => {
 				if (await existing(target)) throw new TrashUnavailableError();
-				if (!unchanged(stat, await fs.lstat(source))) throw new BoundaryError("Item changed during removal; refresh and try again.");
+				if (!await unchanged(stat, source)) throw new BoundaryError("Item changed during removal; refresh and try again.");
 				await fs.rename(source, target);
 			});
 		} catch (error) {
@@ -111,7 +114,10 @@ export async function moveToTrash(target: string, options: TrashOptions): Promis
 	const root = options.expectedLink && samePath(removed, declaredRoot) ? declaredRoot : await fs.realpath(rawRoot);
 	if (!isPathInside(root, removed) || samePath(root, removed) && !options.expectedLink) throw new BoundaryError("Removal path is outside its managed source.");
 	return withProtectedRemovalSource(removed, async (source) => {
-		const stat = await fs.lstat(source);
+		// File IDs can exceed 2^53. Keep numeric stamps from existing callers in
+		// their original format (including fractional mtimeMs), otherwise use bigint.
+		const expected = options.expectedIdentity;
+		const stat = await fs.lstat(source, { bigint: typeof expected?.ino !== "number" });
 		if (options.expectedLink !== undefined && stat.isSymbolicLink() !== options.expectedLink
 			|| !stat.isFile() && !stat.isDirectory() && !stat.isSymbolicLink()
 			|| options.expectedKind === "file" && !stat.isFile() && !stat.isSymbolicLink()
@@ -119,11 +125,10 @@ export async function moveToTrash(target: string, options: TrashOptions): Promis
 			throw new BoundaryError("Removal type changed; original files were retained.");
 		}
 		if (options.expectedCanonical && (stat.isSymbolicLink() || !samePath(await canonicalRemovalSource(source), options.expectedCanonical))) throw new BoundaryError("Removal target changed; original files were retained.");
-		const expected = options.expectedIdentity;
 		if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino
 			|| expected.size !== undefined && stat.size !== expected.size || expected.mtimeMs !== undefined && stat.mtimeMs !== expected.mtimeMs)) throw new BoundaryError("Item changed during removal; refresh and try again.");
 		await assertNoRemovalMounts(removed, root);
-		if (!unchanged(stat, await fs.lstat(source))) throw new BoundaryError("Item changed during removal; refresh and try again.");
+		if (!await unchanged(stat, source)) throw new BoundaryError("Item changed during removal; refresh and try again.");
 		try {
 			if (process.platform === "darwin") {
 				if (!samePath(await currentRemovalPath(source), removed)) throw new BoundaryError("Removal path changed; original files were retained.");

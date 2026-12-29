@@ -13,7 +13,7 @@ export async function GET(req: Request) {
 	const url = new URL(req.url);
 	try {
 		if (url.searchParams.get("image") === "1") {
-			const image = await readWorkspaceImage(url.searchParams.get("cwd"), url.searchParams.get("path"), url.searchParams.get("sourcePath"));
+			const image = await readWorkspaceImage(url.searchParams.get("cwd"), url.searchParams.get("path"), url.searchParams.get("sourcePath"), url.searchParams.get("tree"));
 			return new Response(Uint8Array.from(image.bytes), { headers: {
 				"Content-Type": image.mimeType,
 				"Content-Length": String(image.bytes.length),

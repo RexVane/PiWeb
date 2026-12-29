@@ -26,6 +26,7 @@ import { loadWorkspaceFiles, useWorkspaceFiles } from "@/hooks/useWorkspaceFiles
 import { isBareFilename, matchBareFilename } from "@/lib/workspace-index";
 import { highlightCode, languageForPath } from "@/lib/highlight";
 import { markdownDocumentImageUrl, resolveMarkdownDocumentPath } from "@/lib/chat/file-path";
+import { PreviewImage } from "@/components/PreviewImage";
 import { useDialog } from "@/hooks/useDialog";
 import { copyText } from "@/lib/clipboard";
 import { IconCopyOutline16, IconDownloadOutline16, IconEditOutline16 } from "@/components/icons";
@@ -394,7 +395,7 @@ export function FileViewer({
 	const activeTab = state.tabs.find((tab) => tab.path === state.active) ?? null;
 	const change = useMemo(() => (activeTab ? growth.changes.find((c) => c.path === activeTab.path) ?? null : null), [activeTab, growth.changes]);
 	const isMarkdown = Boolean(activeTab && /\.(md|mdx|markdown)$/i.test(activeTab.path));
-	const range = growth.range;
+	const range = activeTab?.artifact ? null : growth.range;
 	const gitKeyPart = activeTab?.git ? `${activeTab.git.mode}:${activeTab.git.hash ?? ""}:${gitRefreshKey}` : "";
 	const contentKey = activeTab ? `${cwd}|${activeTab.path}|${mode}|${gitKeyPart}|${range?.from ?? ""}|${range?.to ?? ""}|${change?.status ?? ""}|${refreshKey}` : null;
 
@@ -471,6 +472,22 @@ export function FileViewer({
 		const done = (partial: Partial<Loaded>) => {
 			if (alive) setLoaded({ key, diff: null, patch: null, content: null, binary: false, truncated: false, notice: null, error: null, ...partial });
 		};
+		// 产物来自指定项目或指定快照。历史文件缺失时不能悄悄显示当前磁盘版本。
+		if (tab.artifact) {
+			const { cwd: project, path, tree } = tab.artifact;
+			const query = new URLSearchParams({ cwd: project, path });
+			const url = tree
+				? `/api/growth?${query}&tree=${encodeURIComponent(tree)}&content=1`
+				: `/api/files?${query}&read=1`;
+			void requestJson<FilePreview & { contentOmitted?: boolean }>(url, controller.signal).then((data) => {
+				if (data.contentOmitted) done({ notice: "omitted" });
+				else done({ content: data.content, binary: data.binary, truncated: data.truncated, encodingUnsupported: data.encodingUnsupported });
+			}).catch((error) => done({ error: error instanceof Error ? error.message : t.viewerLoadFailed }));
+			return () => {
+				alive = false;
+				controller.abort();
+			};
+		}
 		// 静态内容页签（技能文档等）：调用方已带内容，不读磁盘
 		if (tab.staticContent !== undefined) {
 			done({ content: tab.staticContent });
@@ -787,7 +804,12 @@ export function FileViewer({
 		setLinkError(null);
 		try {
 			// MarkdownActions already decoded the path and removed the link's query/fragment.
-			const target = resolveMarkdownDocumentPath(activeTab.path, href.split("/").map(encodeURIComponent).join("/"));
+			const target = resolveMarkdownDocumentPath(activeTab.artifact?.path ?? activeTab.path, href.split("/").map(encodeURIComponent).join("/"));
+			if (activeTab.artifact) {
+				const { cwd: project, tree } = activeTab.artifact;
+				onOpen(target, { artifact: { cwd: project, tree } });
+				return;
+			}
 			if ((activeTab.staticContent === undefined && activeTab.sourcePath === undefined) || !onOpenContent) {
 				onOpen(target, { lazy: true });
 				return;
@@ -813,10 +835,11 @@ export function FileViewer({
 		if (!activeTab) return null;
 		const source = activeTab.sourcePath ?? (activeTab.staticContent === undefined ? undefined : activeTab.path);
 		return {
-			workspace: source ? undefined : cwd,
+			workspaceCwd: source ? undefined : activeTab.artifact?.cwd ?? cwd,
 			allowDocumentParents: true,
 			openFile: (href: string) => { void openDocumentLink(href); },
-			resolveImage: (href: string) => markdownDocumentImageUrl(activeTab.sourceCwd || cwd, activeTab.path, href, source),
+			resolveImage: (href: string) => markdownDocumentImageUrl(activeTab.artifact?.cwd || activeTab.sourceCwd || cwd,
+				activeTab.artifact?.path ?? activeTab.path, href, source, activeTab.artifact?.tree),
 		};
 	}, [activeTab, cwd, openDocumentLink]);
 	const handleOpenTreeFile = useCallback((node: TreeNode) => {
@@ -947,8 +970,15 @@ export function FileViewer({
 	if (!state.open) return null;
 
 	const isUpload = activeTab?.kind === "upload";
+	const artifact = activeTab?.artifact;
+	const projectName = artifact?.cwd.split(/[\\/]/).filter(Boolean).at(-1) || artifact?.cwd;
+	const previewPath = artifact?.path ?? activeTab?.path ?? "";
+	const imagePreview = activeTab?.lazy && !isUpload && !activeTab.git && !activeTab.sourcePath
+		&& /\.(png|jpe?g|webp|gif|avif|bmp|ico)$/i.test(previewPath)
+		? "/api/files?" + new URLSearchParams({ image: "1", cwd: artifact?.cwd ?? cwd, path: previewPath,
+			...(artifact?.tree ? { tree: artifact.tree } : {}) }) : null;
 	const segments = activeTab
-		? (isUpload ? [activeTab.path.split(/[/\\]/).pop() || activeTab.path] : activeTab.path.split("/"))
+		? (isUpload ? [activeTab.path.split(/[/\\]/).pop() || activeTab.path] : previewPath.split("/"))
 		: [];
 	const goCrumb = (i: number) => {
 		const dir = segments.slice(0, i + 1).join("/");
@@ -1028,7 +1058,7 @@ export function FileViewer({
 							>
 								<button type="button" className="pw-viewer-tab-main" title={tab.path} onClick={() => onSelectTab(tab.path)}>
 									<img className="pw-tree-icon" src={fileIconSrc(tab.path.split("/").pop() ?? tab.path)} alt="" />
-									<span className="truncate">{tab.path.split("/").pop()}</span>
+									<span className="truncate">{tab.path.split("/").pop()}{tab.artifact?.tree ? " · " + tab.artifact.tree.slice(0, 7) : ""}</span>
 								</button>
 								<button
 									type="button"
@@ -1102,10 +1132,15 @@ export function FileViewer({
 						{/* 面包屑 + 工具 */}
 						<div className="pw-viewer-toolbar hairline-b">
 							<div className="pw-crumb min-w-0 flex-1">
+								{artifact && (
+									<span className="flex-none" data-testid="artifact-viewer-source" title={artifact.cwd}>
+										{projectName}{artifact.tree ? " · " + artifact.tree.slice(0, 7) : ""}<span className="pw-crumb-sep">/</span>
+									</span>
+								)}
 								{segments.map((seg, i) => (
 									<span key={i} className="flex items-center">
 										{i > 0 && <span className="pw-crumb-sep">/</span>}
-										{i < segments.length - 1 ? (
+										{i < segments.length - 1 && !artifact ? (
 											<button type="button" onClick={() => goCrumb(i)}>{seg}</button>
 										) : (
 											<span style={{ color: "var(--dsw-label-primary)", fontWeight: 500 }}>{seg}</span>
@@ -1216,7 +1251,7 @@ export function FileViewer({
 							)}
 							{activeTab.staticContent === undefined && activeTab.kind !== "upload" && (
 								<button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title={t.panelRefresh} aria-label={t.panelRefresh} onClick={() => {
-									refreshCachedFile(cwd, activeTab.path);
+									if (!activeTab.artifact) refreshCachedFile(cwd, activeTab.path);
 									setRefreshKey((key) => key + 1);
 								}}>
 									<IconRefreshOutline14 size={12} />
@@ -1227,18 +1262,18 @@ export function FileViewer({
 									disabled={!currentLoaded || currentLoaded.binary || currentLoaded.encodingUnsupported || (currentLoaded.content === null && currentLoaded.patch === null)} onClick={() => void copyCurrent()}>
 									<IconCopyOutline16 size={13} />
 								</button>
-								{activeTab.staticContent === undefined && activeTab.sourcePath === undefined && activeTab.kind !== "upload" && <a className="icon-btn" style={{ width: 24, height: 24 }} download
+								{!activeTab.artifact && activeTab.staticContent === undefined && activeTab.sourcePath === undefined && activeTab.kind !== "upload" && <a className="icon-btn" style={{ width: 24, height: 24 }} download
 									title={t.viewerDownloadCurrent} aria-label={t.viewerDownloadCurrent}
 									href={`/api/files/download?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(activeTab.path)}`}>
 									<IconDownloadOutline16 size={13} />
 								</a>}
 							</>}
-							{onReference && !isUpload && (
+							{onReference && !isUpload && !activeTab.artifact && (
 								<button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title={t.fileReference} onClick={() => onReference(activeTab.path)}>
 									<IconAtOutline16 size={13} />
 								</button>
 							)}
-							{onOpenEditor && !isUpload && (
+							{onOpenEditor && !isUpload && !activeTab.artifact && (
 								<button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title={t.fileOpenEditor} onClick={() => onOpenEditor(activeTab.path)}>
 									<IconFileOutline16 size={13} />
 								</button>
@@ -1306,6 +1341,10 @@ export function FileViewer({
 							</div>
 						) : currentLoaded.notice === "missing" || currentLoaded.notice === "outside" ? (
 							<div className="flex min-h-0 flex-1 items-center justify-center" style={{ fontSize: 12.5, color: "var(--dsw-label-caption)" }}>{noticeText}</div>
+						) : imagePreview && currentLoaded.binary ? (
+							<div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-5">
+								<PreviewImage image={imagePreview} alt={previewPath} style={{ maxWidth: "100%", maxHeight: "65dvh", objectFit: "contain" }} />
+							</div>
 						) : currentLoaded.binary ? (
 							<div className="flex min-h-0 flex-1 items-center justify-center" style={{ fontSize: 12.5, color: "var(--dsw-label-caption)" }}>{t.fileBinary}</div>
 						) : currentLoaded.encodingUnsupported ? null : currentLoaded.diff ? (

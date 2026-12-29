@@ -1,7 +1,7 @@
 "use client";
 import { clientFetch as fetch } from "@/lib/client-fetch";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconCheckOutline14, IconChevronDown14, IconChevronRight14, IconCloseOutline14, IconCopyOutline16, IconRefreshOutline14 } from "@/components/icons";
 import { WindowEditor } from "@/components/ContextMeter";
@@ -16,6 +16,7 @@ import {
 	type LaidOutTreemapBlock,
 	type TreemapBlock,
 	type TreemapGroupKey,
+	type TreemapRect,
 	type UsageLike,
 } from "@/lib/context-treemap";
 import {
@@ -56,6 +57,20 @@ const DETAIL_PAGE_STEP = 50;
 const DETAIL_TEXT_STEP = 20000;
 const LIVE_REFRESH_THROTTLE_MS = 700;
 const TEMPORAL_CATEGORIES = new Set<ContextCategoryKey>(["user", "text", "thinking", "call", "output", "compacted"]);
+
+function tileProps({ x, y, w, h }: TreemapRect, width: number, height: number) {
+	const gap = Math.min(3, w / 6, h / 6);
+	const tier = w < 28 || h < 17 ? " bare" : w < 46 || h < 25 ? " micro" : w < 82 || h < 51 ? " low" : "";
+	return {
+		tier,
+		style: {
+			left: `${((x + gap / 2) / width) * 100}%`,
+			top: `${((y + gap / 2) / height) * 100}%`,
+			width: `${((w - gap) / width) * 100}%`,
+			height: `${((h - gap) / height) * 100}%`,
+		},
+	};
+}
 
 interface DetailSelection {
 	blockId: string;
@@ -136,6 +151,45 @@ function initialGroupForCategory(cat: ContextCategoryKey | "all"): ContentsFilte
 	}
 }
 
+const ContextRow = memo(function ContextRow({
+	block, active, maxValue, label, onHover, onClear, onOpen,
+}: {
+	block: TreemapBlock;
+	active: boolean;
+	maxValue: number;
+	label: (block: TreemapBlock) => string;
+	onHover: (focus: HoverFocus) => void;
+	onClear: () => void;
+	onOpen: (block: TreemapBlock) => void;
+}) {
+	const highlight = () => onHover({ kind: "tile", tileId: block.tileId ?? block.id, block });
+	return (
+		<button
+			type="button"
+			className="pw-ctx-row"
+			data-active={active || undefined}
+			onMouseEnter={highlight}
+			onFocus={highlight}
+			onBlur={onClear}
+			onClick={() => onOpen(block)}
+		>
+			<i className={`pw-ctx-dot k-${block.group}`} aria-hidden />
+			<span className="pw-ctx-name">
+				<b>{label(block)}</b>
+				{block.sublabel && <small>{block.sublabel}</small>}
+			</span>
+			{block.count > 1 && !block.isOther && block.group === "toolResults" && (
+				<span className="pw-ctx-x">×{block.count}</span>
+			)}
+			{block.tag && <span className="pw-ctx-tag">{block.tag}</span>}
+			<span className="pw-ctx-mini hidden sm:inline-block" aria-hidden>
+				<i className={`k-${block.group}`} style={{ width: `${(block.displayValue / maxValue) * 100}%` }} />
+			</span>
+			<span className="pw-ctx-v">{fmtTokens(Math.round(block.displayValue))}</span>
+		</button>
+	);
+});
+
 function ContextInspectorModalInner({
 	initialCategory,
 	messages,
@@ -160,7 +214,7 @@ function ContextInspectorModalInner({
 	const reqSeq = useRef(0);
 	const prevCold = useRef(cold);
 
-	const [mapSize, setMapSize] = useState({ width: 1000, height: 340 });
+	const [mapSize, setMapSize] = useState({ width: 920, height: 160 });
 	const [vizLook, setVizLook] = useState<VizLook>(() => {
 		const saved = safeLocalStorage.getItem(LOOK_STORAGE_KEY);
 		return saved === "grid" ? "grid" : "map";
@@ -180,14 +234,30 @@ function ContextInspectorModalInner({
 	const [starting, setStarting] = useState(false);
 	const [windowEditing, setWindowEditing] = useState(false);
 
+	// ContextMeter unmounts the portal as soon as onClose runs.
+	const closeModal = useCallback(() => {
+		const panel = dialogRef.current;
+		const mask = panel?.parentElement;
+		if (!panel?.animate || !mask || !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+			onClose();
+			return;
+		}
+		if (mask.dataset.closing) return;
+		mask.dataset.closing = "true";
+		const options = { duration: 145, easing: "cubic-bezier(.4, 0, .8, .4)", fill: "forwards" } as const;
+		panel.animate({ transform: "translateY(8px) scale(.985)" }, options);
+		const exit = mask.animate({ opacity: 0 }, options);
+		exit.onfinish = onClose;
+	}, [onClose]);
+
 	const handleDialogClose = useCallback(() => {
 		if (windowEditing) return;
 		if (detailSelection) {
 			setDetailSelection(null);
 			return;
 		}
-		onClose();
-	}, [windowEditing, detailSelection, onClose]);
+		closeModal();
+	}, [windowEditing, detailSelection, closeModal]);
 
 	useDialog({ open: true, onClose: handleDialogClose, ref: dialogRef });
 
@@ -266,7 +336,7 @@ function ContextInspectorModalInner({
 		[effectiveData, usedTokens, contextWindow, reservedTokens, messages, lastUsage, mapSize],
 	);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (vizLook !== "map" || detailSelection) return;
 		const el = mapRef.current;
 		if (!el) return;
@@ -284,10 +354,41 @@ function ContextInspectorModalInner({
 		return () => observer.disconnect();
 	}, [vizLook, detailSelection, treemapModel.blocks.length]);
 
-	const waffleCells = useMemo(
-		() => (vizLook === "grid" ? buildWaffleCells(treemapModel, 400) : []),
-		[vizLook, treemapModel],
+	const { cache, usedPercent, freeTokens, remainingRequestsEstimate, usedTokens: used } = treemapModel;
+	const cacheHit = cache.reported ? cache.hitPercent : null;
+	const estimated = treemapModel.usedTokensSource === "estimated";
+	const windowShare = (block: TreemapBlock) => fmtPercent(
+		(block.displayValue / treemapModel.totalDisplayValue) * (treemapModel.unit === "tokens" ? usedPercent ?? 100 : 100),
 	);
+	// 视觉宽度复用模型已算好的幂曲线布局（低占比可读），统计与提示仍用真实窗口占比；
+	// 坐标按模型内部 viewport（含最小宽高下限）归一，避免移动端地图高度小于 140px 时溢出；
+	// 剩余区不足 14px（满态 / 未知用量 / 极近满态）不画剩余细条，已用块铺满全宽不留缝隙。
+	const mapLayout = useMemo(() => {
+		if (vizLook !== "map") return null;
+		const { width, height } = treemapModel.viewport;
+		const modelFree = treemapModel.freePxRect;
+		const free = modelFree && modelFree.w >= 14 ? modelFree : null;
+		const span = free || !modelFree || modelFree.x <= 0 ? 1 : width / modelFree.x;
+		return {
+			tiles: treemapModel.blocks.map((block) => ({
+				block,
+				...tileProps({ ...block.pxRect, x: block.pxRect.x * span, w: block.pxRect.w * span }, width, height),
+			})),
+			free: free ? tileProps(free, width, height) : null,
+		};
+	}, [vizLook, treemapModel]);
+
+	const waffleCells = useMemo(() => {
+		if (vizLook !== "grid") return [];
+		const byId = new Map(treemapModel.blocks.map((block) => [block.id, block] as const));
+		return buildWaffleCells(treemapModel, 400).map(({ index, group, blockId }, i, cells) => ({
+			index,
+			block: blockId ? byId.get(blockId) : undefined,
+			first: cells[i - 1]?.blockId !== blockId,
+			className: group === "free" ? "free" : `k-${group}`,
+			style: { ["--d" as string]: `${index * 0.35}ms` },
+		}));
+	}, [vizLook, treemapModel]);
 
 	const groupLabel = useCallback((key: TreemapGroupKey): string => {
 		switch (key) {
@@ -343,7 +444,7 @@ function ContextInspectorModalInner({
 		safeLocalStorage.setItem(LOOK_STORAGE_KEY, next);
 	};
 
-	const showTooltipForTarget = (target: HTMLElement, focus: NonNullable<HoverFocus>) => {
+	const showTooltipForTarget = useCallback((target: HTMLElement, focus: NonNullable<HoverFocus>) => {
 		setHoverFocus(focus);
 		const card = dialogRef.current;
 		if (!card) return;
@@ -358,11 +459,16 @@ function ContextInspectorModalInner({
 		};
 		const left = Math.max(10, Math.min(Math.max(10, cr.width - 230), anchor.left + anchor.width / 2 - 110));
 		setTooltip({ left, top: anchor.top - 8, placement: "above", anchor, focus });
-	};
+	}, []);
 
-	const clearHover = () => {
+	const clearHover = useCallback(() => {
 		setHoverFocus(null);
 		setTooltip(null);
+	}, []);
+
+	const selectFilter = (group: ContentsFilter) => {
+		setContentsFilter(group);
+		setShowAllRows(false);
 	};
 
 	useLayoutEffect(() => {
@@ -413,9 +519,8 @@ function ContextInspectorModalInner({
 		return treemapModel.allBlocks.filter((b) => b.group === contentsFilter);
 	}, [treemapModel.allBlocks, contentsFilter]);
 
-	const visibleRows = showAllRows ? filteredRows : filteredRows.slice(0, DEFAULT_VISIBLE_ROWS);
 	const maxRowDisplay = useMemo(
-		() => Math.max(1, ...filteredRows.map((b) => b.displayValue)),
+		() => filteredRows.reduce((max, block) => Math.max(max, block.displayValue), 1),
 		[filteredRows],
 	);
 
@@ -475,7 +580,7 @@ function ContextInspectorModalInner({
 
 	const allDetailExpanded = detailItems.length > 0 && visibleDetailItems.every((item) => expandedItemIds.has(item.id));
 
-	const openDetail = (block: TreemapBlock) => {
+	const openDetail = useCallback((block: TreemapBlock) => {
 		setHoverFocus(null);
 		setTooltip(null);
 		setExpandedItemIds(new Set());
@@ -489,7 +594,7 @@ function ContextInspectorModalInner({
 			sublabel: block.sublabel,
 			itemIds: block.itemIds,
 		});
-	};
+	}, [blockLabel]);
 
 	const toggleDetailItem = (id: string) => {
 		setExpandedItemIds((prev) => {
@@ -532,18 +637,63 @@ function ContextInspectorModalInner({
 
 	const showColdStartPrompt = effectiveCold && !loading && treemapModel.blocks.length === 0;
 	const unitLabel = treemapModel.unit === "tokens" ? "token" : t.contextChars;
+	const focusedTileId = hoverFocus?.kind === "tile" ? hoverFocus.tileId : undefined;
+	const focusedBlockId = hoverFocus?.kind === "tile" ? hoverFocus.block.id : undefined;
+
+	// 同一块内移动鼠标只更新提示框的位置，不重新生成 400 个格子和已展开的列表。
+	const waffleNodes = useMemo(() => waffleCells.map(({ index, block, first, className, style }) => {
+		const focus: NonNullable<HoverFocus> = block ? { kind: "tile", tileId: block.id, block } : { kind: "free" };
+		const keyboardTarget = first && block;
+		return (
+			<i
+				key={index}
+				className={`${className}${block && focusedTileId === block.id ? " on" : ""}`}
+				style={style}
+				role={keyboardTarget ? "button" : undefined}
+				tabIndex={keyboardTarget ? 0 : undefined}
+				aria-label={keyboardTarget ? `${blockLabel(keyboardTarget)} · ${fmtTokens(Math.round(keyboardTarget.displayValue))} ${unitLabel}` : undefined}
+				onFocus={(e) => {
+					if (keyboardTarget) showTooltipForTarget(e.currentTarget, focus);
+				}}
+				onBlur={clearHover}
+				onKeyDown={(e) => {
+					if (keyboardTarget && (e.key === "Enter" || e.key === " ")) {
+						e.preventDefault();
+						openDetail(keyboardTarget);
+					}
+				}}
+				onMouseEnter={(e) => showTooltipForTarget(e.currentTarget, focus)}
+				onClick={() => { if (block) openDetail(block); }}
+			/>
+		);
+	}), [waffleCells, focusedTileId, blockLabel, unitLabel, showTooltipForTarget, clearHover, openDetail]);
+
+	const visibleRows = useMemo(() => {
+		const rows = showAllRows ? filteredRows : filteredRows.slice(0, DEFAULT_VISIBLE_ROWS);
+		return rows.map((block) => (
+			<ContextRow
+				key={block.id}
+				block={block}
+				active={focusedBlockId === block.id || focusedTileId === (block.tileId ?? block.id)}
+				maxValue={maxRowDisplay}
+				label={blockLabel}
+				onHover={setHoverFocus}
+				onClear={clearHover}
+				onOpen={openDetail}
+			/>
+		));
+	}, [showAllRows, filteredRows, focusedBlockId, focusedTileId, maxRowDisplay, blockLabel, clearHover, openDetail]);
 
 	if (typeof document === "undefined") return null;
 
 	return createPortal(
 		<div
-			className="modal-mask fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
-			onClick={onClose}
+			className="modal-mask pw-ctx-mask fixed inset-0 z-[9990] flex items-center justify-center"
+			onClick={closeModal}
 		>
 			<div
 				ref={dialogRef}
-				className="glass-modal pw-ctx-card relative flex max-h-[90vh] w-full max-w-[1080px] flex-col overflow-hidden"
-				style={{ boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
+				className="glass-modal pw-ctx-card relative flex w-full flex-col overflow-hidden"
 				onClick={(e) => e.stopPropagation()}
 				role="dialog"
 				aria-modal="true"
@@ -551,11 +701,10 @@ function ContextInspectorModalInner({
 				data-testid="context-inspector-modal"
 			>
 				{detailBlock ? (
-					/* Magpie 详情浮层（点击色块 / 华夫格 / 内容行进入，条目默认折叠） */
 					<>
-						<div className="hairline-b flex flex-none items-center gap-2.5 px-4 py-3 sm:px-5">
+						<div className="pw-ctx-detail-head hairline-b">
 							<i className={`pw-ctx-dot k-${detailBlock.group}`} aria-hidden />
-							<h2 id={titleId} className="min-w-0 truncate font-semibold" style={{ fontSize: "calc(14.5px + var(--dsh-content-font-delta))" }}>
+							<h2 id={titleId} className="min-w-0 truncate font-semibold" title={blockLabel(detailBlock)}>
 								{groupLabel(detailBlock.group)} · {blockLabel(detailBlock)}
 							</h2>
 							{detailBlock.count > 1 && (
@@ -581,7 +730,7 @@ function ContextInspectorModalInner({
 							</span>
 						</div>
 
-						<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 sm:px-5">
+						<div className="pw-ctx-body pw-ctx-detail-body">
 							<div className="flex flex-col gap-2">
 								{visibleDetailItems.map((item) => {
 									const isExpanded = expandedItemIds.has(item.id);
@@ -604,9 +753,6 @@ function ContextInspectorModalInner({
 													? "thinking"
 													: undefined);
 									const charLimit = expandedCharLimits[item.id] ?? DETAIL_TEXT_STEP;
-									const previewContent = item.content.length > charLimit
-										? item.content.slice(0, charLimit)
-										: item.content;
 									return (
 										<div key={item.id} className="pw-ctx-detail-box">
 											<div className="pw-ctx-detail-box-head">
@@ -647,7 +793,7 @@ function ContextInspectorModalInner({
 											</div>
 											{isExpanded && (
 												<div className="pw-ctx-inspector-item-body">
-													<pre className="pw-ctx-inspector-pre">{previewContent}</pre>
+													<pre className="pw-ctx-inspector-pre">{item.content.slice(0, charLimit)}</pre>
 													{item.content.length > charLimit && (
 														<button
 															type="button"
@@ -677,7 +823,7 @@ function ContextInspectorModalInner({
 							</div>
 						</div>
 
-						<div className="hairline-t flex flex-none items-center justify-between gap-3 px-4 py-3 sm:px-5">
+						<div className="pw-ctx-footer hairline-t flex flex-none items-center justify-between gap-3">
 							<span className="text-xs" style={{ color: "var(--dsw-label-tertiary)" }}>
 								{groupLabel(detailBlock.group)} · {t.contextInspectorItemsCount.replace("{count}", String(detailItems.length))}
 							</span>
@@ -692,17 +838,16 @@ function ContextInspectorModalInner({
 						</div>
 					</>
 				) : (
-					/* Magpie 主视图：概览 + Treemap/Waffle + 图例 + 内容列表 + 会话趋势 */
 					<>
-						{/* Header */}
-						<div className="hairline-b flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3 sm:px-5">
-							<h2 id={titleId} className="min-w-0 truncate font-semibold" style={{ fontSize: "calc(14.5px + var(--dsh-content-font-delta))" }}>
+						<div className="pw-ctx-header hairline-b">
+							<h2 id={titleId} className="font-semibold">
 								{t.contextWindowLabel}
 							</h2>
 							{model && onContextWindowSaved ? (
 								<WindowEditor
 									key={`${model.provider}/${model.id}`}
 									layout="header"
+									className="pw-ctx-editor"
 									model={model}
 									value={contextWindow && contextWindow > 0 ? contextWindow : null}
 									onSaved={onContextWindowSaved}
@@ -712,25 +857,21 @@ function ContextInspectorModalInner({
 								const compact = formatCapacity(contextWindow);
 								const exact = contextWindow.toLocaleString("en-US");
 								return (
-									<span
-										title={exact}
-										style={{ color: "var(--dsw-label-secondary)", fontFamily: "var(--font-mono)", fontSize: "var(--dsh-content-font-size-secondary)" }}
-									>
+									<span className="pw-ctx-capacity" title={exact}>
 										{/[KM]$/.test(compact) ? compact : exact}
 									</span>
 								);
 							})() : null)}
 							{model?.id && (
-								<span className="ml-auto hidden truncate font-mono text-[11.5px] sm:inline" style={{ color: "var(--dsw-label-tertiary)" }}>
+								<span className="pw-ctx-model" title={`${model.provider}/${model.id}`}>
 									{model.provider}/{model.id}
 								</span>
 							)}
-							<div className={`${model?.id ? "" : "ml-auto"} flex flex-none items-center gap-1`}>
+							<div className="pw-ctx-actions">
 								{sessionId && (
 									<button
 										type="button"
 										className="icon-btn flex-none"
-										style={{ width: 28, height: 28 }}
 										title={t.promptRefresh}
 										aria-label={t.promptRefresh}
 										disabled={loading}
@@ -744,18 +885,16 @@ function ContextInspectorModalInner({
 								<button
 									type="button"
 									className="icon-btn flex-none"
-									style={{ width: 28, height: 28 }}
 									title={t.close}
 									aria-label={t.close}
-									onClick={onClose}
+									onClick={closeModal}
 								>
 									<IconCloseOutline14 size={15} />
 								</button>
 							</div>
 						</div>
 
-						{/* Body */}
-						<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 sm:px-5" onScroll={() => { if (tooltip) clearHover(); }}>
+						<div className="pw-ctx-body" onScroll={() => { if (tooltip) clearHover(); }}>
 							{error && (
 								<div className="mb-3 rounded-lg px-3 py-2" role="alert" style={{ background: "var(--dsw-hover)", color: "var(--dsw-danger)", fontSize: "var(--dsh-content-font-size-secondary)" }}>
 									{error}
@@ -790,7 +929,7 @@ function ContextInspectorModalInner({
 									{t.contextInspectorEmpty}
 								</div>
 							) : (
-								<div className="flex flex-col gap-3.5">
+								<div className="pw-ctx-overview">
 									{effectiveCold && onLoadFull && (
 										<div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5" style={{ background: "var(--dsw-hover)", color: "var(--dsw-label-secondary)", fontSize: "var(--dsh-content-font-size-secondary)" }}>
 											<span className="min-w-0">{t.contextColdHint}</span>
@@ -810,73 +949,74 @@ function ContextInspectorModalInner({
 											</button>
 										</div>
 									)}
-									{/* Top 2-Column Summary */}
 									<div className="pw-ctx-top">
-										<div className="pw-ctx-stat">
+										<div className="pw-ctx-stat pw-ctx-used">
 											<div className="pw-ctx-k">
 												<span>{t.contextUsedTitle}</span>
-												<span className="pw-ctx-health" data-level={treemapModel.health}>
-													{healthLabel}
-												</span>
+												{usedPercent !== null && (
+													<span className="pw-ctx-health" data-level={treemapModel.health}>{healthLabel}</span>
+												)}
 											</div>
-											<div className="pw-ctx-big">
-												<b>
-													{treemapModel.unit === "tokens" && treemapModel.usedTokens !== null
-														? fmtTokens(treemapModel.usedTokens)
-														: fmtTokens(treemapModel.totalChars)}
-												</b>
-												<span>
-													{treemapModel.unit === "tokens" && treemapModel.usedTokens !== null
-														? (treemapModel.contextWindow !== null
-															? `/ ${fmtTokens(treemapModel.contextWindow)} token`
-															: "token")
-														: t.contextChars}
-												</span>
+											<div className="pw-ctx-big" title={used?.toLocaleString("en-US")}>
+												<b>{used !== null ? fmtTokens(used) : "—"}</b>
+												{used !== null && (
+													<span>{treemapModel.contextWindow !== null ? `/ ${fmtTokens(treemapModel.contextWindow)} token` : "token"}</span>
+												)}
 											</div>
 											<div className="pw-ctx-sub">
-												{treemapModel.usedPercent !== null
-													? `${t.contextUsedPercent.replace("{pct}", fmtPercent(treemapModel.usedPercent))}${treemapModel.usedTokensSource === "estimated" ? ` (${t.contextUsedEstimated})` : ""}`
-													: `${fmtTokens(treemapModel.totalChars)} ${t.contextChars}`}
-												{reservedTokens > 0 && (
-													<> · {t.contextAutoCompactBuffer} {fmtTokens(reservedTokens)}</>
-												)}
-												{treemapModel.remainingRequestsEstimate !== null && (
-													<> · {t.contextRemainingReqEst.replace("{n}", String(treemapModel.remainingRequestsEstimate))}</>
+												{usedPercent !== null
+													? <strong>{t.contextUsedPercent.replace("{pct}%", fmtPercent(usedPercent))}</strong>
+													: <span>{fmtTokens(treemapModel.totalChars)} {t.contextChars}</span>}
+												{estimated && <span>({t.contextUsedEstimated})</span>}
+												{treemapModel.reservedTokens > 0 && (
+													<span>{t.contextAutoCompactBuffer} {fmtTokens(treemapModel.reservedTokens)}</span>
 												)}
 											</div>
-											{isPostCompaction && treemapModel.usedTokensSource !== "measured" && (
-												<div className="text-[11px]" style={{ color: "var(--dsw-label-caption)" }}>
-													{t.contextPostCompactionHint}
-												</div>
-											)}
 										</div>
 
-										<div className={`pw-ctx-stat${!treemapModel.cache.reported ? " pw-ctx-cache-none" : ""}`}>
-											<div className="pw-ctx-k">
-												<span>{t.contextPromptCache}</span>
-											</div>
-											<div
-												className="pw-ctx-big"
-												title={treemapModel.cache.reported
-													? `cacheRead: ${treemapModel.cache.cachedTokens} · cacheWrite: ${treemapModel.cache.cacheWriteTokens} · input: ${treemapModel.cache.freshInputTokens}`
-													: undefined}
-											>
-												<b>{treemapModel.cache.reported && treemapModel.cache.hitPercent !== null ? `${treemapModel.cache.hitPercent}%` : "—"}</b>
-												{treemapModel.cache.reported && treemapModel.cache.hitPercent !== null && <span>{t.contextCacheHit}</span>}
-											</div>
-											<div className="pw-ctx-cache-bar" aria-hidden>
-												<span style={{ width: `${treemapModel.cache.reported && treemapModel.cache.hitPercent !== null ? treemapModel.cache.hitPercent : 0}%` }} />
+										<div className="pw-ctx-stat pw-ctx-remaining">
+											<div className="pw-ctx-k">{t.contextRemainingSpace}</div>
+											<div className="pw-ctx-big" title={freeTokens?.toLocaleString("en-US")}>
+												<b>{freeTokens !== null ? fmtTokens(freeTokens) : "—"}</b>
+												{freeTokens !== null && <span>token</span>}
 											</div>
 											<div className="pw-ctx-sub">
-												{treemapModel.cache.reported
-													? `${t.contextCacheFromCache.replace("{n}", fmtTokens(treemapModel.cache.cachedTokens))} · ${t.contextCacheAdded.replace("{n}", fmtTokens(treemapModel.cache.addedTokens))}`
-													: treemapModel.cache.totalInputTokens > 0
-														? t.contextCacheUnreported
-														: t.contextCacheNone}
+												{usedPercent !== null ? <strong>{fmtPercent(100 - usedPercent)}</strong> : t.contextUnknown}
+												{remainingRequestsEstimate !== null && (
+													<span>{t.contextRemainingReqEst.replace("{n}", String(remainingRequestsEstimate))}</span>
+												)}
+											</div>
+										</div>
+
+										<div className={`pw-ctx-stat pw-ctx-cache${cacheHit === null ? " pw-ctx-cache-none" : ""}`}>
+											<div className="pw-ctx-k">{t.contextPromptCache}</div>
+											<div
+												className="pw-ctx-big"
+												title={cacheHit !== null
+													? `cacheRead: ${cache.cachedTokens} · cacheWrite: ${cache.cacheWriteTokens} · input: ${cache.freshInputTokens}`
+													: undefined}
+											>
+												<b>{cacheHit !== null ? `${cacheHit}%` : "—"}</b>
+												{cacheHit !== null && (
+													<>
+														<span>{t.contextCacheHit}</span>
+														<span className="pw-ctx-cache-bar" aria-hidden>
+															<span style={{ width: `${cacheHit}%` }} />
+														</span>
+													</>
+												)}
+											</div>
+											<div className="pw-ctx-sub">
+												{cacheHit !== null
+													? `${t.contextCacheFromCache.replace("{n}", fmtTokens(cache.cachedTokens))} · ${t.contextCacheAdded.replace("{n}", fmtTokens(cache.addedTokens))}`
+													: cache.totalInputTokens > 0 ? t.contextCacheUnreported : t.contextCacheNone}
 											</div>
 										</div>
 									</div>
 
+									{isPostCompaction && treemapModel.usedTokensSource !== "measured" && (
+										<div className="pw-ctx-sub">{t.contextPostCompactionHint}</div>
+									)}
 									{/* Visualization Canvas (Treemap / Waffle) */}
 									<div className="pw-ctx-viz" data-look={vizLook}>
 										{vizLook === "map" ? (
@@ -887,75 +1027,47 @@ function ContextInspectorModalInner({
 												data-f={focusAttr}
 												onMouseLeave={clearHover}
 											>
-												{treemapModel.blocks.map((block) => {
+												{mapLayout?.tiles.map(({ block, tier, style }) => {
 													const titleText = blockLabel(block);
 													const countSuffix = block.count > 1 && !block.isOther && !block.isEarlierTurns && (block.group === "toolResults" || block.id === "files:all" || block.isGroupTile)
 														? ` ×${block.count}`
 														: "";
 													const sizeText = fmtTokens(Math.round(block.displayValue));
 													const groupText = groupLabel(block.group);
-													const pxW = block.pxRect.w - 3;
-													const pxH = block.pxRect.h - 3;
-													const tierClass = pxW < 24 || pxH < 14
-														? " bare"
-														: pxW < 42 || pxH < 22
-															? " micro"
-															: pxW < 76 || pxH < 42
-																? " low"
-																: "";
 													const isFocused = hoverFocus?.kind === "tile" && hoverFocus.tileId === block.id;
+													const focus = { kind: "tile", tileId: block.id, block } as const;
 													return (
 														<button
 															key={block.id}
 															type="button"
-															className={`pw-ctx-tile k-${block.group}${tierClass}${isFocused ? " on" : ""}`}
-															onMouseEnter={(e) => showTooltipForTarget(e.currentTarget, { kind: "tile", tileId: block.id, block })}
+															className={`pw-ctx-tile k-${block.group}${tier}${isFocused ? " on" : ""}`}
+															aria-label={`${titleText}${countSuffix} · ${sizeText} ${unitLabel}`}
+															onMouseEnter={(e) => showTooltipForTarget(e.currentTarget, focus)}
+															onFocus={(e) => showTooltipForTarget(e.currentTarget, focus)}
+															onBlur={clearHover}
 															onClick={() => openDetail(block)}
-															style={{
-																left: `calc(${block.rect.x.toFixed(3)}% + 1.5px)`,
-																top: `calc(${block.rect.y.toFixed(3)}% + 1.5px)`,
-																width: `max(0px, calc(${block.rect.w.toFixed(3)}% - 3px))`,
-																height: `max(0px, calc(${block.rect.h.toFixed(3)}% - 3px))`,
-															}}
+															style={style}
 														>
 															<b className="n">{titleText}{countSuffix}</b>
 															<span className="v">
-																{titleText === groupText
-																	? `${sizeText} · ${Math.max(1, Math.round(block.share * 100))}%`
-																	: `${sizeText} · ${groupText}`}
+																{sizeText} · {titleText === groupText ? windowShare(block) : groupText}
 															</span>
 														</button>
 													);
 												})}
-												{treemapModel.freeRect && treemapModel.freePxRect && treemapModel.freePxRect.w >= 14 && treemapModel.freeTokens !== null && (() => {
-													const freePxW = treemapModel.freePxRect.w - 3;
-													const freePxH = treemapModel.freePxRect.h - 3;
-													const freeTierClass = freePxW < 24 || freePxH < 14
-														? " bare"
-														: freePxW < 42 || freePxH < 22
-															? " micro"
-															: freePxW < 76 || freePxH < 42
-																? " low"
-																: "";
-													return (
-														<div
-															className={`pw-ctx-tile free${freeTierClass}${hoverFocus?.kind === "free" ? " on" : ""}`}
-															onMouseEnter={(e) => showTooltipForTarget(e.currentTarget, { kind: "free" })}
-															style={{
-																left: `calc(${treemapModel.freeRect.x.toFixed(3)}% + 1.5px)`,
-																top: `calc(${treemapModel.freeRect.y.toFixed(3)}% + 1.5px)`,
-																width: `max(0px, calc(${treemapModel.freeRect.w.toFixed(3)}% - 3px))`,
-																height: `max(0px, calc(${treemapModel.freeRect.h.toFixed(3)}% - 3px))`,
-															}}
-														>
-															<b className="n">{t.contextRemainingSpace}</b>
-															<span className="v">
-																{fmtTokens(treemapModel.freeTokens)}
-																{treemapModel.usedPercent !== null ? ` · ${Math.max(0, Math.round(100 - treemapModel.usedPercent))}%` : ""}
-															</span>
-														</div>
-													);
-												})()}
+												{mapLayout?.free && freeTokens !== null && (
+													<div
+														className={`pw-ctx-tile free${mapLayout.free.tier}${hoverFocus?.kind === "free" ? " on" : ""}`}
+														onMouseEnter={(e) => showTooltipForTarget(e.currentTarget, { kind: "free" })}
+														style={mapLayout.free.style}
+													>
+														<b className="n">{t.contextRemainingSpace}</b>
+														<span className="v">
+															{fmtTokens(freeTokens)}
+															{usedPercent !== null ? ` · ${fmtPercent(100 - usedPercent)}` : ""}
+														</span>
+													</div>
+												)}
 											</div>
 										) : (
 											<div
@@ -964,27 +1076,7 @@ function ContextInspectorModalInner({
 												data-f={focusAttr === "tile" ? "item" : focusAttr}
 												onMouseLeave={clearHover}
 											>
-												{waffleCells.map((cell) => {
-													const isFocused = hoverFocus?.kind === "tile" && cell.blockId !== null && hoverFocus.tileId === cell.blockId;
-													const block = cell.blockId ? treemapModel.blocks.find((b) => b.id === cell.blockId) ?? null : null;
-													return (
-														<i
-															key={cell.index}
-															className={`${cell.group === "free" ? "free" : `k-${cell.group}`}${isFocused ? " on" : ""}`}
-															style={{ ["--d" as string]: `${Math.min(cell.index, 400) * 0.8}ms` }}
-															onMouseEnter={(e) => {
-																if (cell.group === "free") {
-																	showTooltipForTarget(e.currentTarget, { kind: "free" });
-																} else if (block) {
-																	showTooltipForTarget(e.currentTarget, { kind: "tile", tileId: block.id, block });
-																}
-															}}
-															onClick={() => {
-																if (block) openDetail(block);
-															}}
-														/>
-													);
-												})}
+												{waffleNodes}
 											</div>
 										)}
 									</div>
@@ -996,15 +1088,20 @@ function ContextInspectorModalInner({
 												const group = treemapModel.groups.find((g) => g.key === key);
 												if (!group) return null;
 												return (
-													<span
+													<button
+														type="button"
 														key={key}
 														className="pw-ctx-leg"
+														aria-pressed={contentsFilter === key}
+														onClick={() => selectFilter(contentsFilter === key ? "all" : key)}
 														onMouseEnter={() => setHoverFocus({ kind: "group", group: key })}
+														onFocus={() => setHoverFocus({ kind: "group", group: key })}
+														onBlur={clearHover}
 													>
 														<i className={`pw-ctx-dot k-${key}`} aria-hidden />
 														<span className="n">{groupLabel(key)}</span>
 														<span className="v">{fmtTokens(Math.round(group.displayValue))}</span>
-													</span>
+													</button>
 												);
 											})}
 											{treemapModel.freeTokens !== null && treemapModel.freeTokens > 0 && (
@@ -1071,7 +1168,7 @@ function ContextInspectorModalInner({
 													role="tab"
 													aria-selected={contentsFilter === "all"}
 													className={`pw-ctx-seg${contentsFilter === "all" ? " on" : ""}`}
-													onClick={() => { setContentsFilter("all"); setShowAllRows(false); }}
+													onClick={() => selectFilter("all")}
 												>
 													{t.contextGroupAll}
 												</button>
@@ -1082,7 +1179,7 @@ function ContextInspectorModalInner({
 														role="tab"
 														aria-selected={contentsFilter === key}
 														className={`pw-ctx-seg${contentsFilter === key ? " on" : ""}`}
-														onClick={() => { setContentsFilter(key); setShowAllRows(false); }}
+														onClick={() => selectFilter(key)}
 													>
 														{groupLabel(key)}
 													</button>
@@ -1095,39 +1192,7 @@ function ContextInspectorModalInner({
 												<div className="py-3 text-xs" style={{ color: "var(--dsw-label-tertiary)" }}>
 													{t.contextInspectorEmpty}
 												</div>
-											) : (
-												visibleRows.map((block) => {
-													const titleText = blockLabel(block);
-													const rowActive = hoverFocus?.kind === "tile" && (
-														hoverFocus.block.id === block.id || hoverFocus.tileId === (block.tileId ?? block.id)
-													);
-													const barPct = Math.max(3, Math.min(100, (block.displayValue / maxRowDisplay) * 100));
-													return (
-														<button
-															key={block.id}
-															type="button"
-															className="pw-ctx-row"
-															data-active={rowActive || undefined}
-															onMouseEnter={() => setHoverFocus({ kind: "tile", tileId: block.tileId ?? block.id, block })}
-															onClick={() => openDetail(block)}
-														>
-															<i className={`pw-ctx-dot k-${block.group}`} aria-hidden />
-															<span className="pw-ctx-name">
-																<b>{titleText}</b>
-																{block.sublabel && <small>{block.sublabel}</small>}
-															</span>
-															{block.count > 1 && !block.isOther && block.group === "toolResults" && (
-																<span className="pw-ctx-x">×{block.count}</span>
-															)}
-															{block.tag && <span className="pw-ctx-tag">{block.tag}</span>}
-															<span className="pw-ctx-mini hidden sm:inline-block" aria-hidden>
-																<i className={`k-${block.group}`} style={{ width: `${barPct}%` }} />
-															</span>
-															<span className="pw-ctx-v">{fmtTokens(Math.round(block.displayValue))}</span>
-														</button>
-													);
-												})
-											)}
+											) : visibleRows}
 										</div>
 
 										{!showAllRows && filteredRows.length > DEFAULT_VISIBLE_ROWS && (
@@ -1146,7 +1211,7 @@ function ContextInspectorModalInner({
 					</>
 				)}
 
-				{/* Magpie Dark Floating Tooltip */}
+				{/* Floating tooltip */}
 				{tooltip && !detailBlock && (
 					<div
 						ref={tipRef}
@@ -1175,7 +1240,7 @@ function ContextInspectorModalInner({
 											<i className={`pw-ctx-dot k-${b.group}`} aria-hidden />
 											<b>{blockLabel(b)}</b>
 											<span className="grow" />
-											<span>{fmtTokens(Math.round(b.displayValue))} · {Math.max(1, Math.round(b.share * 100))}%</span>
+											<span>{fmtTokens(Math.round(b.displayValue))} · {windowShare(b)}</span>
 										</div>
 										{shown.map((sub) => (
 											<div key={sub.id} className="pw-ctx-tip-row">
@@ -1196,7 +1261,7 @@ function ContextInspectorModalInner({
 										<b>{blockLabel(b)}</b>
 									</div>
 									<div className="pw-ctx-tip-sub">
-										{groupLabel(b.group)} · {fmtTokens(Math.round(b.displayValue))} {unitLabel} · {Math.max(1, Math.round(b.share * 100))}%
+										{groupLabel(b.group)} · {fmtTokens(Math.round(b.displayValue))} {unitLabel} · {windowShare(b)}
 									</div>
 								</>
 							);

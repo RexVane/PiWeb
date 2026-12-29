@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UsageRangeKey, UsageViewProps } from "@/lib/contracts/kettu-refresh";
 import { clientFetch } from "@/lib/client-fetch";
+import { useExitTransition } from "@/hooks/useExitTransition";
 import { compactLangOf, useUsageT, type UsageDict } from "@/i18n-usage";
 import {
 	buildUsageApiUrl,
@@ -18,7 +19,7 @@ import { UsageActivityHeatmap } from "./UsageActivityHeatmap";
 import { UsageBreakdownDonut } from "./UsageBreakdownDonut";
 import { UsageStatsHeroCard } from "./UsageHeroCards";
 import { UsageHourDistribution } from "./UsageHourDistribution";
-import { UsageMetricsGrid } from "./UsageMetricsGrid";
+import { UsageMetricsGrid, type UsageMetric } from "./UsageMetricsGrid";
 import { UsagePlanQuotaCard } from "./UsagePlanQuotaCard";
 import { UsageTrendChart } from "./UsageTrendChart";
 import { CalendarIcon, ChevronDownIcon, DownloadIcon, RefreshIcon } from "./UsageIcons";
@@ -65,7 +66,8 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 	const { t, lang } = useUsageT();
 	const unitLang = compactLangOf(lang);
 
-	const [range, setRange] = useState<UsageRangeKey>("30");
+	const [range, setRange] = useState<UsageRangeKey>("1");
+	const [metric, setMetric] = useState<UsageMetric>("tokens");
 	const [customRange, setCustomRange] = useState<CustomRange | null>(null);
 	const [payload, setPayload] = useState<UsageStatsPayloadWithCustom | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -75,11 +77,15 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 
 	const [calendarOpen, setCalendarOpen] = useState(false);
 	const [exportOpen, setExportOpen] = useState(false);
+	const showCalendar = useExitTransition(calendarOpen);
+	const showExport = useExitTransition(exportOpen);
 	const [draftFrom, setDraftFrom] = useState("");
 	const [draftTo, setDraftTo] = useState("");
 
 	const requestSeq = useRef(0);
 	const toolbarRef = useRef<HTMLDivElement | null>(null);
+	const calendarTrigger = useRef<HTMLButtonElement>(null);
+	const exportTrigger = useRef<HTMLButtonElement>(null);
 
 	const fetchStats = useCallback(async (nextRange: UsageRangeKey, nextCustom: CustomRange | null, force: boolean) => {
 		const seq = ++requestSeq.current;
@@ -129,8 +135,19 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 			setCalendarOpen(false);
 			setExportOpen(false);
 		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.isComposing) return;
+			event.preventDefault();
+			setCalendarOpen(false);
+			setExportOpen(false);
+			(calendarOpen ? calendarTrigger : exportTrigger).current?.focus({ preventScroll: true });
+		};
 		document.addEventListener("mousedown", onMouseDown);
-		return () => document.removeEventListener("mousedown", onMouseDown);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("mousedown", onMouseDown);
+			document.removeEventListener("keydown", onKeyDown);
+		};
 	}, [calendarOpen, exportOpen]);
 
 	const retry = useCallback(() => {
@@ -181,9 +198,9 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 	const handleExport = useCallback(
 		(format: "csv" | "json") => {
 			setExportOpen(false);
-			const from = customRange?.from ?? payload?.customFrom ?? null;
-			const to = customRange?.to ?? payload?.customTo ?? null;
-			const effectiveRange = (payload?.range ?? range) as UsageRangeKey;
+			const from = payload?.customFrom ?? null;
+			const to = payload?.customTo ?? null;
+			const effectiveRange = payload?.range ?? range;
 			const url = buildUsageApiUrl({ range: effectiveRange, from, to, format });
 			const suffix = usageExportSuffix({
 				range: effectiveRange,
@@ -199,7 +216,7 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 			anchor.click();
 			anchor.remove();
 		},
-		[customRange, payload, range],
+		[payload, range],
 	);
 
 	const windowText = payload ? describeUsageWindow(payload, unitLang) : "";
@@ -233,6 +250,7 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 					className={styles.toolButton}
 					data-active={customRange ? "true" : undefined}
 					data-testid="usage-calendar-button"
+					ref={calendarTrigger}
 					aria-label={t.uCustomRange}
 					aria-expanded={calendarOpen}
 					title={t.uCustomRange}
@@ -241,8 +259,9 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 					<CalendarIcon size={14} />
 					{customRange ? <span>{`${customRange.from} ~ ${customRange.to}`}</span> : null}
 				</button>
-				{calendarOpen ? (
-					<div className={styles.popover} role="dialog" aria-label={t.uCustomRange} data-testid="usage-calendar-popover">
+				{showCalendar ? (
+					<div className={styles.popover + " pw-popup-motion"} role="dialog" aria-label={t.uCustomRange} data-testid="usage-calendar-popover"
+						data-open={calendarOpen} aria-hidden={!calendarOpen || undefined} inert={!calendarOpen || undefined}>
 						<div className={styles.dateFields}>
 							<label className={styles.dateField}>
 								{t.uFromDate}
@@ -281,6 +300,8 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 						type="button"
 						className={styles.toolButton}
 						data-testid="usage-export-button"
+						ref={exportTrigger}
+						disabled={busy || !payload}
 						aria-haspopup="menu"
 						aria-expanded={exportOpen}
 						onClick={() => {
@@ -292,8 +313,9 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 						{t.uExport}
 						<ChevronDownIcon size={12} />
 					</button>
-					{exportOpen ? (
-						<div className={styles.exportPopover} role="menu" data-testid="usage-export-menu">
+					{showExport ? (
+						<div className={styles.exportPopover + " pw-popup-motion"} role="menu" data-testid="usage-export-menu"
+							data-open={exportOpen} aria-hidden={!exportOpen || undefined} inert={!exportOpen || undefined}>
 							<button type="button" role="menuitem" className={styles.menuItem} onClick={() => handleExport("csv")}>
 								{t.uExportCsv}
 							</button>
@@ -328,7 +350,7 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 				</div>
 			</header>
 
-			<div className={styles.scroll}>
+			<div className={styles.scroll} data-testid="usage-scroll">
 				<div className={styles.content}>
 					<div className={styles.rowHero}>
 						{payload ? (
@@ -356,16 +378,16 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 									{t.uEmptyRange}
 								</div>
 							) : null}
-							<UsageMetricsGrid payload={payload} t={t} lang={unitLang} />
+							<UsageMetricsGrid payload={payload} t={t} lang={unitLang} metric={metric} onSelect={setMetric} />
 							<div className={styles.rowCharts}>
-								<UsageTrendChart payload={payload} t={t} lang={unitLang} />
+								<UsageTrendChart payload={payload} t={t} lang={unitLang} metric={metric} />
 								<UsageBreakdownDonut payload={payload} t={t} lang={unitLang} />
 							</div>
 							<div className={styles.rowActivity}>
 								<UsageActivityHeatmap payload={payload} t={t} lang={unitLang} />
 								<UsageHourDistribution payload={payload} t={t} lang={unitLang} />
 							</div>
-							<div className={styles.footer}>{t.uFooterNote}</div>
+							<div className={styles.footer} data-testid="usage-footer">{t.uFooterNote}</div>
 						</>
 					) : showSkeletonRows ? (
 						<div aria-busy="true" data-testid="usage-skeleton-rows">
@@ -375,11 +397,11 @@ export function UsageWorkspaceView(props: UsageViewProps = {}) {
 									<div key={index} className={`${styles.card} ${styles.skeletonMetric}`} aria-hidden="true" />
 								))}
 							</div>
-							<div className={styles.rowCharts} style={{ marginTop: 14 }}>
+							<div className={styles.rowCharts}>
 								<div className={`${styles.card} ${styles.skeletonChart}`} aria-hidden="true" />
 								<div className={`${styles.card} ${styles.skeletonChart}`} aria-hidden="true" />
 							</div>
-							<div className={styles.rowActivity} style={{ marginTop: 14 }}>
+							<div className={styles.rowActivity}>
 								<div className={`${styles.card} ${styles.skeletonChart}`} aria-hidden="true" />
 								<div className={`${styles.card} ${styles.skeletonChart}`} aria-hidden="true" />
 							</div>

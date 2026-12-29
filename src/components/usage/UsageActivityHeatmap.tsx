@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useChartTooltip } from "./useChartTooltip";
 import type { UsageDayActivity, UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
 import { fill, type UsageDict } from "@/i18n-usage";
 import {
@@ -16,17 +17,14 @@ import {
 	type WeekdayKey,
 } from "@/lib/usage-stats-shared";
 import { LineChartIcon } from "./UsageIcons";
+import { usePlotSize } from "./usePlotSize";
 import styles from "./UsageWorkspaceView.module.css";
 
-const CELL = 10;
-const GAP = 3;
-const PITCH = CELL + GAP;
 const ROWS = 7;
 const COLS = 53;
-const LEFT = 26;
+const LEFT = 28;
 const TOP = 16;
-const SVG_WIDTH = LEFT + COLS * PITCH - GAP + 2;
-const SVG_HEIGHT = TOP + ROWS * PITCH - GAP + 2;
+const EDGE_PAD = 1.5;
 const WEEKDAY_ROWS = [0, 2, 4] as const;
 
 interface HeatCell {
@@ -82,9 +80,17 @@ export interface UsageActivityHeatmapProps {
 
 /** 行 5 左侧「活动」：GitHub 风格 53 周 × 7 天热力图 + 近一年统计。 */
 export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapProps) {
-	const [tip, setTip] = useState<HeatTip | null>(null);
+	const { value: tip, setValue: setTip, wrapRef, touchStartRef } = useChartTooltip<HeatTip>("[data-date]");
 	const days = payload.activityDaily;
 	const stats = payload.stats;
+	const { ref, width, height } = usePlotSize({ width: 714, height: 106 });
+	// 横纵间距跟随可用区域变化，留出边线余量确保最近一周和轴文字在窄屏也不被切。
+	const dx = Math.max(1, (width - LEFT - EDGE_PAD) / COLS);
+	const dy = Math.max(1, (height - TOP - EDGE_PAD) / ROWS);
+	const cellWidth = Math.max(1, dx - Math.min(dx * 0.21, 3));
+	const cellHeight = Math.max(1, dy - Math.min(dy * 0.21, 3));
+	const labelWidth = lang === "ru" ? 36 : 26;
+	const weekdayFontSize = Math.max(6.5, Math.min(10.5, dy * 1.65));
 
 	const { cells, monthLabels } = useMemo(() => {
 		const byDate = new Map<string, UsageDayActivity>();
@@ -128,6 +134,20 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 		return { cells: builtCells, monthLabels: labels };
 	}, [days, payload.generatedAt, lang]);
 
+	const visibleMonthLabels = useMemo(() => {
+		const minGap = labelWidth + 6;
+		const maxX = width - labelWidth;
+		const out: Array<{ col: number; x: number; text: string }> = [];
+		let lastX = -Infinity;
+		for (const label of monthLabels) {
+			const x = LEFT + label.col * dx;
+			if (x > maxX || x - lastX < minGap) continue;
+			out.push({ col: label.col, x, text: label.text });
+			lastX = x;
+		}
+		return out;
+	}, [monthLabels, dx, width, labelWidth]);
+
 	const activeDays = days.filter((day) => day.tokens > 0).length;
 	const totalDays = days.length;
 	const yearTokens = days.reduce((sum, day) => sum + (Number.isFinite(day.tokens) ? day.tokens : 0), 0);
@@ -139,8 +159,8 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 			dateKey: cell.dateKey,
 			tokens: cell.tokens,
 			requests: cell.requests,
-			leftPct: Math.min(93, Math.max(7, ((LEFT + cell.col * PITCH + CELL / 2) / SVG_WIDTH) * 100)),
-			topPct: ((TOP + cell.row * PITCH) / SVG_HEIGHT) * 100,
+			leftPct: ((LEFT + cell.col * dx + cellWidth / 2) / width) * 100,
+			topPct: ((TOP + cell.row * dy) / height) * 100,
 		});
 	};
 
@@ -161,22 +181,29 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 				</span>
 			</div>
 
-			<div className={styles.heatWrap}>
-				<div className={styles.heatScroll}>
+			<div className={styles.heatWrap} ref={wrapRef}>
+				<div className={styles.heatScroll} ref={ref}>
 					<svg
 						className={styles.heatSvg}
-						viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+						viewBox={`0 0 ${width} ${height}`}
 						role="img"
 						aria-label={t.uActivityAria}
 						onMouseLeave={() => setTip(null)}
 					>
-						{monthLabels.map((label) => (
-							<text key={`month-${label.col}`} x={LEFT + label.col * PITCH} y={10} className={styles.heatMonthLabel}>
+						{visibleMonthLabels.map((label) => (
+							<text key={`month-${label.col}`} x={label.x} y={11} className={styles.heatMonthLabel}>
 								{label.text}
 							</text>
 						))}
 						{WEEKDAY_ROWS.map((row, index) => (
-							<text key={`day-${row}`} x={0} y={TOP + row * PITCH + CELL - 1.5} className={styles.heatDayLabel}>
+							<text
+								key={`day-${row}`}
+								x={0}
+								y={TOP + row * dy + cellHeight / 2}
+								dominantBaseline="middle"
+								className={styles.heatDayLabel}
+								style={{ fontSize: `${weekdayFontSize.toFixed(2)}px` }}
+							>
 								{weekdayLabels[index]}
 							</text>
 						))}
@@ -186,16 +213,22 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 							return (
 								<rect
 									key={cell.dateKey}
-									x={LEFT + cell.col * PITCH}
-									y={TOP + cell.row * PITCH}
-									width={CELL}
-									height={CELL}
-									rx={2.5}
+									x={LEFT + cell.col * dx}
+									y={TOP + cell.row * dy}
+									width={cellWidth}
+									height={cellHeight}
+									rx={Math.min(2.5, cellWidth / 4, cellHeight / 4)}
 									className={className}
 									data-level={cell.level}
 									data-date={cell.dateKey}
 									data-testid={`usage-heat-cell-${cell.dateKey}`}
 									onMouseEnter={() => showTip(cell)}
+									onPointerDown={(event) => {
+										if (event.pointerType !== "mouse") {
+											touchStartRef.current = { x: event.clientX, y: event.clientY };
+											showTip(cell);
+										}
+									}}
 								/>
 							);
 						})}
@@ -206,7 +239,7 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 						className={styles.tooltip}
 						role="tooltip"
 						data-testid="usage-heat-tooltip"
-						style={{ left: `${tip.leftPct}%`, top: `${tip.topPct}%` }}
+						style={{ left: `clamp(96px, ${tip.leftPct}%, 100% - 96px)`, top: `${tip.topPct}%` }}
 					>
 						<div className={styles.tooltipTitle}>{tip.dateKey}</div>
 						<div className={styles.tooltipRow}>

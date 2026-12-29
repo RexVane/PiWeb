@@ -54,33 +54,9 @@ export function importedFileName(source: ImportSource, externalId: string, creat
 	return `${stamp}_import-${source}-${safeId(externalId)}.jsonl`;
 }
 
-/** 幂等检查：本机是否已经导入过这条外部会话 */
-export async function findImported(agentDir: string, source: ImportSource, externalId: string): Promise<string | null> {
-	const suffix = `_import-${source}-${safeId(externalId)}.jsonl`;
-	const root = path.join(agentDir, "sessions");
-	let dirs: string[] = [];
-	try {
-		dirs = await fs.readdir(root);
-	} catch {
-		return null;
-	}
-	for (const dir of dirs) {
-		// 文件名带时间戳前缀，只能列目录后按后缀匹配
-		let files: string[] = [];
-		try {
-			files = await fs.readdir(path.join(root, dir));
-		} catch {
-			continue;
-		}
-		const hit = files.find((name) => name.endsWith(suffix));
-		if (hit) return path.join(root, dir, hit);
-	}
-	return null;
-}
-
 /**
- * 一次列目录得到所有已导入的 `source:externalId`：扫描几百条会话时逐条 findImported 要把
- * sessions 目录翻几百遍（每次 O(目录数)），这里聚合一次给界面标记"已导入"。
+ * 一次列目录得到所有已导入的 `source:externalId`：扫描几百条会话时按条逐次翻
+ * sessions 目录（每次 O(目录数)）开销很大，这里聚合一次给界面标记"已导入"。
  */
 export async function listImportedKeys(agentDir: string): Promise<Set<string>> {
 	return new Set((await listImportedSessions(agentDir)).keys());
@@ -117,7 +93,7 @@ export async function listImportedSessions(agentDir: string): Promise<Map<string
 	return sessions;
 }
 
-/** 与 findImported / importedFileName 共用同一个键（避免两边规则不一致导致重复导入） */
+/** 与 importedFileName / listImportedSessions 共用同一个键（避免两边规则不一致导致重复导入） */
 export function importedKey(source: ImportSource, externalId: string): string {
 	return `${source}:${safeId(externalId)}`;
 }

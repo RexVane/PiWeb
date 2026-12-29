@@ -37,7 +37,6 @@ import {
 	updatePromptTemplate,
 } from "@/lib/prompt-templates-service";
 import {
-	composePromptTemplateMarkdown,
 	derivePromptTemplateNameFromFilename,
 	parsePromptTemplateMarkdown,
 	validatePromptTemplateName,
@@ -319,27 +318,18 @@ describe("template reads and system Trash deletion", () => {
 });
 
 describe("prompt template markdown helper", () => {
-	it("round-trips form fields, quotes bracket argument hints, and preserves custom frontmatter keys", () => {
-		const created = composePromptTemplateMarkdown({
+	it("reads quoted argument hints, custom YAML keys and plain Markdown without changing the body", () => {
+		const source = '---\n# Notes\nauthor: team\ndescription: Review staged diff\nargument-hint: "[focus]"\n---\nReview ${1:-correctness}.\n';
+		expect(parsePromptTemplateMarkdown(source)).toEqual({
 			description: "Review staged diff",
 			argumentHint: "[focus]",
 			body: "Review ${1:-correctness}.\n",
+			hasFrontmatter: true,
+			frontmatterError: false,
 		});
-		const parsed = parsePromptTemplateMarkdown(created);
-		expect(parsed).toMatchObject({ description: "Review staged diff", argumentHint: "[focus]", body: "Review ${1:-correctness}.\n", frontmatterError: false });
-
-		const custom = "---\n# keep comment\nauthor: team\ndescription: Old\n---\nOld body\n";
-		const updated = composePromptTemplateMarkdown({
-			description: "New",
-			argumentHint: "<path>",
-			body: "New body\n",
-			baseSource: custom,
+		expect(parsePromptTemplateMarkdown("Plain prompt\n")).toMatchObject({
+			description: "", argumentHint: "", body: "Plain prompt\n", hasFrontmatter: false,
 		});
-		expect(updated).toContain("author: team");
-		expect(parsePromptTemplateMarkdown(updated)).toMatchObject({ description: "New", argumentHint: "<path>", body: "New body\n" });
-
-		const stripped = composePromptTemplateMarkdown({ description: "", argumentHint: "", body: "Plain prompt\n", baseSource: created });
-		expect(stripped).toBe("Plain prompt\n");
 	});
 
 	it("flags malformed frontmatter and validates / derives safe command names", () => {

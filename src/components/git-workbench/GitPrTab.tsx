@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-	IconBranchOutline16,
-	IconChevronDown14,
 	IconExternalLink12,
 	IconRefreshOutline14,
 	IconWarningOutline16,
@@ -13,6 +11,7 @@ import type { GitWorkbenchTranslate } from "@/i18n-git-workbench";
 import { fetchBoardPulls, runCreatePr } from "./api";
 import { NoticeBanner } from "./parts";
 import { buildBaseOptions, buildPrDraft, pickDefaultBase, selectLinkedPrs } from "./pr";
+import { PrBaseBranchPicker } from "./PrBaseBranchPicker";
 import type { LinkedPr, WorkbenchBranches, WorkbenchGitInfo } from "./types";
 import css from "./GitWorkbench.module.css";
 
@@ -218,26 +217,13 @@ export function GitPrTab({
 					<div className={css.baseRow}>
 						<span className={css.baseLabel}>{t("prBaseLabel")}</span>
 						<span className={css.baseSelectWrap}>
-							<IconBranchOutline16 size={13} className={css.baseSelectIcon} aria-hidden="true" />
-							<select
-								className={css.baseSelect}
-								data-testid="git-workbench-pr-base"
-								aria-label={t("prBaseAria")}
+							<PrBaseBranchPicker
 								value={base}
-								disabled={busy || baseOptions.length === 0}
-								onChange={(event) => setBase(event.target.value)}
-							>
-								{baseOptions.length === 0 ? (
-									<option value="">{t("prBaseEmpty")}</option>
-								) : (
-									baseOptions.map((option) => (
-										<option key={option} value={option}>
-											{option}
-										</option>
-									))
-								)}
-							</select>
-							<IconChevronDown14 size={11} className={css.baseSelectChevron} aria-hidden="true" />
+								options={baseOptions}
+								disabled={busy}
+								t={t}
+								onChange={setBase}
+							/>
 						</span>
 					</div>
 					<input

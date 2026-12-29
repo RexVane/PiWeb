@@ -21,6 +21,37 @@ function growth(overrides: Partial<GrowthApi> = {}): GrowthApi {
 const callbacks = () => ({ onClose: vi.fn(), onSelectTab: vi.fn(), onCloseTab: vi.fn(), onOpen: vi.fn() });
 const state = (path: string, lazy = true): ViewerState => ({ open: true, tabs: [{ path, lazy }], active: path });
 
+it("opens historical Markdown links and images in the same project and revision", async () => {
+	const tree = "b".repeat(40);
+	const artifact = { cwd: "/other", path: "docs/intro.md", tree };
+	const path = "/other/@" + tree + "/" + artifact.path;
+	const requests = vi.fn(async (_url: string) => body({ content: "[More](next.md)\n\n![Picture](../plot.png)", binary: false, truncated: false }));
+	vi.stubGlobal("fetch", requests);
+	const props = callbacks();
+	render(<FileViewer growth={growth()} cwd="/current" {...props} onReference={vi.fn()} onOpenEditor={vi.fn()}
+		state={{ open: true, tabs: [{ path, lazy: true, artifact }], active: path }} />);
+	const image = await screen.findByAltText("Picture");
+	expect(image.getAttribute("src")).toBe("/api/files?image=1&cwd=%2Fother&path=plot.png&tree=" + tree);
+	expect(screen.getByTestId("artifact-viewer-source").textContent).toContain("other · bbbbbbb");
+	expect(screen.queryByTitle("引用到输入框")).toBeNull();
+	expect(screen.queryByTitle("在编辑器中打开")).toBeNull();
+	expect(screen.queryByTitle("下载当前文件")).toBeNull();
+	expect(screen.queryByRole("button", { name: "docs" })).toBeNull();
+	fireEvent.click(screen.getByText("More"));
+	expect(props.onOpen).toHaveBeenCalledWith("docs/next.md", { artifact: { cwd: "/other", tree } });
+	expect(requests.mock.calls.every(([url]) => url.startsWith("/api/growth?") && url.includes("cwd=%2Fother") && url.includes("tree=" + tree))).toBe(true);
+});
+
+it("does not fall back to a current project file for a missing historical artifact", async () => {
+	const requests = vi.fn(async (_url: string) => failure(404, "GROWTH_NOT_FOUND", "file not found in this snapshot"));
+	vi.stubGlobal("fetch", requests);
+	const artifact = { cwd: "/other", path: "version.txt", tree: "a".repeat(40) };
+	render(<FileViewer growth={growth()} cwd="/current" {...callbacks()}
+		state={{ open: true, tabs: [{ path: "version.txt", artifact, lazy: true }], active: "version.txt" }} />);
+	await waitFor(() => expect(requests).toHaveBeenCalled());
+	expect(requests.mock.calls.every(([url]) => url.startsWith("/api/growth?") && url.includes("tree=" + artifact.tree))).toBe(true);
+});
+
 it("disk files reread after refresh and reopening the same retained tab", async () => {
 	let content = "first content";
 	vi.stubGlobal("fetch", vi.fn(async () => body({ content, binary: false, truncated: false })));

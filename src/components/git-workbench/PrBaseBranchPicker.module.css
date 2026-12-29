@@ -1,0 +1,234 @@
+/* PR 合并目标分支选择器：与 Git 工作台分支胶囊 / PiWeb 浮层一致的紧凑深色风格 */
+
+.trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	min-width: 0;
+	height: 31px;
+	padding: 0 9px;
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 9px;
+	background: color-mix(in srgb, var(--dsw-label-tertiary) 7%, transparent);
+	color: var(--dsw-label-primary);
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.trigger:hover:not(:disabled),
+.trigger[data-open="true"] {
+	background: var(--dsw-hover);
+	border-color: var(--dsw-border-l3);
+}
+
+.trigger:focus-visible:not(:disabled) {
+	outline: none;
+	border-color: color-mix(in srgb, var(--dsw-accent) 55%, var(--dsw-border-l2));
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-accent) 11%, transparent);
+}
+
+.trigger:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.triggerIcon {
+	flex: none;
+	color: var(--dsw-label-tertiary);
+}
+
+.triggerLabel {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chevron {
+	flex: none;
+	color: var(--dsw-label-caption);
+	transition: transform 160ms ease;
+}
+
+.chevronOpen {
+	transform: rotate(180deg);
+}
+
+.popover {
+	position: fixed;
+	z-index: 130;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	padding: 5px;
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 13px;
+	background: var(--dsw-glass-popover);
+	box-shadow: var(--dsw-elevation-panel);
+	backdrop-filter: blur(18px);
+	-webkit-backdrop-filter: blur(18px);
+	overflow: hidden;
+}
+
+.popover[data-placement="top"] {
+	transform-origin: bottom left;
+}
+
+.popover[data-placement="bottom"] {
+	transform-origin: top left;
+}
+
+.searchRow {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 31px;
+	min-width: 0;
+	margin-bottom: 4px;
+	padding: 0 7px 0 8px;
+	border: 0.5px solid var(--dsw-border-l2);
+	border-radius: 9px;
+	background: color-mix(in srgb, var(--dsw-label-tertiary) 7%, transparent);
+	transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.searchRow:focus-within {
+	border-color: color-mix(in srgb, var(--dsw-accent) 55%, var(--dsw-border-l2));
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-accent) 11%, transparent);
+}
+
+.searchIcon {
+	flex: none;
+	color: var(--dsw-label-caption);
+}
+
+.searchInput {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--dsw-label-primary);
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.searchInput::placeholder {
+	color: var(--dsw-label-caption);
+}
+
+.searchClear {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--dsw-label-caption);
+	cursor: pointer;
+}
+
+.searchClear:hover {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.list {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.option {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	min-width: 0;
+	min-height: 31px;
+	padding: 5px 8px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-primary);
+	font-family: inherit;
+	font-size: 12px;
+	line-height: 1.3;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 110ms ease, color 110ms ease;
+}
+
+.option[data-active="true"],
+.option:hover {
+	background: var(--dsw-hover);
+}
+
+.option[data-selected="true"] {
+	background: var(--dsw-accent-soft);
+	color: var(--dsw-accent);
+	font-weight: 600;
+}
+
+.option[data-selected="true"][data-active="true"] {
+	background: color-mix(in srgb, var(--dsw-accent) 18%, transparent);
+}
+
+.optionIcon {
+	flex: none;
+	color: var(--dsw-label-caption);
+}
+
+.optionIcon[data-selected="true"] {
+	color: var(--dsw-accent);
+}
+
+.optionLabel {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.optionCheck {
+	flex: none;
+	color: var(--dsw-accent);
+}
+
+.empty {
+	padding: 12px 8px;
+	text-align: center;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.popover {
+		animation: none !important;
+	}
+
+	.chevron {
+		transition: none !important;
+	}
+}

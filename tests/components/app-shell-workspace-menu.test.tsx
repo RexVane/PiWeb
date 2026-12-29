@@ -15,7 +15,7 @@ vi.mock("@/hooks/useGrowth", () => ({ useGrowth: () => ({ rounds: [], select: no
 vi.mock("@/components/SessionSidebar", () => ({ SessionSidebar: () => null }));
 vi.mock("@/components/ChatWindow", () => ({ ChatWindow: () => null, SessionStatsBar: () => null }));
 vi.mock("@/components/ExtensionUI", () => ({ ExtensionDialogHost: () => null, ExtensionNotices: () => null }));
-vi.mock("@/components/ChatInput", () => ({ EMPTY_CHAT_DRAFT: { text: "", images: [], files: [], references: [] }, ChatInput: () => <textarea /> }));
+vi.mock("@/components/ChatInput", () => ({ EMPTY_CHAT_DRAFT: { text: "", images: [], files: [], references: [] }, ChatInput: ({ projectPicker }: { projectPicker?: React.ReactNode }) => <><textarea />{projectPicker}</> }));
 vi.mock("@/hooks/usePiWeb", () => ({ usePiWeb: () => ({
 	sessions: [], archivedSessions: [], archivedSessionPaths: [], addedWorkspaces: mocks.workspaces,
 	removedWorkspaces: [], workspaceAliases: {}, currentPath: null, currentId: null,
@@ -39,6 +39,7 @@ const list = () => screen.getByTestId("workspace-menu-list");
 
 beforeEach(() => {
 	localStorage.clear();
+	vi.stubGlobal("innerHeight", 840);
 	triggerTop = 450;
 	heroTop = 40;
 	mocks.workspaces = Array.from({ length: 80 }, (_, i) => `/projects/workspace-${i}`);
@@ -67,16 +68,19 @@ describe("Hero workspace menu stays within its visible area", () => {
 		expect(list().classList.contains("overflow-x-hidden")).toBe(true);
 		expect(list().classList.contains("overscroll-contain")).toBe(true);
 		expect(within(list()).getAllByRole("button")).toHaveLength(80);
-		expect(list().contains(screen.getByRole("button", { name: "添加工作区" }))).toBe(false);
+		expect(list().contains(screen.getByRole("button", { name: "打开项目…" }))).toBe(false);
 		expect(trigger().getAttribute("aria-expanded")).toBe("true");
 	});
 
 	it("shrinks with the available space on window and composer layout changes", () => {
 		render(<AppShell />);
 		open();
+		expect(menu().style.top).toBe("486px");
+		vi.stubGlobal("innerHeight", 260);
 		triggerTop = 180;
 		fireEvent(window, new Event("resize"));
 		expect(menu().style.maxHeight).toBe("126px");
+		expect(menu().style.bottom).toBe("86px");
 		triggerTop = 150;
 		act(() => resizeLayout([], {} as ResizeObserver));
 		expect(menu().style.maxHeight).toBe("96px");
@@ -104,19 +108,19 @@ describe("Hero workspace menu stays within its visible area", () => {
 		open();
 
 		// Search filters workspace list
-		const searchInput = screen.getByPlaceholderText("搜索工作区");
+		const searchInput = screen.getByPlaceholderText("搜索项目");
 		fireEvent.change(searchInput, { target: { value: "workspace-79" } });
 		expect(within(list()).getAllByRole("button")).toHaveLength(1);
 		fireEvent.change(searchInput, { target: { value: "" } });
 
-		// Selecting "不在文件夹中工作" updates the Hero trigger cleanly
+		// Selecting "无项目" updates the Hero trigger cleanly
 		fireEvent.click(screen.getByTestId("workspace-none-option"));
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
-		expect(trigger().textContent).toContain("不在文件夹中工作");
+		expect(trigger().textContent).toContain("无项目");
 
-		// Clicking "添加工作区" opens the native folder picker directly (no name form modal)
+		// Clicking "打开项目…" opens the native folder picker directly (no name form modal)
 		open();
-		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
+		fireEvent.click(screen.getByRole("button", { name: "打开项目…" }));
 		expect(screen.queryByTestId("workspace-menu")).toBeNull();
 		await waitFor(() => expect(mocks.addWorkspace).toHaveBeenCalledTimes(1));
 		expect(mocks.createWorkspace).not.toHaveBeenCalled();
@@ -138,11 +142,26 @@ describe("Hero workspace menu stays within its visible area", () => {
 		render(<AppShell />);
 		open();
 		const before = trigger().textContent;
-		fireEvent.click(screen.getByRole("button", { name: "添加工作区" }));
+		fireEvent.click(screen.getByRole("button", { name: "打开项目…" }));
 		await waitFor(() => expect(mocks.addWorkspace).toHaveBeenCalledTimes(1));
 		expect(trigger().textContent).toBe(before);
 		expect(screen.queryByTestId("create-workspace-modal")).toBeNull();
 		expect(mocks.createWorkspace).not.toHaveBeenCalled();
+	});
+
+	it("selects a search result from the keyboard and ignores IME confirmation", () => {
+		render(<AppShell />);
+		open();
+		const input = screen.getByRole("textbox", { name: "搜索项目" });
+		fireEvent.change(input, { target: { value: "workspace-61" } });
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		expect(menu()).toBeTruthy();
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(trigger().textContent).toContain("workspace-61");
+		expect(document.activeElement).toBe(trigger());
+		open();
+		fireEvent.keyDown(screen.getByRole("textbox", { name: "搜索项目" }), { key: "o", ctrlKey: true });
+		expect(mocks.addWorkspace).toHaveBeenCalledOnce();
 	});
 
 	it("keeps the add and no-folder actions available with no registered workspaces", () => {
@@ -150,7 +169,7 @@ describe("Hero workspace menu stays within its visible area", () => {
 		render(<AppShell />);
 		open();
 		expect(within(list()).queryAllByRole("button")).toHaveLength(0);
-		expect(screen.getByRole("button", { name: "添加工作区" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "打开项目…" })).toBeTruthy();
 		expect(screen.getByTestId("workspace-none-option")).toBeTruthy();
 	});
 });

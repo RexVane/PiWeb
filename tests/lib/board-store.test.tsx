@@ -5,7 +5,7 @@ import { renderToString } from "react-dom/server";
 import { BOARD_SECTION_IDS } from "@/lib/contracts/kettu-refresh";
 import { normalizeBoardOrder } from "@/lib/board-store";
 
-const STORAGE_KEY = "piweb.boardState.v1";
+const STORAGE_KEY = "piweb.boardState.v2";
 
 /** 每次拿到全新的 board-store 模块实例（模块级状态从当前 localStorage 重新加载）。 */
 async function freshStore() {
@@ -22,6 +22,16 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 	localStorage.clear();
+});
+
+it("upgrades the legacy drawer board without losing its order or the next explicit placement", async () => {
+	localStorage.setItem("piweb.boardState.v1", JSON.stringify({ boardPlacement: "side", sectionOrder: ["status"], collapsedSections: { agents: true } }));
+	const store = await freshStore();
+	expect(store.getBoardStoreState().boardPlacement).toBe("floating");
+	expect(store.getBoardStoreState().sectionOrder[0]).toBe("status");
+	expect(store.getBoardStoreState().collapsedSections.agents).toBe(true);
+	store.getBoardStoreState().setBoardPlacement("side");
+	expect((await freshStore()).getBoardStoreState().boardPlacement).toBe("side");
 });
 
 describe("normalizeBoardOrder", () => {
@@ -61,7 +71,7 @@ describe("board store persistence", () => {
 		);
 		const store = await freshStore();
 		const state = store.getBoardStoreState();
-		expect(state.boardPlacement).toBe("side");
+		expect(state.boardPlacement).toBe("floating");
 		expect(state.floatingBoardOpen).toBe(false);
 		expect(state.sectionOrder).toEqual(["terminals", "git", "agents", "status", "artifacts"]);
 		expect(state.collapsedSections).toEqual({ git: true });
@@ -80,7 +90,7 @@ describe("board store persistence", () => {
 			localStorage.setItem(STORAGE_KEY, raw);
 			const store = await freshStore();
 			const state = store.getBoardStoreState();
-			expect(state.boardPlacement, raw).toBe("side");
+			expect(state.boardPlacement, raw).toBe("floating");
 			expect(state.floatingBoardOpen, raw).toBe(false);
 			expect(state.sectionOrder, raw).toEqual([...BOARD_SECTION_IDS]);
 			expect(state.collapsedSections, raw).toEqual({});
@@ -141,14 +151,14 @@ describe("SSR stability", () => {
 		const server1 = store.getBoardServerSnapshot();
 		const server2 = store.getBoardServerSnapshot();
 		expect(server1).toBe(server2);
-		expect(server1.boardPlacement).toBe("side");
+		expect(server1.boardPlacement).toBe("floating");
 		expect(server1.floatingBoardOpen).toBe(false);
 		expect(server1.sectionOrder).toEqual([...BOARD_SECTION_IDS]);
 		expect(server1.collapsedSections).toEqual({});
 
 		store.getBoardStoreState().setBoardPlacement("side");
 		store.getBoardStoreState().toggleBoardSection("git");
-		expect(store.getBoardServerSnapshot().boardPlacement).toBe("side");
+		expect(store.getBoardServerSnapshot().boardPlacement).toBe("floating");
 		expect(store.getBoardServerSnapshot().collapsedSections).toEqual({});
 	});
 
@@ -157,7 +167,7 @@ describe("SSR stability", () => {
 		ls.setItem(STORAGE_KEY, JSON.stringify({ boardPlacement: "floating", floatingBoardOpen: true, sectionOrder: ["status"] }));
 		vi.stubGlobal("window", undefined);
 		const store = await freshStore();
-		expect(store.getBoardStoreState().boardPlacement).toBe("side");
+		expect(store.getBoardStoreState().boardPlacement).toBe("floating");
 		expect(store.getBoardStoreState().floatingBoardOpen).toBe(false);
 		expect(store.getBoardStoreState().sectionOrder).toEqual([...BOARD_SECTION_IDS]);
 
@@ -180,8 +190,8 @@ describe("SSR stability", () => {
 			return <span data-testid="probe">{`${s.boardPlacement}|${s.sectionOrder.join(",")}`}</span>;
 		}
 		const html = renderToString(<Probe />);
-		expect(html).toContain("side|git,agents,terminals,status,artifacts");
-		expect(html).not.toContain("floating");
+		expect(html).toContain("floating|git,agents,terminals,status,artifacts");
+		expect(html).not.toContain("floating|artifacts");
 
 		render(<Probe />);
 		expect(screen.getByTestId("probe").textContent).toBe("floating|artifacts,git,agents,terminals,status");

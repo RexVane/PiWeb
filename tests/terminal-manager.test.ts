@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { GET as getTerminalEvents } from "../src/app/api/terminal/events/route";
 import { DELETE as closeTerminal } from "../src/app/api/terminal/[id]/route";
 import { POST as attachTerminal } from "../src/app/api/terminal/[id]/attach/route";

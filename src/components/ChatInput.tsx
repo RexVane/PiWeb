@@ -24,7 +24,7 @@ import {
 	IconTrashOutline16,
 } from "@/components/icons";
 import { ErrorToast } from "@/components/ErrorToast";
-import { COLLAPSE_AT, ComposerImages } from "@/components/composer/ComposerImages";
+import { ComposerImages } from "@/components/composer/ComposerImages";
 import { ComposerFiles } from "@/components/composer/ComposerFiles";
 import { MirrorOverlay } from "@/components/chat-input/MirrorOverlay";
 import { ComposerTray } from "@/components/chat-input/ComposerTray";
@@ -55,7 +55,7 @@ import {
 	type GitHubRefToken,
 	type PlainRange,
 } from "@/lib/composer-chips";
-import type { ImageAttachment, WebQueue, QueueEditRequest, WebStats } from "@/lib/types";
+import type { ImageAttachment, TrajEntry, WebQueue, QueueEditRequest, WebStats } from "@/lib/types";
 
 export interface SlashCommand {
 	name: string;
@@ -88,6 +88,7 @@ export const EMPTY_CHAT_DRAFT: ChatDraft = { text: "", images: [], uploads: [], 
 
 export type SendResult = { success: boolean; error?: string };
 const MAX_UPLOAD_FILES = 16;
+const MAX_VISIBLE_REFERENCES = 4;
 /** 服务端同一时刻只收一个上传（多出来的直接 503）：一次选了多个文件就排队逐个发；切会话重挂载也共用这一条队 */
 let uploadQueue: Promise<void> = Promise.resolve();
 /** Hero 会在服务端预渲染；useLayoutEffect 在服务端没有意义，退回 useEffect 避免警告。 */
@@ -104,6 +105,7 @@ export function ChatInput({
 	contextWindow,
 	contextSource,
 	contextVisible = true,
+	projectPicker,
 	cwd,
 	model,
 	routedModel,
@@ -136,11 +138,11 @@ export function ChatInput({
 	onOpenWorkspaceFile,
 	pendingSend = false,
 	onSendPendingChange,
-	attachmentLayout = "overlay",
 	topSlot,
 	gitRefreshKey,
 	onBranchChanged,
 	stats,
+	trajectory,
 }: {
 	disabled?: boolean;
 	isStreaming: boolean;
@@ -159,6 +161,8 @@ export function ChatInput({
 	};
 	/** 还没有对话时隐藏上下文计量 */
 	contextVisible?: boolean;
+	/** 新会话在托盘中直接切换项目，现有会话只显示所属项目。 */
+	projectPicker?: ReactNode;
 	/** 工作区根：@ 引用的候选清单从这里取（不传就不启用 @ 引用） */
 	cwd?: string;
 	model?: { provider: string; id: string; name: string };
@@ -199,8 +203,6 @@ export function ChatInput({
 	onOpenWorkspaceFile?: (path: string) => void;
 	pendingSend?: boolean;
 	onSendPendingChange?: (pending: boolean) => void;
-	/** Hero 在输入卡上方预留空间；聊天中仍让附件悬浮、不占布局高度 */
-	attachmentLayout?: "overlay" | "flow";
 	/** 问题卡等直接融进输入卡顶部的组件（与 .pw-queue 共用外框、描边与圆角） */
 	topSlot?: ReactNode;
 	/** Git 状态刷新版本号（用于同步聊天工具或侧栏面板触发的分支变化） */
@@ -209,6 +211,8 @@ export function ChatInput({
 	onBranchChanged?: () => void;
 	/** 会话统计（输出速率 / 缓存命中率来源）；可选，不传时托盘不显示这两项 */
 	stats?: WebStats | null;
+	/** 轨迹账本条目（用于托盘速度浮窗按轮次 / 单次请求明细统计）；可选 */
+	trajectory?: readonly TrajEntry[] | null;
 }) {
 	const [localDraft, setLocalDraft] = useState<ChatDraft>(initialDraft ?? EMPTY_CHAT_DRAFT);
 	const currentDraft = draft ?? localDraft;
@@ -241,7 +245,7 @@ export function ChatInput({
 	const uploadBusy = uploadCount > 0 || pendingUploadCount > 0;
 	const sendBusy = sending || pendingSend || stopping;
 	const [dragActive, setDragActive] = useState(false);
-	/** 引用 chip 超过 COLLAPSE_AT 就先折叠：手机上折行会把输入框顶掉（图片的折叠在 ComposerImages 里） */
+	/** 引用单独折叠，图片和文件始终在同一横向滚动区域。 */
 	const [refsExpanded, setRefsExpanded] = useState(false);
 	const dragDepth = useRef(0);
 	const [modelOpen, setModelOpen] = useState(false);
@@ -1270,76 +1274,6 @@ export function ChatInput({
 				</div>
 			)}
 
-			{/*
-			 * 附件轨（图片 / 引用 / 上传文件）：聊天中悬浮于输入卡上方，不占布局高度 ——
-			 * 输入框位置不动，多出来的附件直接盖住后面的聊天记录（用户要的就是这个）。
-			 * 新对话页用 flow 占位，避免 @ 引用和图片盖住上方的工作区选择器。
-			 * 外层 pointer-events-none，只有附件本身接收点击，免得挡住聊天区的交互。
-			 */}
-			{(images.length > 0 || references.length > 0 || uploads.length > 0) && <div className={`pointer-events-none z-20 flex flex-col gap-1.5 pb-2 ${attachmentLayout === "flow" ? "relative" : "absolute inset-x-0 bottom-full"}`} data-testid="composer-attachments">
-			{/* 附件轨：图片（超过 4 张折叠成牌堆，展开沿弧线扇开；点开可放大、切换、删除） */}
-			{images.length > 0 && (
-				<ComposerImages
-					images={images}
-					disabled={sendBusy}
-					onRemove={handleRemoveImage}
-					onClear={handleClearImages}
-				/>
-			)}
-
-			{/* 路径引用(项目结构图/文件面板的「引用到输入框」):独立于正文,发送时拼成 @路径 */}
-			{references.length > 0 && (
-				<div className="pointer-events-none flex flex-wrap gap-1 px-1" data-testid="composer-references">
-					{(refsExpanded ? references : references.slice(0, COLLAPSE_AT)).map((path, i) => {
-						const chip = referenceChipOf(path);
-						const tooltip = referenceTitleOf(path);
-						return (
-							<span
-								key={path}
-								className="pw-ref-chip group/ref pointer-events-auto"
-								title={tooltip}
-								/* 与图片卡组同一套时序：从左往右错开浮上来，收起反向；不旋转（带文字转着读着累） */
-								style={{ animationDelay: `${Math.min(i * 14, 140)}ms` }}
-							>
-								{chip.dir ? (
-									<IconFolderClose16 size={12} style={{ flex: "none", color: "var(--dsw-warn)" }} />
-								) : (
-									<IconFileOutline16 size={12} style={{ flex: "none", color: "var(--dsw-accent)" }} />
-								)}
-								<span className="truncate">{chip.text}</span>
-								<button
-									type="button"
-									className="pw-ref-close"
-									disabled={sendBusy}
-									onClick={() => changeDraft((previous) => ({ ...previous, references: (previous.references ?? []).filter((p) => p !== path) }))}
-									aria-label={`${t.delete} ${tooltip}`}
-								>
-									✕
-								</button>
-							</span>
-						);
-					})}
-					{references.length > COLLAPSE_AT ? (
-						<button type="button" className="pw-chip pointer-events-auto" data-testid="references-toggle" onClick={() => setRefsExpanded((open) => !open)}>
-							{refsExpanded ? t.chipCollapse : t.chipExpandMore.replace("{n}", String(references.length - COLLAPSE_AT))}
-						</button>
-					) : null}
-				</div>
-			)}
-
-			{/* 附件轨：上传的普通文件（超过 4 个折叠成牌堆，展开沿竖直向上弧度展开） */}
-			{uploads.length > 0 && (
-				<ComposerFiles
-					files={uploads}
-					disabled={sendBusy}
-					onRemove={handleRemoveUpload}
-					onClear={handleClearUploads}
-					onOpen={onPreviewFile ? (file) => onPreviewFile(file.path) : undefined}
-				/>
-			)}
-
-			</div>}
-
 			<div className="relative w-full">
 			{/* 卡片（Iconsax .isx-composer：24px 圆角 + 聚焦高对比描边 + 底部流光短横条 + 运行中环绕虹彩流光轨道）—— 拖放由 document 级监听统一接管 */}
 			<div className="isx-composer relative w-full" data-streaming={isStreaming ? "true" : undefined}>
@@ -1386,7 +1320,61 @@ export function ChatInput({
 						</div>}
 					</div>
 				)}
-				<div className="px-4 pt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+				{(images.length > 0 || uploads.length > 0 || references.length > 0) && (
+					<div className="pw-composer-attachments relative" data-testid="composer-attachments">
+						{(images.length > 0 || uploads.length > 0) && (
+							<div className="pw-attachment-rail" data-testid="composer-media">
+								{images.length > 0 && (
+									<ComposerImages images={images} disabled={sendBusy} onRemove={handleRemoveImage} />
+								)}
+								{uploads.length > 0 && (
+									<ComposerFiles files={uploads} disabled={sendBusy} onRemove={handleRemoveUpload}
+										onOpen={onPreviewFile ? (file) => onPreviewFile(file.path) : undefined} />
+								)}
+							</div>
+						)}
+						{/* 路径引用(项目结构图/文件面板的「引用到输入框」):独立于正文,发送时拼成 @路径 */}
+						{references.length > 0 && (
+							<div className="pw-attachment-references" data-testid="composer-references">
+								{(refsExpanded ? references : references.slice(0, MAX_VISIBLE_REFERENCES)).map((path, i) => {
+									const chip = referenceChipOf(path);
+									const tooltip = referenceTitleOf(path);
+									return (
+										<span
+											key={path}
+											className="pw-ref-chip group/ref pointer-events-auto"
+											title={tooltip}
+											/* 引用按添加顺序依次出现。 */
+											style={{ animationDelay: `${Math.min(i * 14, 140)}ms` }}
+										>
+											{chip.dir ? (
+												<IconFolderClose16 size={12} style={{ flex: "none", color: "var(--dsw-warn)" }} />
+											) : (
+												<IconFileOutline16 size={12} style={{ flex: "none", color: "var(--dsw-accent)" }} />
+											)}
+											<span className="truncate">{chip.text}</span>
+											<button
+												type="button"
+												className="pw-ref-close"
+												disabled={sendBusy}
+												onClick={() => changeDraft((previous) => ({ ...previous, references: (previous.references ?? []).filter((p) => p !== path) }))}
+												aria-label={`${t.delete} ${tooltip}`}
+											>
+												✕
+											</button>
+										</span>
+									);
+								})}
+								{references.length > MAX_VISIBLE_REFERENCES ? (
+									<button type="button" className="pw-chip pointer-events-auto" data-testid="references-toggle" onClick={() => setRefsExpanded((open) => !open)}>
+										{refsExpanded ? t.chipCollapse : t.chipExpandMore.replace("{n}", String(references.length - MAX_VISIBLE_REFERENCES))}
+									</button>
+								) : null}
+							</div>
+						)}
+					</div>
+				)}
+				<div className="pw-composer-body flex flex-wrap items-start gap-x-2 gap-y-1.5">
 					{adopted && (
 						<button
 							type="button"
@@ -1613,17 +1601,7 @@ export function ChatInput({
 				</div>
 
 				{/* 卡片底部工具行：左 ＋（附件 / 文件夹）；右 模型选择 + 停止 / 发送。BranchSelector 与 ContextMeter 已移到卡片下方外部托盘。 */}
-				<div
-					className="flex items-center gap-2"
-					style={{
-						paddingLeft: 8,
-						paddingRight: 12,
-						paddingBottom: 8,
-						paddingTop: 4,
-						height: 40,
-						containerType: "inline-size",
-					}}
-				>
+				<div className="pw-composer-controls flex items-center gap-2">
 					<div
 						ref={plusWrapRef}
 						className="relative flex items-center"
@@ -1704,6 +1682,20 @@ export function ChatInput({
 									<IconFolderClose16 size={15} className="isx-menu-icon flex-none" style={{ color: "var(--dsw-label-secondary)" }} aria-hidden="true" />
 									<span className="isx-menu-shift truncate">{t.composerAddFolder}</span>
 								</button>
+								{images.length > 1 && (
+									<button type="button" role="menuitem" data-testid="images-clear" disabled={sendBusy}
+										className="isx-menu-item flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left"
+										onClick={() => { handleClearImages(); setPlusOpen(false); }}>
+										<IconTrashOutline16 size={15} />{t.imageClearAll}
+									</button>
+								)}
+								{uploads.length > 1 && (
+									<button type="button" role="menuitem" data-testid="uploads-clear" disabled={sendBusy}
+										className="isx-menu-item flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left"
+										onClick={() => { handleClearUploads(); setPlusOpen(false); }}>
+										<IconTrashOutline16 size={15} />{t.filesClearAll}
+									</button>
+								)}
 							</div>
 						)}
 					</div>
@@ -1778,6 +1770,7 @@ export function ChatInput({
 			</div>
 
 			<ComposerTray
+				projectPicker={projectPicker}
 				cwd={cwd}
 				disabled={disabled}
 				branchOpen={branchOpen}
@@ -1786,6 +1779,7 @@ export function ChatInput({
 				gitRefreshKey={gitRefreshKey}
 				gitSummary={gitSummary}
 				stats={stats}
+				trajectory={trajectory}
 				contextVisible={contextVisible}
 				contextPercent={contextPercent}
 				contextTokens={contextTokens}

@@ -1208,11 +1208,22 @@ describe("GitWorkbench PR page", () => {
 			expect(associated.textContent).not.toContain("Issue");
 			expect(calls.some((c) => c.url.startsWith("/api/board?cwd="))).toBe(true);
 
-			// 基分支下拉：真实分支、排除当前分支、默认 main
-			const base = screen.getByTestId("git-workbench-pr-base") as HTMLSelectElement;
-			expect(Array.from(base.options).map((o) => o.value)).toEqual(["main"]);
-			expect(base.value).toBe("main");
+			// 基分支选择器：真实分支、排除当前分支、默认 main，图标 + 当前分支 + 小箭头
+			const base = screen.getByTestId("git-workbench-pr-base") as HTMLButtonElement;
+			expect(base.textContent).toContain("main");
+			expect(base.querySelector("svg")).toBeTruthy();
 			expect(screen.getByTestId("git-workbench-pr-base").closest("div")!.parentElement!.textContent).toContain("合并到");
+			// 打开浮层：真实分支、当前项末尾勾、搜索与键盘选择可用
+			fireEvent.click(base);
+			const popover = await screen.findByTestId("git-workbench-pr-base-popover");
+			expect(popover.getAttribute("role")).toBe("dialog");
+			const options = within(popover).getAllByRole("option");
+			expect(options.map((option) => option.textContent)).toEqual(["main"]);
+			expect(within(options[0]!).getByTestId("git-workbench-pr-base-check")).toBeTruthy();
+			expect(popover.querySelector("input[role='combobox']")).toBeTruthy();
+			fireEvent.keyDown(within(popover).getByTestId("git-workbench-pr-base-search"), { key: "Escape" });
+			expect(screen.queryByTestId("git-workbench-pr-base-popover")).toBeNull();
+			expect(document.activeElement).toBe(base);
 
 			// 标题与正文由真实未推送提交草拟，可编辑
 			const title = screen.getByTestId("git-workbench-pr-title") as HTMLInputElement;
@@ -1290,7 +1301,7 @@ describe("GitWorkbench PR page", () => {
 		expect(title.value).toBe("保留的标题");
 		expect(body.value).toBe("保留的正文");
 		expect(draft.checked).toBe(true);
-		expect((screen.getByTestId("git-workbench-pr-base") as HTMLSelectElement).value).toBe("main");
+		expect(screen.getByTestId("git-workbench-pr-base").textContent).toContain("main");
 		// 恢复后可再次提交
 		expect(screen.getByTestId("git-workbench-pr-submit").hasAttribute("disabled")).toBe(false);
 	});
@@ -1341,9 +1352,9 @@ describe("GitWorkbench PR page", () => {
 		renderWorkbench();
 		await waitReady();
 		fireEvent.click(screen.getByTestId("git-workbench-tab-pr"));
-		const base = screen.getByTestId("git-workbench-pr-base") as HTMLSelectElement;
-		expect(base.value).toBe("");
-		expect(base.options[0]!.textContent).toBe("没有可用的基分支");
+		const base = screen.getByTestId("git-workbench-pr-base") as HTMLButtonElement;
+		expect(base.disabled).toBe(true);
+		expect(base.textContent).toContain("没有可用的基分支");
 		expect(screen.getByTestId("git-workbench-pr-hint").textContent).toContain("没有可用的基分支");
 		expect(screen.getByTestId("git-workbench-pr-submit").hasAttribute("disabled")).toBe(true);
 	});
@@ -1373,6 +1384,102 @@ describe("GitWorkbench PR page", () => {
 		fireEvent.click(screen.getByTestId("git-workbench-branch-item-main"));
 		await waitFor(() => expect(screen.getByTestId("git-workbench-branch-label").textContent).toBe("main"));
 		await waitFor(() => expect((screen.getByTestId("git-workbench-pr-title") as HTMLInputElement).value).toBe("Branch B commit"));
+	});
+
+	it("searches and scrolls long base lists, selects by hover and keyboard, and closes on outside click / Escape / Tab", async () => {
+		const manyBranches: WorkbenchBranches = {
+			available: true,
+			isRepo: true,
+			root: CWD,
+			current: "feature/git-tab",
+			detached: false,
+			local: [
+				{ name: "feature/git-tab", kind: "local", current: true },
+				...Array.from({ length: 12 }, (_, index) => ({
+					name: `release/very-long-branch-name-${index + 1}`,
+					kind: "local" as const,
+					current: false,
+				})),
+				{ name: "main", kind: "local", current: false },
+			],
+			remote: [],
+		};
+		installFetch({ info: prInfo(), branches: manyBranches, board: { ok: true, items: [] } });
+		renderWorkbench();
+		await waitReady();
+		fireEvent.click(screen.getByTestId("git-workbench-tab-pr"));
+		const trigger = screen.getByTestId("git-workbench-pr-base") as HTMLButtonElement;
+		expect(trigger.textContent).toContain("main");
+
+		// 打开后搜索过滤、方向键移动、Enter 选择
+		fireEvent.keyDown(trigger, { key: "ArrowDown" });
+		const popover = await screen.findByTestId("git-workbench-pr-base-popover");
+		const search = within(popover).getByTestId("git-workbench-pr-base-search") as HTMLInputElement;
+		expect(document.activeElement).toBe(search);
+		expect(within(popover).getAllByRole("option")).toHaveLength(13);
+		fireEvent.change(search, { target: { value: "release/very-long-branch-name-12" } });
+		const filtered = within(popover).getAllByRole("option");
+		expect(filtered).toHaveLength(1);
+		expect(filtered[0]!.getAttribute("title")).toBe("release/very-long-branch-name-12");
+		fireEvent.change(search, { target: { value: "not-found" } });
+		expect(within(popover).getByTestId("git-workbench-pr-base-no-match").textContent).toContain("没有匹配的分支");
+		fireEvent.change(search, { target: { value: "" } });
+		const allOptions = within(popover).getAllByRole("option");
+		expect(allOptions).toHaveLength(13);
+		const option = within(popover).getByRole("option", { name: "release/very-long-branch-name-2" });
+		fireEvent.mouseEnter(option);
+		expect(option.getAttribute("data-active")).toBe("true");
+		fireEvent.keyDown(search, { key: "Enter" });
+		expect(trigger.textContent).toBe("release/very-long-branch-name-2");
+		expect(screen.queryByTestId("git-workbench-pr-base-popover")).toBeNull();
+		expect(document.activeElement).toBe(trigger);
+
+		// 点击外部关闭
+		fireEvent.click(trigger);
+		await screen.findByTestId("git-workbench-pr-base-popover");
+		fireEvent.pointerDown(document.body);
+		expect(screen.queryByTestId("git-workbench-pr-base-popover")).toBeNull();
+
+		// Tab 从浮层关闭并把焦点移到下一个控件
+		fireEvent.click(trigger);
+		const openPopover = await screen.findByTestId("git-workbench-pr-base-popover");
+		fireEvent.keyDown(within(openPopover).getByTestId("git-workbench-pr-base-search"), { key: "Tab" });
+		expect(screen.queryByTestId("git-workbench-pr-base-popover")).toBeNull();
+		expect(document.activeElement).not.toBe(trigger);
+	});
+
+	it("flips the base popover upward near the bottom and clamps within a narrow viewport", async () => {
+		installFetch({ info: prInfo(), board: { ok: true, items: [] } });
+		renderWorkbench();
+		await waitReady();
+		fireEvent.click(screen.getByTestId("git-workbench-tab-pr"));
+		const trigger = screen.getByTestId("git-workbench-pr-base") as HTMLButtonElement;
+		const originalInnerWidth = window.innerWidth;
+		const originalInnerHeight = window.innerHeight;
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 320 });
+		Object.defineProperty(window, "innerHeight", { configurable: true, value: 500 });
+		vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+			left: 280,
+			right: 400,
+			top: 460,
+			bottom: 491,
+			width: 120,
+			height: 31,
+			x: 280,
+			y: 460,
+			toJSON: () => ({}),
+		} as DOMRect);
+		try {
+			fireEvent.click(trigger);
+			const popover = await screen.findByTestId("git-workbench-pr-base-popover");
+			expect(popover.dataset.placement).toBe("top");
+			expect(parseFloat(popover.style.left)).toBeGreaterThanOrEqual(8);
+			expect(parseFloat(popover.style.left) + parseFloat(popover.style.width)).toBeLessThanOrEqual(312);
+			expect(parseFloat(popover.style.top) + parseFloat(popover.style.maxHeight)).toBeLessThanOrEqual(500);
+		} finally {
+			Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+			Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+		}
 	});
 });
 

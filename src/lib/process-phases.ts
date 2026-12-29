@@ -1,12 +1,12 @@
 /**
- * 对话过程阶段模型：工具嵌套树、网络来源归集、意图摘要与流式接力收束。
+ * 对话过程阶段模型：连续步骤收束、工具嵌套树、网络来源归集、意图摘要与真实耗时统计。
  * 纯函数实现，无 React/DOM 依赖，便于单元测试。
  */
 import type { ToolCardState } from "@/hooks/usePiWeb";
 import { isCancelledTool } from "@/lib/chat/cancellation";
 import type { ViewedImagePreview } from "@/lib/chat/tool-images";
 import type { CommandIntentCategory } from "@/lib/process-format";
-import { basename, describeCommandIntent, skillNameFromRead, toolKind } from "@/lib/process-format";
+import { basename, canonPath, describeCommandIntent, relativizePath, skillNameFromRead, toolKind } from "@/lib/process-format";
 import type { WebContent } from "@/lib/types";
 import { classifyWebTool, extractWebSources, mergeWebSources, type WebSource, type WebToolRole } from "@/lib/web-search";
 
@@ -31,15 +31,21 @@ export type ProcessRun = {
 	kind: "run";
 	key: string;
 	items: ProcessItem[];
-	/** 结构上已经闭合（后面出现了叙述等边界，或整轮已结束）；未闭合的组统计用进行时 */
+	/** 结构上已经闭合（后面出现了边界/后续组，或整轮已结束）；正在追加的最后一组可为 false */
 	closed: boolean;
 	activity: ActivityCounts;
+	/** 各类首次出现顺序（每类至多一次）：命令 / 普通工具 / 成功修改 */
+	order: Array<"cmd" | "tool" | "write">;
 	hasThink: boolean;
 	thinks: number;
 	cmds: number;
+	/** read / search / 网络 / 插件泛型工具 / 失败工具等非命令非成功编辑调用累计 */
+	tools: number;
 	reads: number;
 	searches: number;
 	writes: number;
+	/** 失败调用计数（明确取消不计入） */
+	failed: number;
 	editedOnly: boolean;
 	writeAdd: number;
 	writeDel: number;
@@ -49,7 +55,10 @@ export type ProcessRun = {
 	webSources: WebSource[];
 	intentCategories: CommandIntentCategory[];
 	intentTargets: Array<{ category: CommandIntentCategory; target: string }>;
+	/** 模型生成耗时（沿用 spanOf 语义，不包含工具执行等待时间） */
 	durationMs?: number;
+	/** 实际工具执行耗时（仅由有效且完整的工具 startedAt/endedAt 按并集计算，重叠不重复计） */
+	toolDurationMs?: number;
 };
 
 export type ProcessBlock = { kind: "item"; item: ProcessItem } | ProcessRun;
@@ -58,17 +67,48 @@ export const EMPTY_WEB_SOURCES: WebSource[] = [];
 const NESTED_MAX_DEPTH = 4;
 const NO_NESTED: ToolNode[] = [];
 
-/** 流式无分段兜底阈值：超过该步数时把更早步数折进摘要行，底部保留当前活跃尾巴 */
-export const LIVE_FRONTIER_MAX_ITEMS = 5;
-export const LIVE_FRONTIER_KEEP_TAIL = 3;
+const AGENT_SUBTREE_LEAF_RE =
+	/^(?:(?:spawn|invoke|run|call|delegate|launch|dispatch|fork|create|start|exec|execute)_)?(?:sub_?agents?|agent)$|^(?:sub_?agent|agent)_(?:run|task|tree|call|exec|execute|spawn|dispatch|fork|delegate|worker)$/;
 
-export function nestedNodes(tools: Record<string, ToolCardState>, parentId: string, depth = 0): ToolNode[] {
-	const ids = tools[parentId]?.children;
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+	return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function hasNonEmptyStr(rec: Record<string, unknown> | null, key: string): boolean {
+	const v = rec?.[key];
+	return typeof v === "string" && v.trim().length > 0;
+}
+
+function hasKeys(v: unknown): boolean {
+	return Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length > 0);
+}
+
+function toolNameOf(item: Extract<ProcessItem, { kind: "tool" }>): string {
+	return (str(item.call?.name) ?? str(item.state?.name) ?? "").trim();
+}
+
+function toolArgsOf(item: Extract<ProcessItem, { kind: "tool" }>): unknown {
+	const callArgs = item.call?.arguments;
+	const stateArgs = item.state?.args;
+	if (callArgs === undefined || callArgs === null) return stateArgs;
+	if (!hasKeys(callArgs) && hasKeys(stateArgs)) return stateArgs;
+	return callArgs;
+}
+
+/** 根据工具 ID 索引树构建最多 NESTED_MAX_DEPTH 层的嵌套调用树（带环路保护）。 */
+export function nestedNodes(tools: Record<string, ToolCardState>, parentId: string, depth = 0, seen?: Set<string>): ToolNode[] {
+	const ids = tools?.[parentId]?.children;
 	if (!ids?.length || depth >= NESTED_MAX_DEPTH) return NO_NESTED;
+	const visited = seen ?? new Set<string>([parentId]);
 	const out: ToolNode[] = [];
 	for (const id of ids) {
+		if (!id || visited.has(id)) continue;
 		const state = tools[id];
-		if (state) out.push({ id, state, children: nestedNodes(tools, id, depth + 1) });
+		if (!state) continue;
+		visited.add(id);
+		out.push({ id, state, children: nestedNodes(tools, id, depth + 1, visited) });
 	}
 	return out;
 }
@@ -109,105 +149,264 @@ export function collectToolWebData(
 }
 
 export function itemWebInfo(item: ProcessItem): { hasWeb: boolean; role: WebToolRole | null; sources: WebSource[] } {
-	if (item.kind !== "tool") return { hasWeb: false, role: null, sources: EMPTY_WEB_SOURCES };
-	return collectToolWebData(item.call.name, item.call.arguments, item.state, item.nested);
+	if (!item || item.kind !== "tool") return { hasWeb: false, role: null, sources: EMPTY_WEB_SOURCES };
+	return collectToolWebData(toolNameOf(item), toolArgsOf(item), item.state, item.nested);
 }
 
-/** 成功结束的工具调用；失败与已中止的步骤要外露展示，既不进分组也不计活动 */
+/** 明确被用户或宿主取消的工具调用（不计入失败，且必须作为独立边界原位显示）。 */
+function isCancelledToolItem(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
+	const s = item.state;
+	if (!s || !s.isError) return false;
+	const name = str(s.name) ?? toolNameOf(item);
+	const output = s.result ?? s.partialResult ?? "";
+	if (!output) return false;
+	if (isCancelledTool(name, s.isError, output)) return true;
+	if (toolKind(name) === "cmd" && /(?:^|\n)Command aborted\s*$/.test(output)) return true;
+	return /^(?:AbortError(?::\s*)?)?operation aborted[.!]?$/i.test(output.trim());
+}
+
+/** 成功结束的工具调用；用于沿用 countActivity 老口径。 */
 function isSettledTool(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
 	const s = item.state;
-	if (!s || s.state !== "done" || s.isError) return false;
-	return !isCancelledTool(s.name, s.isError, s.result ?? s.partialResult ?? "");
+	if (!s || s.state !== "done" || s.isError || s.recordedStatus === "unfinished") return false;
+	return !isCancelledToolItem(item);
 }
 
-/** 可折进阶段摘要的步骤：已完成的思考，以及成功结束的命令 / 读取 / 搜索 / 联网 / 编辑（失败与已中止步外露展示） */
+function nestedHasVisibleImages(nodes: ToolNode[] | undefined, depth = 0): boolean {
+	if (!nodes?.length || depth >= NESTED_MAX_DEPTH) return false;
+	for (const node of nodes) {
+		if (node.state.state === "done" && !node.state.isError && node.state.images?.length) return true;
+		if (nestedHasVisibleImages(node.children, depth + 1)) return true;
+	}
+	return false;
+}
+
+function leafToolName(name: string): string {
+	const trimmed = name.trim().toLowerCase();
+	if (!trimmed) return "";
+	const parts = trimmed.split(/(?:__|[/:.])+/).filter(Boolean);
+	return (parts[parts.length - 1] ?? trimmed).replace(/-/g, "_");
+}
+
+function hasExplicitAgentSubtreeArgs(args: unknown): boolean {
+	const rec = asRecord(args);
+	if (!rec) return false;
+	return (
+		hasNonEmptyStr(rec, "subagent_type") ||
+		hasNonEmptyStr(rec, "agent_type") ||
+		hasNonEmptyStr(rec, "subagent") ||
+		hasNonEmptyStr(rec, "agentName") ||
+		hasNonEmptyStr(rec, "agent_name") ||
+		rec.agentTree !== undefined ||
+		rec.agent_tree !== undefined
+	);
+}
+
+function isAgentToolSignature(name: string, args: unknown, hasNested: boolean): boolean {
+	const leaf = leafToolName(name);
+	if (!leaf) return false;
+	if (AGENT_SUBTREE_LEAF_RE.test(leaf)) return true;
+	if (hasExplicitAgentSubtreeArgs(args)) return true;
+	const rec = asRecord(args);
+	if (hasNested) {
+		const tokens = leaf.split("_").filter(Boolean);
+		if (tokens.some((tok) => tok === "agent" || tok === "agents" || tok === "subagent" || tok === "subagents")) return true;
+		if (hasNonEmptyStr(rec, "agent") || hasNonEmptyStr(rec, "agentId") || hasNonEmptyStr(rec, "agent_id")) return true;
+	}
+	if (leaf === "task" || leaf === "delegate") {
+		if (hasNested) return true;
+		if (hasNonEmptyStr(rec, "agent") || hasNonEmptyStr(rec, "role") || hasNonEmptyStr(rec, "team_name")) return true;
+		if (hasNonEmptyStr(rec, "prompt") && hasNonEmptyStr(rec, "description")) return true;
+	}
+	return false;
+}
+
+function nestedHasAgentTool(nodes: ToolNode[] | undefined, depth = 0): boolean {
+	if (!nodes?.length || depth >= NESTED_MAX_DEPTH) return false;
+	for (const node of nodes) {
+		if (isAgentToolSignature(node.state.name, node.state.args, Boolean(node.children?.length))) return true;
+		if (nestedHasAgentTool(node.children, depth + 1)) return true;
+	}
+	return false;
+}
+
+/** 专门带 agent 子树的工具（如 agent / subagent / spawn_agent 等）需保留原位展示，不并入普通 run。 */
+function isAgentSubtreeTool(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
+	const name = toolNameOf(item);
+	const args = toolArgsOf(item);
+	if (isAgentToolSignature(name, args, Boolean(item.nested?.length))) return true;
+	return nestedHasAgentTool(item.nested);
+}
+
+/** 可折进阶段摘要的步骤：已完成的思考，以及已结束的普通工具（含插件泛型工具与失败工具，排除独立边界）。 */
 export function isCollapsibleProcessItem(item: ProcessItem): boolean {
-	if (item.kind === "think") return !item.live;
+	if (!item || typeof item !== "object") return false;
+	if (item.kind === "think") return item.live === false;
 	if (item.kind !== "tool") return false;
 	const s = item.state;
-	if (item.badge || !s || !isSettledTool(item) || s.images?.length) return false;
-	const k = toolKind(item.call.name);
-	if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return false;
-	if (k === "cmd" || k === "read" || k === "search" || k === "write") return true;
-	const raw = s.result ?? s.partialResult ?? "";
-	return classifyWebTool(item.call.name, item.call.arguments, raw) !== null || nestedHasWebTool(item.nested);
+	if (item.badge || !s || s.state !== "done" || s.recordedStatus === "unfinished") return false;
+	if (isCancelledToolItem(item)) return false;
+	if (s.images?.length || nestedHasVisibleImages(item.nested)) return false;
+	const name = toolNameOf(item);
+	const args = toolArgsOf(item);
+	if (toolKind(name) === "read" && skillNameFromRead(name, args)) return false;
+	if (isAgentSubtreeTool(item)) return false;
+	return true;
 }
 
 /**
  * 一条成功结束的工具调用计入哪类活动：查阅 = 读取 / 搜索 / 联网，执行 = 命令，修改 = 编辑或写入。
- * 用户 `!` 命令、技能读取和未开始 / 失败 / 已中止的调用不计——它们不是模型这一轮做成的事。
+ * 用户 `!` 命令、技能读取、agent 子树工具和未开始 / 失败 / 已中止的调用不计。
  */
 function activityBucket(item: Extract<ProcessItem, { kind: "tool" }>): keyof ActivityCounts | null {
-	if (item.badge || !isSettledTool(item)) return null;
+	if (item.badge || !isSettledTool(item) || isAgentSubtreeTool(item)) return null;
 	if (itemWebInfo(item).hasWeb) return "inspected";
-	const k = toolKind(item.call.name);
-	if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return null;
+	const name = toolNameOf(item);
+	const k = toolKind(name);
+	if (k === "read" && skillNameFromRead(name, toolArgsOf(item))) return null;
 	if (k === "write") return "modified";
 	if (k === "cmd") return "executed";
 	return k === "read" || k === "search" ? "inspected" : null;
 }
 
+function normalizeWritePathKey(rawPath: string, cwd?: string): string {
+	if (!rawPath) return "";
+	let p = cwd ? relativizePath(rawPath, cwd) : canonPath(rawPath);
+	p = p.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+	if (/^[A-Za-z]:\//.test(p) || p.startsWith("//")) p = p.toLowerCase();
+	return p;
+}
+
 /** 回合或阶段的活动统计；修改数按完整路径去重，同一路径改多次只算一个文件 */
-export function countActivity(items: ProcessItem[]): ActivityCounts {
+export function countActivity(items: ProcessItem[], cwd?: string): ActivityCounts {
 	const out: ActivityCounts = { inspected: 0, executed: 0, modified: 0 };
 	const modified = new Set<string>();
+	if (!Array.isArray(items)) return out;
 	for (const item of items) {
-		if (item.kind !== "tool") continue;
+		if (!item || item.kind !== "tool") continue;
 		const bucket = activityBucket(item);
-		if (bucket === "modified") modified.add(writePathOf(item.call.arguments) || item.key);
-		else if (bucket) out[bucket] += 1;
+		if (bucket === "modified") {
+			const rawPath = writePathOf(toolArgsOf(item));
+			const dedupeKey = normalizeWritePathKey(rawPath, cwd);
+			modified.add(dedupeKey || item.key);
+		} else if (bucket) {
+			out[bucket] += 1;
+		}
 	}
 	out.modified = modified.size;
 	return out;
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-
 function rawCommandOf(args: unknown): string {
-	const a = (args ?? {}) as Record<string, unknown>;
+	const a = asRecord(args);
+	if (!a) return "";
 	return str(a.command) ?? str(a.cmd) ?? str(a.script) ?? "";
 }
 
 function writePathOf(args: unknown): string {
-	const a = (args ?? {}) as Record<string, unknown>;
+	const a = asRecord(args);
+	if (!a) return "";
 	return str(a.path) ?? str(a.file_path) ?? "";
 }
 
-function writeTargetOf(args: unknown): string {
-	const raw = writePathOf(args);
-	return raw ? basename(raw) : "";
+/**
+ * 解析 unified diff（兼容 Git 多文件 patch、Pi FILE_HEADERS_ONLY patch 及裸 hunk），
+ * 通过 hunk 剩余行数精确区分解码正文里的 `---` / `+++` 与外层头，忽略 `\ No newline` 与畸形行。
+ */
+function parseUnifiedDiffCounts(rawInput: string): { add: number; del: number } | null {
+	const raw = rawInput.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	let add = 0;
+	let del = 0;
+	let oldLeft = 0;
+	let newLeft = 0;
+	let inHunk = false;
+	let hasDiffLine = false;
+	for (const line of raw.split("\n")) {
+		const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+		if (hunk) {
+			oldLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
+			newLeft = hunk[4] === undefined ? 1 : Number(hunk[4]);
+			inHunk = oldLeft > 0 || newLeft > 0;
+			continue;
+		}
+		if (!inHunk) continue;
+		if (line.startsWith("\\")) continue;
+		if (line.startsWith("-") && oldLeft > 0) {
+			del += 1;
+			oldLeft -= 1;
+			hasDiffLine = true;
+		} else if (line.startsWith("+") && newLeft > 0) {
+			add += 1;
+			newLeft -= 1;
+			hasDiffLine = true;
+		} else if (line.startsWith(" ") && oldLeft > 0 && newLeft > 0) {
+			oldLeft -= 1;
+			newLeft -= 1;
+			hasDiffLine = true;
+		} else {
+			inHunk = false;
+		}
+		if (oldLeft === 0 && newLeft === 0) inHunk = false;
+	}
+	return hasDiffLine ? { add, del } : null;
 }
 
 function toolDiffCounts(name: string, args: unknown, state: ToolCardState | undefined): { add: number; del: number } {
-	if (!state || state.state !== "done") return { add: 0, del: 0 };
-	const raw = (state.patch || state.result || state.partialResult || "").replace(/\r\n/g, "\n");
-	if (raw) {
-		let add = 0;
-		let del = 0;
-		let oldLeft = 0;
-		let newLeft = 0;
-		let inHunk = false;
-		for (const line of raw.split("\n")) {
-			const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-			if (hunk) {
-				oldLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
-				newLeft = hunk[4] === undefined ? 1 : Number(hunk[4]);
-				inHunk = oldLeft > 0 || newLeft > 0;
-				continue;
-			}
-			if (!inHunk) continue;
-			if (line.startsWith("+") && newLeft > 0) { add += 1; newLeft -= 1; }
-			else if (line.startsWith("-") && oldLeft > 0) { del += 1; oldLeft -= 1; }
-			else if (line.startsWith(" ")) { oldLeft = Math.max(0, oldLeft - 1); newLeft = Math.max(0, newLeft - 1); }
-			if (oldLeft === 0 && newLeft === 0) inHunk = false;
-		}
-		if (add > 0 || del > 0) return { add, del };
+	if (!state || state.state !== "done" || state.isError) return { add: 0, del: 0 };
+	if (typeof state.patch === "string" && state.patch.trim()) {
+		const parsed = parseUnifiedDiffCounts(state.patch);
+		if (parsed) return parsed;
+	}
+	const output = state.result ?? state.partialResult;
+	if (typeof output === "string" && output.trim()) {
+		const parsed = parseUnifiedDiffCounts(output);
+		if (parsed) return parsed;
 	}
 	if (name.toLowerCase() === "write") {
 		const content = str((args as { content?: unknown } | undefined)?.content);
 		if (content) return { add: content.replace(/\r/g, "").replace(/\n$/, "").split("\n").length, del: 0 };
 	}
 	return { add: 0, del: 0 };
+}
+
+/** 仅使用有效且完整的工具 startedAt/endedAt 计算区间并集，并发重叠时段不重复叠加。 */
+function computeToolDurationMs(slice: ProcessItem[]): number | undefined {
+	const intervals: Array<[number, number]> = [];
+	for (const item of slice) {
+		if (item.kind !== "tool") continue;
+		const s = item.state;
+		if (!s) continue;
+		const start = s.startedAt;
+		const end = s.endedAt;
+		if (
+			typeof start !== "number" ||
+			typeof end !== "number" ||
+			!Number.isFinite(start) ||
+			!Number.isFinite(end) ||
+			start < 0 ||
+			end < start
+		) {
+			continue;
+		}
+		intervals.push([start, end]);
+	}
+	if (intervals.length === 0) return undefined;
+	intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	let total = 0;
+	let curStart = intervals[0][0];
+	let curEnd = intervals[0][1];
+	for (let i = 1; i < intervals.length; i += 1) {
+		const [start, end] = intervals[i];
+		if (start <= curEnd) {
+			if (end > curEnd) curEnd = end;
+		} else {
+			total += curEnd - curStart;
+			curStart = start;
+			curEnd = end;
+		}
+	}
+	total += curEnd - curStart;
+	return total;
 }
 
 function summarizeTargetToken(category: CommandIntentCategory, rawTarget: string): string {
@@ -232,11 +431,13 @@ function buildRun(
 	spanOf: (a: number, b: number) => number | undefined,
 	closed: boolean,
 	cwd?: string,
-): ProcessBlock[] {
+): ProcessRun {
 	let cmds = 0;
+	let tools = 0;
 	let reads = 0;
 	let searches = 0;
 	let writes = 0;
+	let failed = 0;
 	let hasCreateWrite = false;
 	let writeAdd = 0;
 	let writeDel = 0;
@@ -244,6 +445,10 @@ function buildRun(
 	let webFetches = 0;
 	let hasThink = false;
 	let thinks = 0;
+	const order: Array<"cmd" | "tool" | "write"> = [];
+	const pushOrder = (kind: "cmd" | "tool" | "write") => {
+		if (!order.includes(kind)) order.push(kind);
+	};
 	const sourceBatches: WebSource[][] = [];
 	const intentSet = new Set<CommandIntentCategory>();
 	const intentTargets: Array<{ category: CommandIntentCategory; target: string }> = [];
@@ -255,141 +460,164 @@ function buildRun(
 		if (item.kind === "think") {
 			hasThink = true;
 			thinks += 1;
-		} else if (item.kind === "tool") {
-			const web = itemWebInfo(item);
-			if (web.sources.length > 0) sourceBatches.push(web.sources);
-			if (web.role === "search") {
-				webSearches += 1;
-			} else if (web.role === "fetch") {
-				webFetches += 1;
-			} else if (web.hasWeb) {
-				webSearches += 1;
-			} else {
-				const k = toolKind(item.call.name);
-				if (k === "cmd") {
-					cmds += 1;
-					const intent = describeCommandIntent(rawCommandOf(item.call.arguments), cwd);
-					if (intent) {
-						intentSet.add(intent.category);
-						if (intent.target) {
-							const cleanTarget = summarizeTargetToken(intent.category, intent.target);
-							const dedupeKey = `${intent.category}:${cleanTarget}`;
-							if (cleanTarget && !seenIntentTarget.has(dedupeKey)) {
-								seenIntentTarget.add(dedupeKey);
-								intentTargets.push({ category: intent.category, target: cleanTarget });
-							}
-						}
+			continue;
+		}
+		if (item.kind !== "tool") continue;
+		const name = toolNameOf(item);
+		const args = toolArgsOf(item);
+		const isFailed = Boolean(item.state?.isError || item.state?.recordedStatus === "error");
+		if (isFailed) failed += 1;
+
+		const k = toolKind(name);
+		if (k === "cmd") {
+			cmds += 1;
+			pushOrder("cmd");
+			const cmdText = rawCommandOf(args);
+			const intent = cmdText ? describeCommandIntent(cmdText, cwd) : null;
+			if (intent) {
+				intentSet.add(intent.category);
+				if (intent.target) {
+					const cleanTarget = summarizeTargetToken(intent.category, intent.target);
+					const dedupeKey = `${intent.category}:${cleanTarget}`;
+					if (cleanTarget && !seenIntentTarget.has(dedupeKey)) {
+						seenIntentTarget.add(dedupeKey);
+						intentTargets.push({ category: intent.category, target: cleanTarget });
 					}
-				} else if (k === "write") {
-					writes += 1;
-					if (item.call.name.toLowerCase() === "write") hasCreateWrite = true;
-					const file = writeTargetOf(item.call.arguments);
-					if (file && !seenWriteFile.has(file)) {
-						seenWriteFile.add(file);
-						writtenFiles.push(file);
-					}
-					const counts = toolDiffCounts(item.call.name, item.call.arguments, item.state);
-					writeAdd += counts.add;
-					writeDel += counts.del;
-				} else if (k === "read") {
-					reads += 1;
-				} else {
-					searches += 1;
 				}
 			}
+			continue;
+		}
+
+		if (k === "write") {
+			if (isFailed) {
+				// 失败的编辑/写入归为普通工具并计入失败，绝不计入修改文件或变更行数
+				tools += 1;
+				pushOrder("tool");
+				continue;
+			}
+			writes += 1;
+			pushOrder("write");
+			if (name.toLowerCase() === "write") hasCreateWrite = true;
+			const rawPath = writePathOf(args);
+			const dedupeKey = normalizeWritePathKey(rawPath, cwd);
+			const file = rawPath ? basename(rawPath) : "";
+			if (dedupeKey && file && !seenWriteFile.has(dedupeKey)) {
+				seenWriteFile.add(dedupeKey);
+				writtenFiles.push(file);
+			}
+			// 仅统计当前顶层写入/编辑调用自身的 diff，不向 item.nested 重复累计
+			const counts = toolDiffCounts(name, args, item.state);
+			writeAdd += counts.add;
+			writeDel += counts.del;
+			continue;
+		}
+
+		tools += 1;
+		pushOrder("tool");
+		const web = itemWebInfo(item);
+		if (!isFailed && web.sources.length > 0) sourceBatches.push(web.sources);
+		if (web.role === "search") {
+			webSearches += 1;
+		} else if (web.role === "fetch") {
+			webFetches += 1;
+		} else if (web.hasWeb) {
+			webSearches += 1;
+		} else if (k === "read") {
+			reads += 1;
+		} else if (k === "search") {
+			searches += 1;
 		}
 	}
 
-	const durationMs = spanOf(slice[0].msgIndex, slice[slice.length - 1].msgIndex);
+	const rawDuration = spanOf(slice[0].msgIndex, slice[slice.length - 1].msgIndex);
+	const durationMs = typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
+	const toolDurationMs = computeToolDurationMs(slice);
 	const webSources = sourceBatches.length > 0 ? mergeWebSources(sourceBatches) : EMPTY_WEB_SOURCES;
-	const totalTools = cmds + reads + searches + writes + webSearches + webFetches;
 
-	// 只有一条步骤的组不再包一层折叠，直接原位展示：耗时与增删行数行上本来就有
-	if (slice.length === 1) {
-		return [{ kind: "item", item: slice[0] }];
-	}
-	if (totalTools === 0 && durationMs === undefined) {
-		return slice.map((item) => ({ kind: "item", item }));
-	}
-	return [
-		{
-			kind: "run",
-			key: `run-${slice[0].key}`,
-			items: slice,
-			closed,
-			activity: countActivity(slice),
-			hasThink,
-			thinks,
-			cmds,
-			reads,
-			searches,
-			writes,
-			editedOnly: writes > 0 && !hasCreateWrite,
-			writeAdd,
-			writeDel,
-			writtenFiles,
-			webSearches,
-			webFetches,
-			webSources,
-			intentCategories: [...intentSet],
-			intentTargets,
-			durationMs,
-		},
-	];
+	return {
+		kind: "run",
+		key: `run-${slice[0].key}`,
+		items: slice,
+		closed,
+		activity: countActivity(slice, cwd),
+		order,
+		hasThink,
+		thinks,
+		cmds,
+		tools,
+		reads,
+		searches,
+		writes,
+		failed,
+		editedOnly: writes > 0 && !hasCreateWrite,
+		writeAdd,
+		writeDel,
+		writtenFiles,
+		webSearches,
+		webFetches,
+		webSources,
+		intentCategories: [...intentSet],
+		intentTargets,
+		durationMs,
+		toolDurationMs,
+	};
 }
 
-function isPhaseBoundary(item: ProcessItem): boolean {
-	if (item.kind === "narr" || item.kind === "custom" || item.kind === "error" || item.kind === "abort" || item.kind === "viewedImages" || item.kind === "image") {
-		return true;
-	}
-	if (item.kind === "tool") {
-		if (item.badge) return true;
-		const k = toolKind(item.call.name);
-		if (k === "read" && skillNameFromRead(item.call.name, item.call.arguments)) return true;
-	}
-	return false;
+/** 运行中 / 未开始 / 实时思考等仍可能就地演变成可折叠项的尾部瞬态节点。 */
+function isTransientBoundary(item: ProcessItem): boolean {
+	if (!item || typeof item !== "object") return false;
+	if (item.kind === "think") return item.live === true;
+	if (item.kind !== "tool") return false;
+	if (item.badge) return false;
+	const s = item.state;
+	if (s && s.state === "done") return false;
+	if (s?.recordedStatus === "unfinished") return false;
+	if (isCancelledToolItem(item)) return false;
+	if (s?.images?.length || nestedHasVisibleImages(item.nested)) return false;
+	const name = toolNameOf(item);
+	const args = toolArgsOf(item);
+	if (toolKind(name) === "read" && skillNameFromRead(name, args)) return false;
+	if (isAgentSubtreeTool(item)) return false;
+	return true;
 }
 
-function hasPhaseBoundaryAfter(items: ProcessItem[], fromIndex: number): boolean {
+function isTransientTail(items: ProcessItem[], fromIndex: number): boolean {
 	for (let k = fromIndex; k < items.length; k += 1) {
-		if (isPhaseBoundary(items[k])) return true;
+		if (!isTransientBoundary(items[k])) return false;
 	}
-	return false;
+	return true;
 }
 
 /**
  * 构建过程渲染块：
- * - 回合结束后（turnLive=false）：叙述或特殊边界之间所有连续可折叠步骤合并为 1 条统计行，展开后保持原有时序；
- * - 流式运行中（turnLive=true）：遵循「运行中展开，完成一组立即收回，继续下一组」接力模型；
- *   当前进行中的阶段保持展开；一旦出现后续阶段边界，前面这组自动收回；
- *   若当前无分段连续超过 LIVE_FRONTIER_MAX_ITEMS，则把更早步数折入 1 条统计前缀，保留尾部展开。
+ * - 连续已结束工具（含插件泛型工具与失败工具）和已完成思考在实时与历史中均直接归入一条 run（≥ 2 项即折叠）；
+ * - 单条普通工具、单条思考与叙述、用户 `!`、可见图片、技能读取、运行中/未开始工具、实时思考、明确取消、
+ *   abort/error、custom、专门带 agent 子树的工具保持原有时序与原位显示，不跨界归组；
+ * - 流式运行中正在追加的最后一组标 `closed = false`，其余闭合组标 `closed = true`。
  */
 export function buildProcessBlocks(
 	items: ProcessItem[],
 	spanOf: (a: number, b: number) => number | undefined,
 	options: { turnLive: boolean; cwd?: string } = { turnLive: false },
 ): ProcessBlock[] {
+	if (!Array.isArray(items) || items.length === 0) return [];
 	const blocks: ProcessBlock[] = [];
 	let i = 0;
 	while (i < items.length) {
-		if (!isCollapsibleProcessItem(items[i])) {
-			blocks.push({ kind: "item", item: items[i] });
+		const cur = items[i];
+		if (!isCollapsibleProcessItem(cur)) {
+			if (cur && typeof cur === "object") blocks.push({ kind: "item", item: cur });
 			i += 1;
 			continue;
 		}
 		let j = i;
 		while (j < items.length && isCollapsibleProcessItem(items[j])) j += 1;
 		const slice = items.slice(i, j);
-		const isActivePhase = !hasPhaseBoundaryAfter(items, j);
-
-		if (!options.turnLive || !isActivePhase) {
-			blocks.push(...buildRun(slice, spanOf, true, options.cwd));
-		} else if (slice.length <= LIVE_FRONTIER_MAX_ITEMS) {
-			for (const item of slice) blocks.push({ kind: "item", item });
+		if (slice.length === 1) {
+			blocks.push({ kind: "item", item: slice[0] });
 		} else {
-			const splitAt = slice.length - LIVE_FRONTIER_KEEP_TAIL;
-			blocks.push(...buildRun(slice.slice(0, splitAt), spanOf, false, options.cwd));
-			for (const item of slice.slice(splitAt)) blocks.push({ kind: "item", item });
+			const isTrailingOpen = Boolean(options?.turnLive) && isTransientTail(items, j);
+			blocks.push(buildRun(slice, spanOf, !isTrailingOpen, options?.cwd));
 		}
 		i = j;
 	}

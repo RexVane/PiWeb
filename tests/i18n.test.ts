@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { localizeApiError, TRANSLATIONS } from "@/i18n-catalog";
+import { localizeApiError as localizeRuntimeApiError } from "@/i18n";
+import { BASE_DICTS, localizeApiErrorFromDict, type Dict } from "@/i18n-base";
+import { ja } from "@/i18n-locales/ja";
+import { ru } from "@/i18n-locales/ru";
+import { zhHant } from "@/i18n-locales/zh-Hant";
 import { loadLocaleDict } from "@/lib/i18n-loader";
-import { LANGUAGES, htmlLangOf, isLang } from "@/lib/lang";
+import { LANGUAGES, htmlLangOf, isLang, type Lang } from "@/lib/lang";
+
+const TRANSLATIONS: Record<Lang, Dict> = {
+	zh: BASE_DICTS.zh,
+	en: BASE_DICTS.en,
+	ja,
+	ru,
+	"zh-Hant": zhHant,
+};
+
+function localizeApiError(lang: Lang, errorCode: string | undefined, fallback?: string): string {
+	return localizeApiErrorFromDict(TRANSLATIONS[lang], errorCode, fallback);
+}
 
 describe("localizeApiError", () => {
 	it("localizes supported API errors in all five languages", () => {
@@ -20,6 +36,8 @@ describe("localizeApiError", () => {
 			expect(localizeApiError(lang, "FILE_NOT_FOUND")).toBe(TRANSLATIONS[lang].apiErrorEnoent);
 			expect(localizeApiError(lang, "IS_DIRECTORY")).toBe(TRANSLATIONS[lang].apiErrorNotAFile);
 		}
+		expect(localizeRuntimeApiError("zh", "ENOENT")).toBe(TRANSLATIONS.zh.apiErrorEnoent);
+		expect(localizeRuntimeApiError("en", "ENOENT")).toBe(TRANSLATIONS.en.apiErrorEnoent);
 	});
 
 	it("prefers the mapped message over the server message", () => {

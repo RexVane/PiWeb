@@ -435,13 +435,20 @@ function matchesImageType(bytes: Buffer, mimeType: string): boolean {
 }
 
 /** Only bounded image data: lexical + realpath checks, ignore rules, MIME signatures and a read limit. */
-export async function readWorkspaceImage(cwdValue: unknown, imagePath: unknown, sourcePath?: string | null): Promise<{ bytes: Buffer; mimeType: string }> {
+export async function readWorkspaceImage(cwdValue: unknown, imagePath: unknown, sourcePath?: string | null, tree?: string | null): Promise<{ bytes: Buffer; mimeType: string }> {
 	if (typeof imagePath !== "string" || !imagePath.trim() || imagePath.length > 4096 || /[\u0000-\u001f\u007f]/.test(imagePath)) throw new BoundaryError("invalid image path");
 	const value = imagePath.trim();
 	if (value.startsWith("//") || (!path.isAbsolute(value) && /^[a-z][a-z\d+.-]*:/i.test(value))) throw new BoundaryError("invalid image path");
 	const mimeType = IMAGE_TYPES[path.extname(value).toLowerCase()];
 	if (!mimeType) throw new BoundaryError("unsupported image type");
 	const root = await resolveWorkspacePath(cwdValue);
+	if (tree != null) {
+		if (sourcePath || path.isAbsolute(value)) throw new BoundaryError("invalid snapshot image path");
+		const { snapshotImageBytes } = await import("./growth-service");
+		const bytes = await snapshotImageBytes(root, tree, value).catch(() => { throw new BoundaryError("snapshot image unavailable"); });
+		if (!matchesImageType(bytes, mimeType)) throw new BoundaryError("image content does not match its type");
+		return { bytes, mimeType };
+	}
 	const requestedRoot = path.resolve(String(cwdValue).trim());
 	const target = path.resolve(root, value);
 	let real: string;

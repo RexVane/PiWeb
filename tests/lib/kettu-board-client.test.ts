@@ -241,6 +241,39 @@ describe("collectFinishedTools / shouldAutoPeekDrawer", () => {
 		expect(collectFinishedTools(tools, 1)).toHaveLength(1);
 	});
 
+	it("orders cold-session tools without endedAt/startedAt most-recent-first and keeps timestamped tools ahead", () => {
+		const coldTools: Record<string, OverviewToolSnapshot> = {
+			c1: { name: "read", args: { path: "src/first.ts" }, state: "done" },
+			c2: { name: "grep", args: { pattern: "needle" }, state: "done" },
+			c3: { name: "bash", args: { command: "npm test" }, state: "done" },
+			c4: { name: "edit", args: { path: "src/latest.ts" }, state: "done" },
+		};
+		const coldList = collectFinishedTools(coldTools, 2);
+		expect(coldList.map((t) => t.id)).toEqual(["c4", "c3"]);
+		expect(coldList.every((t) => t.durationMs === undefined)).toBe(true);
+		expect(collectFinishedTools(coldTools, 10).map((t) => `${t.id}:${t.detail}`)).toEqual([
+			"c4:src/latest.ts",
+			"c3:npm test",
+			"c2:needle",
+			"c1:src/first.ts",
+		]);
+
+		const mixedTools: Record<string, OverviewToolSnapshot> = {
+			coldOld: { name: "read", args: { path: "old.ts" }, state: "done" },
+			coldNew: { name: "read", args: { path: "new.ts" }, state: "done" },
+			zeroTs: { name: "bash", args: { command: "echo 0" }, state: "done", endedAt: 0 },
+			liveTie1: { name: "bash", args: { command: "first" }, state: "done", startedAt: 900, endedAt: 1000 },
+			liveTie2: { name: "bash", args: { command: "second" }, state: "done", startedAt: 950, endedAt: 1000 },
+		};
+		expect(collectFinishedTools(mixedTools, 10).map((t) => t.id)).toEqual([
+			"liveTie2",
+			"liveTie1",
+			"zeroTs",
+			"coldNew",
+			"coldOld",
+		]);
+	});
+
 	it("auto-peeks only when an item moves from active to folded, drawer is closed, untouched and not single-layer", () => {
 		// 运行中的 b 刚结束：上一帧在主区、这一帧进了折叠区 → 自动 peek
 		expect(
@@ -499,6 +532,11 @@ describe("board i18n dictionaries", () => {
 		expect(translateBoard("ja", "boardTitle")).toBe("ボード");
 		expect(translateBoard("ru", "boardTitle")).toBe("Доска");
 		expect(translateBoard("zh-Hant", "boardTitle")).toBe("看板");
+		expect(translateBoard("zh", "sectionAgents")).toBe("智能体活动");
+		expect(translateBoard("en", "sectionAgents")).toBe("Agent activity");
+		expect(translateBoard("zh-Hant", "sectionAgents")).toBe("智慧體活動");
+		expect(translateBoard("ja", "sectionAgents")).toBe("エージェント活動");
+		expect(translateBoard("ru", "sectionAgents")).toBe("Активность агента");
 	});
 });
 

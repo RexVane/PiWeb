@@ -235,3 +235,181 @@ describe("SessionManager 真实投影：压缩、分支、context_edit、!/!!、
 		expect(res.categories.user[0].truncated).toBe(true);
 	});
 });
+
+describe("compaction 后当前用量边界（服务端与客户端口径对齐）", () => {
+	it("压缩保留区旧 assistant 保留内容但不计入当前 usage，压缩后新 assistant 正常计入", () => {
+		const projectedMessages = [
+			{ role: "compactionSummary", summary: "Compacted earlier chat", timestamp: 1000 },
+			{ role: "user", content: [{ type: "text", text: "kept question" }], timestamp: 900 },
+			{
+				role: "assistant",
+				stopReason: "stop",
+				timestamp: 950,
+				content: [{ type: "text", text: "retained old reply" }],
+				usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 10 },
+			},
+			{
+				role: "assistant",
+				stopReason: "stop",
+				timestamp: 1001,
+				content: [{ type: "text", text: "post-compaction reply" }],
+				usage: { input: 7, output: 3, cacheRead: 2, cacheWrite: 1 },
+			},
+		];
+
+		const res = buildEffectiveContext({ projectedMessages });
+		expect(res.categories.compacted.map((i) => i.content)).toEqual(["Compacted earlier chat"]);
+		expect(res.categories.user.map((i) => i.content)).toEqual(["kept question"]);
+		expect(res.categories.text.map((i) => i.content)).toEqual(["retained old reply", "post-compaction reply"]);
+		expect(res.usage?.lastUsage).toEqual({ input: 7, output: 3, cacheRead: 2, cacheWrite: 1 });
+		expect(res.usage?.measuredInputTokens).toBe(10);
+		expect(res.usage?.turns).toBe(1);
+		expect(res.usage?.requestPoints).toEqual([
+			{ index: 1, tokens: 10, input: 7, cacheRead: 2, cacheWrite: 1, turn: 1, timestamp: 1001 },
+		]);
+	});
+
+	it("刚压缩且尚无新回复时不残留压缩前 usage", () => {
+		const projectedMessages = [
+			{ role: "compactionSummary", summary: "Compacted earlier chat", timestamp: 2000 },
+			{ role: "user", content: [{ type: "text", text: "kept question" }], timestamp: 1500 },
+			{
+				role: "assistant",
+				stopReason: "stop",
+				timestamp: 1999,
+				content: [{ type: "text", text: "old retained reply" }],
+				usage: { input: 123, output: 45, cacheRead: 6, cacheWrite: 7 },
+			},
+		];
+
+		const res = buildEffectiveContext({ projectedMessages });
+		expect(res.categories.text.map((i) => i.content)).toEqual(["old retained reply"]);
+		expect(res.usage?.lastUsage).toBeUndefined();
+		expect(res.usage?.measuredInputTokens).toBeUndefined();
+		expect(res.usage?.requestPoints).toEqual([]);
+	});
+
+	it("同毫秒计入当前记录，无时间戳旧记录排除", () => {
+		const sameMillisecond = buildEffectiveContext({
+			projectedMessages: [
+				{ role: "compactionSummary", summary: "summary", timestamp: 3000 },
+				{
+					role: "assistant",
+					stopReason: "stop",
+					timestamp: 2999,
+					content: [{ type: "text", text: "old reply" }],
+					usage: { input: 100, output: 1, cacheRead: 0, cacheWrite: 0 },
+				},
+				{
+					role: "assistant",
+					stopReason: "stop",
+					timestamp: 3000,
+					content: [{ type: "text", text: "same-ms reply" }],
+					usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+		});
+		expect(sameMillisecond.usage?.lastUsage).toEqual({ input: 10, output: 2, cacheRead: 0, cacheWrite: 0 });
+		expect(sameMillisecond.usage?.measuredInputTokens).toBe(10);
+		expect(sameMillisecond.usage?.requestPoints).toHaveLength(1);
+		expect(sameMillisecond.usage?.requestPoints[0]).toMatchObject({ tokens: 10, timestamp: 3000 });
+
+		const withoutTimestamp = buildEffectiveContext({
+			projectedMessages: [
+				{ role: "compactionSummary", summary: "summary", timestamp: 3000 },
+				{
+					role: "assistant",
+					stopReason: "stop",
+					content: [{ type: "text", text: "undated retained reply" }],
+					usage: { input: 50, output: 1, cacheRead: 0, cacheWrite: 0 },
+				},
+				{
+					role: "assistant",
+					stopReason: "stop",
+					timestamp: 3001,
+					content: [{ type: "text", text: "new reply" }],
+					usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+		});
+		expect(withoutTimestamp.categories.text.map((i) => i.content)).toEqual(["undated retained reply", "new reply"]);
+		expect(withoutTimestamp.usage?.lastUsage).toEqual({ input: 5, output: 1, cacheRead: 0, cacheWrite: 0 });
+		expect(withoutTimestamp.usage?.measuredInputTokens).toBe(5);
+		expect(withoutTimestamp.usage?.requestPoints).toEqual([
+			{ index: 1, tokens: 5, input: 5, cacheRead: 0, cacheWrite: 0, timestamp: 3001 },
+		]);
+	});
+
+	it("压缩摘要没有时间戳时不对用量做时间过滤", () => {
+		const res = buildEffectiveContext({
+			projectedMessages: [
+				{ role: "compactionSummary", summary: "summary" },
+				{
+					role: "assistant",
+					stopReason: "stop",
+					content: [{ type: "text", text: "undated reply" }],
+					usage: { input: 9, output: 1, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+		});
+		expect(res.usage?.lastUsage).toEqual({ input: 9, output: 1, cacheRead: 0, cacheWrite: 0 });
+		expect(res.usage?.requestPoints).toHaveLength(1);
+	});
+
+	it("真实 SessionManager 投影保留旧 assistant 内容但只计入压缩后新 usage", () => {
+		const sm = SessionManager.inMemory();
+		const base = Date.now() - 5000;
+		const keptUser = sm.appendMessage({ role: "user", content: "kept question", timestamp: base });
+		sm.appendMessage({
+			role: "assistant",
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-opus-5-5",
+			stopReason: "stop",
+			content: [{ type: "text", text: "retained pre-compaction reply" }],
+			timestamp: base + 1000,
+			usage: {
+				input: 100,
+				output: 10,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 110,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		});
+		sm.appendCompaction("Compacted earlier chat", keptUser, 500);
+
+		const afterCompaction = sm.buildSessionProjection().messages as unknown as Array<Record<string, unknown>>;
+		const summaryTimestamp = Number(afterCompaction.find((m) => m.role === "compactionSummary")?.timestamp);
+		expect(Number.isFinite(summaryTimestamp)).toBe(true);
+		expect(summaryTimestamp).toBeGreaterThan(base + 1000);
+
+		sm.appendMessage({
+			role: "assistant",
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-opus-5-5",
+			stopReason: "stop",
+			content: [{ type: "text", text: "post-compaction reply" }],
+			timestamp: summaryTimestamp + 1,
+			usage: {
+				input: 20,
+				output: 2,
+				cacheRead: 3,
+				cacheWrite: 4,
+				totalTokens: 29,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+		});
+
+		const res = buildEffectiveContext({
+			projectedMessages: sm.buildSessionProjection().messages as unknown as Array<Record<string, unknown>>,
+		});
+		expect(res.categories.text.map((i) => i.content)).toEqual(["retained pre-compaction reply", "post-compaction reply"]);
+		expect(res.usage?.lastUsage).toEqual({ input: 20, output: 2, cacheRead: 3, cacheWrite: 4 });
+		expect(res.usage?.measuredInputTokens).toBe(27);
+		expect(res.usage?.requestPoints).toEqual([
+			{ index: 1, tokens: 27, input: 20, cacheRead: 3, cacheWrite: 4, turn: 1, timestamp: summaryTimestamp + 1 },
+		]);
+	});
+});

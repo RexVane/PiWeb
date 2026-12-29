@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
-/**
- * 过程时间轴（Phase Relay / 原位思考穿插 / ActionCluster / 语义命令 / 纯心跳 π 行）验证。
- */
+/** Pi 运行记录按叙述分组，工作中和历史共用一套展开行为。 */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChatWindow } from "@/components/ChatWindow";
 import type { ToolCardState } from "@/hooks/usePiWeb";
 import {
-	LIVE_FRONTIER_KEEP_TAIL,
-	LIVE_FRONTIER_MAX_ITEMS,
 	buildProcessBlocks,
 	countActivity,
 	type ProcessItem,
@@ -57,19 +53,14 @@ describe("buildProcessBlocks relay collapsing", () => {
 		expect(blocks[2]).toMatchObject({ kind: "item", item: { kind: "think", live: true } });
 	});
 
-	it("folds earlier prefix items when narration-less streak exceeds frontier threshold", () => {
-		const count = LIVE_FRONTIER_MAX_ITEMS + 2;
-		const items: ProcessItem[] = Array.from({ length: count }, (_, idx) =>
-			makeBashItem(`1-${idx}`, 1, idx % 2 === 0 ? "Get-ChildItem src" : "Get-NetTCPConnection -LocalPort 8080"),
-		);
-		const blocks = buildProcessBlocks(items, () => 4000, { turnLive: true });
-
-		expect(blocks[0].kind).toBe("run");
-		if (blocks[0].kind === "run") {
-			expect(blocks[0].items.length).toBe(count - LIVE_FRONTIER_KEEP_TAIL);
-		}
-		expect(blocks.slice(1).length).toBe(LIVE_FRONTIER_KEEP_TAIL);
-		expect(blocks.slice(1).every((b) => b.kind === "item")).toBe(true);
+	it("keeps a stable group when finished steps arrive during streaming and leaves the running command visible", () => {
+		const items = Array.from({ length: 8 }, (_, idx) => makeBashItem("1-" + idx, 1, "git status"));
+		const live = makeBashItem("2", 2, "npm test");
+		live.state = { name: "bash", args: live.call.arguments, state: "running", partialResult: "starting" };
+		const blocks = buildProcessBlocks([...items, live], () => 4000, { turnLive: true });
+		expect(blocks).toMatchObject([{ kind: "run", cmds: 8 }, { kind: "item", item: live }]);
+		const settled = buildProcessBlocks([...items, makeBashItem("2", 2, "npm test")], () => 4000, { turnLive: true });
+		expect(settled).toMatchObject([{ kind: "run", key: "run-1-0", cmds: 9 }]);
 	});
 });
 
@@ -91,7 +82,8 @@ describe("ChatWindow process phases UI", () => {
 		expect(thinkStep?.querySelectorAll(".pw-icon svg path").length).toBeGreaterThanOrEqual(3);
 		expect(thinkStep?.querySelector(".pw-icon svg circle")).toBeNull();
 		const thinkBtn = screen.getByRole("button", { name: /正在思考下一步/ });
-		expect(container.querySelector(".pw-tail")?.textContent).toContain("15721");
+		expect(container.textContent).not.toContain("15721");
+		expect(thinkBtn.getAttribute("aria-expanded")).toBe("false");
 		fireEvent.click(thinkBtn);
 		expect(container.querySelector(".pw-think-full")?.textContent).toContain("Inspecting local TCP listeners");
 
@@ -143,10 +135,11 @@ describe("ChatWindow process phases UI", () => {
 		// Prior completed phase collapsed into an activity-stats header with its leading icon; thinking is not counted
 		const summaryBtn = container.querySelector(".pw-summary") as HTMLElement | null;
 		expect(summaryBtn).not.toBeNull();
-		expect(summaryBtn!.textContent).toBe("已执行 1 命令");
+		expect(summaryBtn!.textContent).toContain("运行了 1 条命令");
+		expect(summaryBtn!.textContent).toContain("3.0s");
 		expect(summaryBtn!.textContent).not.toContain("探测端口与进程");
 		expect(summaryBtn!.textContent).not.toContain("阶段 1");
-		expect(container.querySelector(".pw-step-summary .pw-icon svg")).not.toBeNull();
+		expect(container.querySelector(".pw-activity-icons .pw-icon svg")).not.toBeNull();
 
 		// Active phase remains expanded below
 		expect(await screen.findByText("First phase found port 15721.", {}, { timeout: 5000 })).toBeTruthy();
@@ -194,49 +187,37 @@ describe("ChatWindow process phases UI", () => {
 
 		const { container } = render(<ChatWindow messages={messages} tools={tools} isStreaming={false} />);
 
-		// Completed turn defaults to collapsed; the header is the turn's activity stats (the user's `!` command is not counted)
-		const turnToggle = screen.getByRole("button", { name: "已执行 1 命令" });
-		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
-		expect(turnToggle.getAttribute("title")).toBe("已执行 1 命令");
-		expect(turnToggle.querySelector(".pw-turn-icon svg")).not.toBeNull();
-		expect(turnToggle.textContent).not.toContain("思考");
-		expect(turnToggle.textContent).not.toContain("用时");
-		expect(turnToggle.querySelector(".pw-cluster")).toBeNull();
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBe("true");
-
-		fireEvent.click(turnToggle);
-		expect(turnToggle.getAttribute("aria-expanded")).toBe("true");
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBeNull();
-
-		// A turn with an outside step keeps its group header; the user's `!` bash command stays outside
-		const summaryBtn = container.querySelector(".pw-summary") as HTMLElement;
-		expect(summaryBtn.textContent).toBe("已执行 1 命令");
-		expect(container.querySelector(".pw-step-summary .pw-icon svg")).not.toBeNull();
+		// 用户手动运行的命令独立展示，模型操作只须展开一层。
+		const summaryBtn = screen.getByRole("button", { name: /运行了 1 条命令/ });
+		expect(summaryBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(container.querySelectorAll(".pw-summary")).toHaveLength(1);
+		expect(summaryBtn.querySelector(".pw-activity-icons svg")).toBeTruthy();
 		expect(screen.getByText("Get-NetTCPConnection -LocalPort 18080")).toBeTruthy();
-
-		// Expanding the group keeps thoughts chronologically interleaved with the command step
+		expect(container.querySelector(".pw-phase-body")).toBeNull();
 		fireEvent.click(summaryBtn);
+		expect(summaryBtn.getAttribute("aria-expanded")).toBe("true");
 		const phaseSteps = Array.from(container.querySelectorAll(".pw-phase-body > .pw-step"));
 		expect(phaseSteps.map((el) => el.getAttribute("data-kind"))).toEqual(["think", "cmd", "think", "think"]);
-		// Several thinking blocks in one message cannot be timed apart, so each row falls back to its first sentence
+		// 单条消息有多个思考块，不推断各自耗时，正文需主动展开。
 		expect(phaseSteps[0]!.textContent).toContain("思考");
 		expect(phaseSteps[0]!.textContent).not.toContain("持续");
 
-		const firstThinkBtn = screen.getByRole("button", { name: /Alpha thought paragraph one/ });
+		expect(container.textContent).not.toContain("Alpha thought paragraph");
+		const firstThinkBtn = phaseSteps[0]!.querySelector("button")!;
 		fireEvent.click(firstThinkBtn);
 		expect(container.querySelector(".pw-think-full")?.textContent).toBe("Alpha thought paragraph one.");
 
 		const cmdStep = phaseSteps[1] as HTMLElement;
 		expect(cmdStep.querySelector('.pw-icon[data-badge="exec"] svg')).not.toBeNull();
 		expect(cmdStep.textContent).toContain(fullPsCmd);
-		expect(cmdStep.textContent).toContain("已执行");
+		expect(cmdStep.textContent).toContain("运行了");
 
-		const toolToggle = cmdStep.querySelector('[role="button"]') as HTMLElement;
+		const toolToggle = cmdStep.querySelector("button.pw-line-main") as HTMLElement;
 		fireEvent.click(toolToggle);
 		expect(cmdStep.querySelector(".pw-output .cmdline")?.textContent).toBe(fullPsCmd);
 	});
 
-	it("folds write+run debug loops into one group under the turn activity header in original order with file icons and clean +N diffs", () => {
+	it("folds write+run debug loops into one group in original order with file icons and clean +N diffs", () => {
 		const tempDir = "/c/Users/guica/AppData/Local/Temp/codex-sniff";
 		const scripts = ["devs.py", "capture.py", "peek.py", "analyze.py", "report.py", "reqs.py", "dump.py", "probe.py"];
 		const assistantMsgs: WebMessage[] = [
@@ -290,19 +271,16 @@ describe("ChatWindow process phases UI", () => {
 			/>,
 		);
 
-		// Collapsed by default after completion; the header is the whole turn's activity stats (3 probes + 8 runs, 8 distinct files)
-		const turnToggle = screen.getByRole("button", { name: "已执行 11 命令，已修改 8 文件" });
-		expect(turnToggle.getAttribute("title")).toBe("已执行 11 命令，已修改 8 文件");
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBe("true");
-		fireEvent.click(turnToggle);
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBeNull();
-
-		const turnBody = container.querySelector(".pw-turn-body-inner")!;
-		// The whole turn is a single group, so the header is the group head: one click reveals the rows, no second stats line
+		const header = screen.getByRole("button", { name: /运行了 11 条命令 · 编辑了 devs.py 等 8 个文件/ });
+		expect(header.getAttribute("aria-expanded")).toBe("false");
+		expect(header.querySelectorAll(".pw-activity-icons svg")).toHaveLength(2);
+		expect(header.querySelector(".pw-phase-diff")?.textContent).toBe("+16");
+		fireEvent.click(header);
+		const turnBody = container.querySelector(".pw-phase-body")!;
 		expect(turnBody.querySelectorAll(".pw-summary")).toHaveLength(0);
 
 		// Edits sit inside the group in chronological order with row icon, file-type icon + bare file name, +2 lines and duration
-		const phaseSteps = Array.from(turnBody.querySelectorAll(".pw-phase-body > .pw-step"));
+		const phaseSteps = Array.from(turnBody.querySelectorAll(":scope > .pw-step"));
 		const expectedKinds = ["think", "cmd", "cmd", "cmd", ...scripts.flatMap(() => ["think", "write", "cmd"]), "think"];
 		expect(phaseSteps.map((el) => el.getAttribute("data-kind"))).toEqual(expectedKinds);
 		const writes = phaseSteps.filter((el) => el.getAttribute("data-kind") === "write");
@@ -329,6 +307,8 @@ describe("ChatWindow process phases UI", () => {
 		expect(turnBody.textContent).toContain('cd ~/.cc-switch && python -c "import sqlite3, json …"');
 		expect(turnBody.textContent).toContain("· 4L");
 		expect(turnBody.textContent).not.toContain("行脚本");
+		expect(turnBody.textContent).not.toContain("The probes show in 7 out 11");
+		fireEvent.click(phaseSteps.at(-1)!.querySelector("button")!);
 		expect(turnBody.textContent).toContain("The probes show in 7 out 11");
 	});
 
@@ -367,7 +347,7 @@ describe("ChatWindow process phases UI", () => {
 		}
 	});
 
-	it("keeps failed and cancelled edits outside groups and out of the modified count", () => {
+	it("groups failures, keeps cancellations separate and excludes both from file counts", () => {
 		const edit = (key: string, state: Partial<ToolCardState>): Extract<ProcessItem, { kind: "tool" }> => ({
 			kind: "tool",
 			key,
@@ -380,8 +360,10 @@ describe("ChatWindow process phases UI", () => {
 			() => 4000,
 			{ turnLive: false },
 		);
-		// Failures stay visible on their own rows; the lone successful command before them is not folded behind a header either
-		expect(blocks.map((b) => (b.kind === "item" ? `item:${b.item.key}` : "run"))).toEqual(["item:c1", "item:e-failed", "item:e-cancelled"]);
+		expect(blocks).toMatchObject([
+			{ kind: "run", failed: 1, cmds: 1, tools: 1, activity: { modified: 0 }, writeAdd: 0, writeDel: 0 },
+			{ kind: "item", item: { key: "e-cancelled" } },
+		]);
 	});
 
 	it("counts activity: reads / searches / web lookups as inspected, commands as executed, distinct edited paths as modified", () => {
@@ -410,13 +392,21 @@ describe("ChatWindow process phases UI", () => {
 		expect(countActivity(items)).toEqual({ inspected: 2, executed: 1, modified: 3 });
 	});
 
-	it("keeps the live frontier prefix group open with present-tense stats until the turn ends", () => {
-		const count = LIVE_FRONTIER_MAX_ITEMS + 2;
-		const items: ProcessItem[] = Array.from({ length: count }, (_, idx) => makeBashItem(`1-${idx}`, 1, "Get-ChildItem src"));
-		const [live] = buildProcessBlocks(items, () => 4000, { turnLive: true });
-		expect(live).toMatchObject({ kind: "run", closed: false, activity: { executed: count - LIVE_FRONTIER_KEEP_TAIL } });
-		const [done] = buildProcessBlocks(items, () => 4000, { turnLive: false });
-		expect(done).toMatchObject({ kind: "run", closed: true, activity: { executed: count } });
+	it("keeps an expanded group open while a command finishes, with live output available on demand", () => {
+		const calls = [1, 2, 3].map(i => makeBashItem(String(i), 1, "echo " + i));
+		const messages: WebMessage[] = [{ role: "assistant", timestamp: 1000, content: calls.map(item => item.call), stopReason: "toolUse" }];
+		const tools = Object.fromEntries(calls.map(item => [item.call.id, item.state!]));
+		const running = { ...tools, "call-3": { name: "bash", args: {}, state: "running" as const, partialResult: "live output" } };
+		const { container, rerender } = render(<ChatWindow messages={messages} tools={running} isStreaming />);
+		const group = screen.getByRole("button", { name: /运行了 2 条命令/ });
+		fireEvent.click(group);
+		expect(screen.queryByText("live output")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /正在运行.*echo 3/ }));
+		expect(screen.getByText("live output")).toBeTruthy();
+		rerender(<ChatWindow messages={messages} tools={tools} isStreaming />);
+		expect(screen.getByRole("button", { name: /运行了 3 条命令/ })).toBe(group);
+		expect(group.getAttribute("aria-expanded")).toBe("true");
+		expect(container.querySelectorAll(".pw-phase-body > .pw-step")).toHaveLength(3);
 	});
 
 	it("renders a lone successful step in place instead of wrapping a one-row group", () => {
@@ -424,7 +414,7 @@ describe("ChatWindow process phases UI", () => {
 		expect(buildProcessBlocks([lone], () => 1000, { turnLive: false })).toEqual([{ kind: "item", item: lone }]);
 	});
 
-	it("renders aligned single-icon summary headers with a clean failure callout while preserving step order", () => {
+	it("keeps narration between groups and exposes failures on the second summary", () => {
 		const targetPath = "~/.pi/agent/npm/node_modules/@juicesharp/rpiv-todo/todo-overlay.ts";
 		const winPkgDir = "C:\\Users\\guica\\.pi\\agent\\npm\\node_modules\\@juicesharp\\rpiv-todo";
 		const psErr = [
@@ -511,21 +501,15 @@ describe("ChatWindow process phases UI", () => {
 			/>,
 		);
 
-		const turnToggle = screen.getByRole("button", { name: "已查阅 2 项" });
-		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
-		fireEvent.click(turnToggle);
-
-		const turnBody = container.querySelector(".pw-turn-body-inner");
-		expect(turnBody).not.toBeNull();
-
-		// Pre-narration phase collapses into its stats header (read + grep = 2 inspected, thinking not counted); failed tools stay outside
-		const summaryBtn = turnBody!.querySelector(".pw-summary") as HTMLElement | null;
-		expect(summaryBtn).not.toBeNull();
-		expect(summaryBtn!.textContent).toBe("已查阅 2 项");
-		expect(turnBody!.querySelector(".pw-cluster")).toBeNull();
-		expect(turnBody!.querySelector(".pw-step-summary .pw-icon svg")).not.toBeNull();
-
-		fireEvent.click(summaryBtn!);
+		const turnBody = container.querySelector(".pw-turn")!;
+		const summaryBtn = screen.getByRole("button", { name: /使用了 2 个工具/ });
+		const failedGroup = screen.getByRole("button", { name: /使用了 1 个工具 · 运行了 1 条命令.*2 项失败/ });
+		expect(turnBody.querySelectorAll(".pw-summary")).toHaveLength(2);
+		expect(turnBody.querySelector(".pw-narr")).toBeTruthy();
+		expect(failedGroup.querySelector(".pw-run-failed")).toBeTruthy();
+		expect(failedGroup.querySelectorAll(".pw-activity-icons svg")).toHaveLength(2);
+		expect(turnBody.querySelector(".pw-output")).toBeNull();
+		fireEvent.click(summaryBtn);
 		const stepEls = Array.from(turnBody!.querySelectorAll(".pw-phase-body > .pw-step"));
 		expect(stepEls.map((el) => el.getAttribute("data-kind"))).toEqual(["think", "read", "search", "think"]);
 		expect(stepEls[1]!.querySelector(".pw-icon svg")).not.toBeNull();
@@ -537,14 +521,17 @@ describe("ChatWindow process phases UI", () => {
 		expect(stepEls[2]!.querySelector(".pw-icon svg")).not.toBeNull();
 		const stepTexts = stepEls.map((el) => el.textContent ?? "");
 		expect(stepTexts[0]).toContain("思考");
-		expect(stepTexts[0]).toContain("Inspect plugin files first");
+		expect(stepTexts[0]).not.toContain("Inspect plugin files first");
 		expect(stepTexts[1]).toContain("已读取");
 		expect(stepTexts[2]).toContain("已搜索");
 		// Pattern and scope stay two separated tokens instead of collapsing into one path-looking string
 		expect(stepEls[2]!.querySelector(".pw-arg-search")?.textContent).toBe("rpiv-todo · src");
-		expect(stepTexts[3]).toContain("Try fallback location next");
+		fireEvent.click(stepEls[3]!.querySelector("button")!);
+		expect(stepEls[3]!.textContent).toContain("Try fallback location next");
 
-		// Failed steps stay outside phase summaries with far-left alert icons, inline status heads, and borderless note rails
+		expect(failedGroup.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(failedGroup);
+		expect(summaryBtn.getAttribute("aria-expanded")).toBe("true");
 		const turnText = turnBody!.textContent ?? "";
 		expect(turnBody!.querySelector(".pw-narr")).not.toBeNull();
 		expect(turnBody!.querySelectorAll('.pw-step[data-tone="fail"] .pw-icon svg').length).toBe(2);
@@ -556,9 +543,9 @@ describe("ChatWindow process phases UI", () => {
 		expect(failedChip.textContent).toBe("todo-overlay.ts");
 		expect(failedChip.getAttribute("title")).toBe(targetPath);
 		// Single-line failed read step does not attach a redundant raw toggle button
-		expect(failedToolSteps[0]!.querySelector('[role="button"]')).toBeNull();
+		expect(failedToolSteps[0]!.querySelector("button.pw-line-main")).toBeNull();
 		// Failed bash command keeps a clickable toggle that expands .pw-output .cmdline inline
-		const bashToggle = failedToolSteps[1]!.querySelector('[role="button"]') as HTMLElement | null;
+		const bashToggle = failedToolSteps[1]!.querySelector("button.pw-line-main") as HTMLElement | null;
 		expect(bashToggle).not.toBeNull();
 		fireEvent.click(bashToggle!);
 		expect(failedToolSteps[1]!.querySelector(".pw-output .cmdline")?.textContent).toContain("Select-String");
@@ -607,17 +594,16 @@ describe("ChatWindow process phases UI", () => {
 			/>,
 		);
 
-		// The two timed-out commands are not counted as executed; only the passing one is
-		const turnToggle = screen.getByRole("button", { name: "已执行 1 命令" });
+		const turnToggle = screen.getByRole("button", { name: /运行了 3 条命令.*2 项失败/ });
 		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
 		fireEvent.click(turnToggle);
 
-		const turnBody = container.querySelector(".pw-turn-body-inner")!;
+		const turnBody = container.querySelector(".pw-phase-body")!;
 		const failedCmds = Array.from(turnBody.querySelectorAll('.pw-step[data-kind="cmd"][data-tone="fail"]'));
 		expect(failedCmds).toHaveLength(2);
 
 		const secondCmd = failedCmds[1]!;
-		const toggle = secondCmd.querySelector('[role="button"]') as HTMLElement;
+		const toggle = secondCmd.querySelector("button.pw-line-main") as HTMLElement;
 		fireEvent.click(toggle);
 		expect(secondCmd.querySelector(".pw-output .cmdline")).toBeNull();
 		const outputPreText = secondCmd.querySelector(".pw-output pre")?.textContent ?? "";
@@ -686,7 +672,8 @@ describe("ChatWindow process phases UI", () => {
 		const processTurns = Array.from(container.querySelectorAll(".pw-turn"));
 		expect(processTurns).toHaveLength(1);
 		// The aborted follow-up keeps its edit folded behind the group's stats instead of a bare file row
-		expect(processTurns[0]!.textContent).toContain("已修改 1 文件");
+		expect(processTurns[0]!.textContent).toContain("编辑了 app.ts");
+		expect(processTurns[0]!.textContent).toContain("已中止");
 		expect(processTurns[0]!.textContent).not.toContain("上一轮结论完成。");
 
 		// When the follow-up round finishes with its own final answer, it defaults to collapsed; a single-group turn
@@ -696,10 +683,11 @@ describe("ChatWindow process phases UI", () => {
 		expect(finalBlocks).toHaveLength(2);
 		expect(finalBlocks[0]!.textContent).toContain("上一轮结论完成。");
 		expect(finalBlocks[1]!.textContent).toContain("自动续跑完成。");
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBe("true");
-		fireEvent.click(screen.getByRole("button", { name: "已修改 1 文件" }));
-		expect(container.querySelector(".pw-turn-body")?.getAttribute("data-collapsed")).toBeNull();
-		const bodyText = container.querySelector(".pw-turn-body-inner")!.textContent!;
+		const group = screen.getByRole("button", { name: /编辑了 app.ts/ });
+		expect(group.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(group);
+		expect(group.getAttribute("aria-expanded")).toBe("true");
+		const bodyText = container.querySelector(".pw-phase-body")!.textContent!;
 		expect(bodyText).toContain("app.ts");
 		expect(bodyText).not.toContain("src/app.ts");
 		expect(container.querySelector(".pw-phase-diff")?.textContent).toBe("+1−1");

@@ -34,9 +34,9 @@ function makeTerminal(overrides: Partial<TerminalInfo> & { id: string }): Termin
 }
 
 describe("drawer tab identity and scope", () => {
-	it("defines the five tool tabs (including git) in canonical order", () => {
-		expect(DRAWER_TAB_IDS).toEqual(["project", "board", "import", "terminal", "git"]);
-		expect(MAX_DRAWER_TABS).toBe(5);
+	it("defines the six tool tabs (including artifacts) in canonical order", () => {
+		expect(DRAWER_TAB_IDS).toEqual(["project", "board", "import", "terminal", "git", "artifacts"]);
+		expect(MAX_DRAWER_TABS).toBe(6);
 		expect(isDrawerTabId("project")).toBe(true);
 		expect(isDrawerTabId("git")).toBe(true);
 		expect(isDrawerTabId("home")).toBe(false);
@@ -64,7 +64,7 @@ describe("drawer tab list operations", () => {
 		expect(normalizeDrawerTabs(["import", "import", "bogus", "home", 42, null, "project"])).toEqual(["import", "project"]);
 		expect(normalizeDrawerTabs(["project", "board", "import", "terminal", "git"])).toEqual(["project", "board", "import", "terminal", "git"]);
 		expect(normalizeDrawerTabs(["project", "board", "import", "terminal", "git", "git"])).toEqual(["project", "board", "import", "terminal", "git"]);
-		expect(normalizeDrawerTabs(["project", "board", "import", "terminal", "git", "project"])).toHaveLength(MAX_DRAWER_TABS);
+		expect(normalizeDrawerTabs(["project", "board", "import", "terminal", "git", "artifacts", "project"])).toHaveLength(MAX_DRAWER_TABS);
 		expect(normalizeDrawerTabs(["project", "board", "import", "terminal", "git", "project"])).toEqual(["project", "board", "import", "terminal", "git"]);
 	});
 

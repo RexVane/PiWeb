@@ -155,7 +155,8 @@ export function TerminalTab({
 		let themeObserver: MutationObserver | null = null;
 		let mediaQuery: MediaQueryList | null = null;
 		let mediaHandler: (() => void) | null = null;
-		let attachedServer = false;
+		// 解绑始终使用本次 attach 返回的作用域，切换会话后迟到的响应也一样。
+		let attachedScope: string | undefined;
 		let attachedWritable = false;
 		let lastCols = 0;
 		let lastRows = 0;
@@ -270,10 +271,10 @@ export function TerminalTab({
 			term?.write(frame.data);
 		};
 
-		const onPageHide = () => {
-			if (attachedServer) detachTerminal(terminalId, attachmentId, scopeKey);
+		const detach = () => {
+			if (attachedScope !== undefined) detachTerminal(terminalId, attachmentId, attachedScope);
 		};
-		window.addEventListener("pagehide", onPageHide);
+		window.addEventListener("pagehide", detach);
 
 		void (async () => {
 			try {
@@ -326,11 +327,11 @@ export function TerminalTab({
 				});
 
 				const snapshot = await attachTerminal(terminalId, attachmentId);
+				attachedScope = snapshot.info.sessionPath;
 				if (cancelled) {
-					detachTerminal(terminalId, attachmentId, scopeKey);
+					detach();
 					return;
 				}
-				attachedServer = true;
 				attachedWritable = snapshot.info.state === "running" && snapshot.info.controllerId === attachmentId;
 				setPhase({ kind: "ready", info: snapshot.info });
 				term.options.disableStdin = !attachedWritable;
@@ -493,7 +494,7 @@ export function TerminalTab({
 			cancelled = true;
 			syncSizeRef.current = null;
 			if (resizeTimer !== null) clearTimeout(resizeTimer);
-			window.removeEventListener("pagehide", onPageHide);
+			window.removeEventListener("pagehide", detach);
 			window.removeEventListener("resize", scheduleSync);
 			unsubscribeOutput?.();
 			unsubscribeResync?.();
@@ -502,7 +503,7 @@ export function TerminalTab({
 			resizeObserver?.disconnect();
 			themeObserver?.disconnect();
 			if (mediaQuery && mediaHandler) mediaQuery.removeEventListener?.("change", mediaHandler);
-			if (attachedServer) detachTerminal(terminalId, attachmentId, scopeKey);
+			detach();
 			termRef.current = null;
 			try {
 				term?.dispose();

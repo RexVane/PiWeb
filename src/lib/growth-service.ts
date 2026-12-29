@@ -1142,15 +1142,27 @@ export interface GrowthContent extends DecodedFilePreview {
 	size: number;
 }
 
-/** 某个 tree 里单文件的全文 */
-export async function fileContent(cwdValue: string, tree: unknown, relPath: unknown): Promise<GrowthContent> {
+/** 只用快照里的文件版本。正文取有界前缀，图片只接受完整内容。 */
+async function snapshotFile(cwdValue: string, tree: unknown, relPath: unknown, limit: number) {
 	const ws = await getWorkspace(cwdValue);
 	const rel = assertRelPath(relPath);
 	const hash = assertHash(tree, "tree");
 	const entry = await snapshotEntry(ws, hash, rel);
 	if (!entry) throw new GrowthError("file not found in this snapshot", "not-found");
-	if (entry.contentOmitted) return { content: "", truncated: false, binary: false, size: entry.size, contentOmitted: true };
-	const r = await shadow(ws, ["cat-file", "-p", `${hash}:${rel}`], { retainMaxBytes: MAX_CONTENT_BYTES + 4 });
-	const truncated = entry.size > MAX_CONTENT_BYTES;
-	return { ...decodeFilePreview(r.stdout, MAX_CONTENT_BYTES, truncated), truncated, size: entry.size };
+	if (entry.contentOmitted) return { bytes: null, size: entry.size };
+	const result = await shadow(ws, ["cat-file", "-p", `${hash}:${rel}`], { retainMaxBytes: limit });
+	return { bytes: result.stdout, size: entry.size };
+}
+
+export async function snapshotImageBytes(cwd: string, tree: string, file: string): Promise<Buffer> {
+	const { bytes, size } = await snapshotFile(cwd, tree, file, MAX_FILE_BYTES);
+	if (!bytes || bytes.length !== size || size > MAX_FILE_BYTES) throw new GrowthError("snapshot image unavailable", "not-found");
+	return bytes;
+}
+
+export async function fileContent(cwdValue: string, tree: unknown, relPath: unknown): Promise<GrowthContent> {
+	const { bytes, size } = await snapshotFile(cwdValue, tree, relPath, MAX_CONTENT_BYTES + 4);
+	if (!bytes) return { content: "", truncated: false, binary: false, size, contentOmitted: true };
+	const truncated = size > MAX_CONTENT_BYTES;
+	return { ...decodeFilePreview(bytes, MAX_CONTENT_BYTES, truncated), truncated, size };
 }

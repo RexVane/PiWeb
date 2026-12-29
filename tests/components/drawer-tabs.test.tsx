@@ -174,7 +174,7 @@ describe("DrawerTabs structure", () => {
 		const longTitle = "一个非常非常长的真实终端标题会被省略号截断";
 		render(
 			<TabsHarness
-				initialTabs={["project", "board", "import", "terminal", "git"]}
+				initialTabs={["project", "board", "import", "terminal", "git", "artifacts"]}
 				initialSection="project"
 				terminalMeta={{ label: longTitle, running: true, terminalId: "t1" }}
 			/>,
@@ -185,9 +185,10 @@ describe("DrawerTabs structure", () => {
 			import: "导入会话",
 			terminal: longTitle,
 			git: "Git",
+			artifacts: "产物",
 		};
 		expect(tablist().getAttribute("role")).toBe("tablist");
-		for (const id of ["project", "board", "import", "terminal", "git"] as const) {
+		for (const id of ["project", "board", "import", "terminal", "git", "artifacts"] as const) {
 			const item = screen.getByTestId(`drawer-tab-item-${id}`);
 			const main = within(item).getByTestId(`drawer-tab-${id}`);
 			const close = within(item).getByTestId(`drawer-tab-close-${id}`);

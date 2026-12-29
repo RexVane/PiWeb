@@ -472,7 +472,7 @@ export async function deleteSession(sessionPath: string): Promise<void | { warni
 	// Collect upload references before recycling the record. Incomplete evidence
 	// never authorizes deleting an attachment still used by another conversation.
 	const uploads = await listUploadsReferencedBySession(target).catch(() => []);
-	const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+	const stat = await fs.lstat(target, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") return undefined;
 		throw error;
 	});
@@ -510,7 +510,7 @@ export async function permanentlyDeleteSession(sessionPath: string): Promise<voi
 	});
 	if (realTarget !== target && !isPathInside(realRoot, realTarget)) throw new BoundaryError("session path escapes the Pi session store");
 	const uploads = await listUploadsReferencedBySession(target).catch(() => []);
-	const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+	const stat = await fs.lstat(target, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") return undefined;
 		throw error;
 	});
@@ -521,7 +521,7 @@ export async function permanentlyDeleteSession(sessionPath: string): Promise<voi
 	if (!isPathInside(realRoot, removed)) throw new BoundaryError("session path escapes the Pi session store");
 	await assertNoRemovalMounts(removed, realRoot);
 	await withProtectedRemovalSource(removed, async (source) => {
-		const current = await fs.lstat(source).catch((error: NodeJS.ErrnoException) => {
+		const current = await fs.lstat(source, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") return undefined;
 			throw error;
 		});

@@ -639,11 +639,14 @@ describe("BranchSelector 分支摘要浮窗", () => {
 		expect(trigger.getAttribute("aria-expanded")).toBe("false");
 	});
 
-	it("summary={false} 或 placement='bottom' 的紧凑触发器沿用原分支菜单，不启用摘要浮窗", async () => {
+	it("summary={false} 或 placement='bottom' 的紧凑触发器沿用原分支菜单，不启用摘要浮窗也不合并统计", async () => {
 		const first = stubGitFetch();
-		const view = renderSelector({ summary: false });
+		const view = renderSelector({ summary: false, diffStat: { insertions: 9, deletions: 2 } });
 		const trigger = await screen.findByTestId("composer-branch-btn");
 		expect(trigger.getAttribute("data-summary")).toBeNull();
+		expect(trigger.className).not.toContain("pw-branch-pill");
+		expect(trigger.querySelectorAll("svg")).toHaveLength(2);
+		expect(trigger.querySelector("[data-testid='composer-tray-diff']")).toBeNull();
 		fireEvent.click(trigger);
 		expect(await screen.findByTestId("composer-branch-menu")).toBeTruthy();
 		expect(screen.queryByTestId("branch-summary-popover")).toBeNull();
@@ -652,12 +655,63 @@ describe("BranchSelector 分支摘要浮窗", () => {
 
 		cleanup();
 		const second = stubGitFetch();
-		renderSelector({ placement: "bottom" });
+		renderSelector({ placement: "bottom", diffStat: { insertions: 9, deletions: 2 } });
 		const trigger2 = await screen.findByTestId("composer-branch-btn");
 		expect(trigger2.getAttribute("data-summary")).toBeNull();
+		expect(trigger2.className).not.toContain("pw-branch-pill");
+		expect(trigger2.querySelectorAll("svg")).toHaveLength(2);
+		expect(trigger2.querySelector("[data-testid='composer-tray-diff']")).toBeNull();
 		fireEvent.click(trigger2);
 		expect(await screen.findByTestId("composer-branch-menu")).toBeTruthy();
 		expect(second.calls.some((call) => call.url === DEFAULT_INFO_URL)).toBe(false);
+	});
+
+	it("紧凑摘要胶囊：单个按钮内按 分支图标 / 分支名 / 增删统计 排列，无下拉箭头，点统计数字也打开浮窗", async () => {
+		stubGitFetch();
+		renderSelector({ diffStat: { insertions: 8127, deletions: 1553 } });
+		const trigger = await screen.findByTestId("composer-branch-btn");
+		expect(trigger.tagName).toBe("BUTTON");
+		expect(trigger.className).toContain("pw-branch-pill");
+		expect(trigger.querySelectorAll("svg")).toHaveLength(1); // 仅 branch 图标，无 chevron
+		expect(trigger.querySelector(".pw-branch-pill-name")?.textContent).toBe("feat/kettu-refresh");
+
+		const stats = trigger.querySelector(".pw-branch-pill-diff") as HTMLElement;
+		expect(stats).toBeTruthy();
+		expect(stats.textContent).toBe("+8127−1553");
+		expect(stats.querySelector(".pw-tray-ins")?.textContent).toBe("+8127");
+		expect(stats.querySelector(".pw-tray-del")?.textContent).toBe("−1553");
+		expect(Array.from(trigger.children).map((el) => el.tagName.toLowerCase())).toEqual(["svg", "span", "span"]);
+
+		fireEvent.click(stats.querySelector(".pw-tray-ins")!);
+		await screen.findByTestId("branch-summary-popover");
+		await screen.findByText("更改 8");
+		expect(trigger.getAttribute("aria-expanded")).toBe("true");
+	});
+
+	it("摘要胶囊不伪造统计：0 / 缺失不显示，ahead 与仅文件改动数按真实数据展示", async () => {
+		stubGitFetch();
+		const view = renderSelector({ diffStat: { insertions: 0, deletions: 0, ahead: 0 } });
+		const cleanTrigger = await screen.findByTestId("composer-branch-btn");
+		expect(cleanTrigger.querySelector("[data-testid='composer-tray-diff']")).toBeNull();
+		expect(cleanTrigger.textContent).toBe("feat/kettu-refresh");
+		view.unmount();
+
+		cleanup();
+		stubGitFetch();
+		renderSelector({ diffStat: { insertions: 12, deletions: null, ahead: 2 } });
+		const aheadTrigger = await screen.findByTestId("composer-branch-btn");
+		const aheadStats = aheadTrigger.querySelector(".pw-branch-pill-diff") as HTMLElement;
+		expect(aheadStats.querySelector(".pw-tray-ins")?.textContent).toBe("+12");
+		expect(aheadStats.querySelector(".pw-tray-del")).toBeNull();
+		expect(aheadStats.querySelector(".pw-tray-ahead")?.textContent).toBe("↑2");
+		cleanup();
+
+		stubGitFetch();
+		renderSelector({ diffStat: { insertions: null, deletions: null, changedLabel: "3 处改动" } });
+		const changedTrigger = await screen.findByTestId("composer-branch-btn");
+		const changedStats = changedTrigger.querySelector(".pw-branch-pill-diff") as HTMLElement;
+		expect(changedStats.textContent).toBe("3 处改动");
+		expect(changedStats.querySelector(".pw-tray-changes")?.textContent).toBe("3 处改动");
 	});
 });
 

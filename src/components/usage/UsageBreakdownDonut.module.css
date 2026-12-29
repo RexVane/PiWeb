@@ -1,0 +1,471 @@
+/* 明细环形图与紧凑表格样式（仅 UsageBreakdownDonut 使用，共用基础卡片/头部/分段器来自 UsageWorkspaceView.module.css） */
+
+.card.card {
+	--bd-c1: #257de0;
+	--bd-c2: #f47230;
+	--bd-c3: #00b894;
+	--bd-c4: #7c5cff;
+	--bd-c5: #dca014;
+	--bd-other: #8b8b93;
+	--bd-track: rgba(0, 0, 0, 0.06);
+
+	container-type: inline-size;
+	container-name: breakdown-card;
+	overflow: hidden;
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .card.card {
+		--bd-c1: #338ced;
+		--bd-c2: #e76624;
+		--bd-c3: #00a888;
+		--bd-c4: #9579ff;
+		--bd-c5: #ebb328;
+		--bd-track: rgba(255, 255, 255, 0.08);
+	}
+}
+
+:global(html[data-ds-dark-theme]) .card.card,
+:global(body[data-ds-dark-theme]) .card.card {
+	--bd-c1: #338ced;
+	--bd-c2: #e76624;
+	--bd-c3: #00a888;
+	--bd-c4: #9579ff;
+	--bd-c5: #ebb328;
+	--bd-track: rgba(255, 255, 255, 0.08);
+}
+
+/* 展开时兜底上限，防止在未测量到收起高度时把左侧趋势图撑大 */
+.card.card[data-expanded="true"] {
+	max-height: 445px;
+}
+
+.head.head {
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 6px 8px;
+	min-height: 24px;
+	flex: none;
+}
+
+.segmented.segmented {
+	margin-left: auto;
+	max-width: 100%;
+}
+
+.segmented .segButton {
+	min-width: 0;
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+/* ── 紧凑环图 + 摘要 ─────────────────────────────── */
+
+.donutRow {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 2px 0;
+	flex: none;
+	min-width: 0;
+}
+
+.donutSvgWrap {
+	position: relative;
+	flex: none;
+	width: 116px;
+	height: 116px;
+}
+
+.donutSvg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.donutTrack {
+	fill: none;
+	stroke: var(--usage-track, var(--bd-track));
+}
+
+.donutSeg {
+	fill: none;
+	cursor: pointer;
+	transition: opacity 150ms ease, stroke-width 150ms ease;
+}
+
+.donutSeg[data-active="true"] {
+	stroke-width: 15;
+}
+
+.donutSeg[data-dim="true"] {
+	opacity: 0.24;
+}
+
+.donutCenter {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--dsw-label-primary);
+}
+
+.donutSummary {
+	text-wrap: balance;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.donutTotal {
+	font-size: 22px;
+	line-height: 28px;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	color: var(--dsw-label-primary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.donutSub {
+	font-size: 12px;
+	line-height: 17px;
+	color: var(--dsw-label-caption);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* ── 紧凑明细表 ─────────────────────────────── */
+
+.tableWrap {
+	--bd-col-tokens: 62px;
+	--bd-col-cost: 58px;
+	--bd-col-share: 40px;
+	--bd-col-gap: 8px;
+
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+.table {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+.tableHeadGroup {
+	flex: none;
+}
+
+.tableHeadGroup[data-scrollable="true"] {
+	padding-right: 4px;
+}
+
+.tableBody {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-width: 0;
+	min-height: 0;
+}
+
+.tableBody[data-scrollable="true"] {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: var(--dsw-border-l3) transparent;
+}
+
+.tableBody[data-scroll-bottom="true"] {
+	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%);
+}
+
+.tableBody[data-scrollable="true"]::-webkit-scrollbar {
+	width: 4px;
+}
+
+.tableBody[data-scrollable="true"]::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.tableBody[data-scrollable="true"]::-webkit-scrollbar-thumb {
+	background: var(--dsw-border-l3);
+	border-radius: 999px;
+}
+
+.grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--bd-col-tokens) var(--bd-col-cost) var(--bd-col-share);
+	column-gap: var(--bd-col-gap);
+	align-items: center;
+	min-width: 0;
+	font-size: 12.5px;
+}
+
+.gridType {
+	grid-template-columns: minmax(0, 1fr) var(--bd-col-tokens) var(--bd-col-share);
+}
+
+.tableHead {
+	padding: 3px 6px 6px;
+	border-bottom: 0.5px solid var(--dsw-border-l1);
+	color: var(--dsw-label-caption);
+	font-size: 11.5px;
+	line-height: 16px;
+}
+
+.colRight {
+	text-align: right;
+}
+
+.row {
+	position: relative;
+	flex: none;
+	height: 28px;
+	padding: 0 6px;
+	border-radius: 8px;
+	color: var(--dsw-label-primary);
+	cursor: default;
+	transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.row::after {
+	content: "";
+	position: absolute;
+	left: 6px;
+	right: 6px;
+	bottom: 0;
+	height: 0.5px;
+	background: var(--dsw-border-l1);
+	pointer-events: none;
+	transition: opacity 120ms ease;
+}
+
+.row:last-child::after,
+.row:hover::after,
+.row:focus-visible::after,
+.row[data-active="true"]::after {
+	opacity: 0;
+}
+
+.row:hover,
+.row[data-active="true"] {
+	background: var(--dsw-hover);
+}
+
+.row:focus-visible {
+	outline: none;
+	background: var(--dsw-hover);
+	box-shadow: inset 0 0 0 1.5px var(--dsw-accent-soft);
+}
+
+.row[data-dim="true"] {
+	opacity: 0.44;
+}
+
+.rowRest {
+	color: var(--dsw-label-secondary);
+}
+
+.nameCell {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+
+.dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 2.5px;
+	flex: none;
+	transition: transform 140ms ease;
+}
+
+.row:hover .dot,
+.row[data-active="true"] .dot {
+	transform: scale(1.15);
+}
+
+.name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: inherit;
+	line-height: 18px;
+}
+
+.num {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--dsw-label-primary);
+}
+
+.numMuted {
+	color: var(--dsw-label-caption);
+}
+
+.share {
+	min-width: 0;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--dsw-label-caption);
+}
+
+/* ── 展开 / 收起底栏 ─────────────────────────────── */
+
+.expandBar {
+	flex: none;
+	margin-top: 4px;
+	padding-top: 6px;
+	border-top: 0.5px solid var(--dsw-border-l1);
+}
+
+.expandButton {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	width: 100%;
+	height: 26px;
+	padding: 0 10px;
+	border: 0.5px solid var(--dsw-border-l1);
+	border-radius: 8px;
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	font-size: 12px;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.expandButton:hover {
+	background: var(--dsw-hover);
+	border-color: var(--dsw-border-l2, var(--dsw-border-l1));
+	color: var(--dsw-label-primary);
+}
+
+.expandButton:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--dsw-accent-soft);
+}
+
+.expandChevron {
+	flex: none;
+	transition: transform 180ms ease;
+}
+
+.expandChevron[data-expanded="true"] {
+	transform: rotate(180deg);
+}
+
+/* ── 窄列自适应（缩到 300px 仍清晰可读） ─────────────────── */
+
+@container breakdown-card (max-width: 350px) {
+	.tableWrap {
+		--bd-col-tokens: 52px;
+		--bd-col-cost: 50px;
+		--bd-col-share: 36px;
+		--bd-col-gap: 6px;
+	}
+}
+
+@container breakdown-card (max-width: 320px) {
+	.donutRow {
+		gap: 10px;
+	}
+	.donutSvgWrap {
+		width: 110px;
+		height: 110px;
+	}
+	.donutTotal {
+		font-size: 20px;
+		line-height: 26px;
+	}
+	.segmented .segButton {
+		padding: 0 7px;
+		font-size: 11.5px;
+	}
+}
+
+/* ── 减弱运动 ─────────────────────────────── */
+
+/* 桌面双列时高度由用量页分配，展开列表和调整窗口都不能改变相邻趋势图的高度。 */
+@container usage (min-width: 821px) {
+	.card.card[data-expanded="true"] {
+		height: auto !important;
+		max-height: none !important;
+	}
+	.body { gap: clamp(4px, 1.35cqh - 5px, 10px); }
+	.donutRow { padding: 0; gap: 12px; }
+	.donutSvgWrap { width: clamp(62px, 14cqh - 36px, 116px); height: auto; aspect-ratio: 1; }
+	.donutSummary { gap: 0; }
+	.donutTotal { font-size: clamp(18px, 2.35cqh, 22px); line-height: 1.2; }
+	.tableBody { overflow: hidden auto; scrollbar-width: thin; }
+	.tableHead { padding-block: 2px 4px; }
+	.row { height: clamp(23px, 2.85cqh, 28px); }
+	.expandBar { padding-top: 2px; margin-top: 2px; }
+}
+
+/* 短屏桌面（如 1280×720）进一步收紧环图与行高，保证未折叠的 5 项明细完整可读。 */
+@container usage (min-width: 821px) and (max-height: 810px) {
+	.head.head { gap: 4px 8px; min-height: 20px; }
+	.body { gap: 3px; }
+	.donutRow { gap: 10px; }
+	.donutSvgWrap { width: clamp(46px, 15cqh - 56px, 66px); }
+	.donutCenter { font-size: 11.5px; }
+	.donutTotal { font-size: clamp(16px, 2.2cqh, 19px); line-height: 1.15; }
+	.donutSub { font-size: 11px; line-height: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.tableHead { padding-block: 1px 3px; font-size: 11px; line-height: 14px; }
+	.row { height: clamp(20px, 2.9cqh, 23px); font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.donutSeg,
+	.row,
+	.row::after,
+	.dot,
+	.expandButton,
+	.expandChevron {
+		transition: none;
+	}
+
+	.row:hover .dot,
+	.row[data-active="true"] .dot {
+		transform: none;
+	}
+}

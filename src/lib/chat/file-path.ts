@@ -106,9 +106,10 @@ export function resolveMarkdownDocumentPath(documentPath: string, href: string):
 }
 
 /** Local preview images use the same authenticated workspace/discovered-source boundary as files. */
-export function markdownDocumentImageUrl(cwd: string, documentPath: string, href: string, sourcePath?: string): string {
+export function markdownDocumentImageUrl(cwd: string, documentPath: string, href: string, sourcePath?: string, tree?: string): string {
 	if (relativeMarkdownPath(href, true) === null) return href;
 	const query = new URLSearchParams({ image: "1", cwd, path: resolveMarkdownDocumentPath(documentPath, href) });
 	if (sourcePath) query.set("sourcePath", sourcePath);
+	if (tree) query.set("tree", tree);
 	return `/api/files?${query}`;
 }

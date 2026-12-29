@@ -12,9 +12,12 @@ import { htmlLangOf, type Lang } from "@/lib/lang";
  * 搜索模式（输入框替身标题行，空查询=工作区平铺，输入=会话平铺），
  * 滑杆菜单（分组方式：按工作区/单列表；排序方式：手动排序/最近更新）。
  */
+import { ExpandableRows } from "./ExpandableRows";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnchoredRowMenu, MenuItem } from "@/components/RowMenu";
+import { BrandPi } from "@/components/PiMark";
+import styles from "./SessionSidebar.module.css";
 import {
 	IconArchiveOutline20,
 	IconBranchOutline16,
@@ -51,6 +54,7 @@ import { useI18n } from "@/i18n";
 import { useShellKettuT } from "@/i18n-shell-kettu";
 import type { SessionListItem } from "@/hooks/usePiWeb";
 import { useDialog } from "@/hooks/useDialog";
+import { RenameDialog, SessionDeleteDialog, type RenameTarget } from "./SessionDialogs";
 import { notifySessionsChanged } from "@/lib/session-change-events";
 import type {
 	WorkspaceFolderChangeCheck,
@@ -246,7 +250,6 @@ function SessionSidebarImpl({
 	const sessionMenuAnchorRef = useRef<HTMLElement | null>(null);
 	const closeRowMenu = useCallback(() => setRowMenu(null), []);
 	const closeSessionMenu = useCallback(() => setSessionMenu(null), []);
-	const deleteSessionDialogRef = useRef<HTMLDivElement>(null);
 	const deleteWorkspaceDialogRef = useRef<HTMLDivElement>(null);
 
 	// 自定义弹窗状态（重命名与删除工作区）
@@ -256,8 +259,6 @@ function SessionSidebarImpl({
 	const [deleteWorkspaceError, setDeleteWorkspaceError] = useState<string | null>(null);
 	const [mounted, setMounted] = useState(false);
 	const [deleteSessionTarget, setDeleteSessionTarget] = useState<{ path: string; name: string } | null>(null);
-	const [deleteSessionPending, setDeleteSessionPending] = useState(false);
-	const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
 	const [archivePending, setArchivePending] = useState(false);
 	const [archiveError, setArchiveError] = useState<string | null>(null);
 	const archiveInFlight = useRef(false);
@@ -334,9 +335,6 @@ function SessionSidebarImpl({
 	const closeRename = useCallback(() => {
 		setRenameTarget(null);
 	}, []);
-	useDialog({ open: mounted && deleteSessionTarget !== null, onClose: () => {
-		if (!deleteSessionPending) setDeleteSessionTarget(null);
-	}, ref: deleteSessionDialogRef });
 	useDialog({ open: mounted && deleteWorkspaceTarget !== null, onClose: () => {
 		if (!deleteWorkspacePending) setDeleteWorkspaceTarget(null);
 	}, ref: deleteWorkspaceDialogRef });
@@ -353,21 +351,6 @@ function SessionSidebarImpl({
 			setDeleteWorkspaceError(error instanceof Error ? error.message : String(error));
 		} finally {
 			setDeleteWorkspacePending(false);
-		}
-	};
-
-	const handleConfirmDeleteSession = async () => {
-		if (!deleteSessionTarget || deleteSessionPending) return;
-		const targetPath = deleteSessionTarget.path;
-		setDeleteSessionPending(true);
-		setDeleteSessionError(null);
-		try {
-			await onDelete?.(targetPath);
-			setDeleteSessionTarget(null);
-		} catch (error) {
-			setDeleteSessionError(error instanceof Error ? error.message : String(error));
-		} finally {
-			setDeleteSessionPending(false);
 		}
 	};
 
@@ -812,7 +795,6 @@ function SessionSidebarImpl({
 							onClick={(e) => {
 								e.stopPropagation();
 								setSessionMenu(null);
-								setDeleteSessionError(null);
 								setDeleteSessionTarget({
 									path: s.path,
 									name: s.name || s.firstMessage || "(untitled)",
@@ -829,6 +811,7 @@ function SessionSidebarImpl({
 		const isUngrouped = g.cwd === "__ungrouped__";
 		const isMissing = !isUngrouped && missingSet.has(normPath(g.cwd));
 		const open = openSet.has(g.cwd);
+		const sessionsId = `workspace-sessions-${encodeURIComponent(g.cwd)}`;
 		const isCurrent = !isUngrouped && !!currentCwd && normPath(g.cwd) === normPath(currentCwd);
 		// 草稿新会话属于哪个分组：路径匹配的工作区，否则归未分组
 		const draftInThisGroup = draftCwd
@@ -867,22 +850,25 @@ function SessionSidebarImpl({
 					}}
 				>
 					<button
+						type="button"
 						className="flex min-w-0 flex-1 items-center gap-2 text-left"
 						style={isMissing ? { opacity: 0.42, color: "var(--dsw-label-caption)" } : undefined}
 						onClick={() => toggleOpen(g.cwd)}
+						aria-expanded={open}
+						aria-controls={sessionsId}
 						title={isMissing ? `${displayName} · ${t.workspaceMissing} (${g.cwd})` : displayName}
 					>
 						<span
 							className="isx-menu-icon"
 							style={{
-								color: isMissing ? "var(--dsw-label-caption)" : isCurrent ? "var(--dsw-accent)" : "var(--dsw-label-tertiary)",
+								color: isMissing ? "var(--dsw-label-caption)" : isCurrent ? "var(--dsw-accent)" : "var(--dsw-label-secondary)",
 								display: "inline-flex",
 								flex: "none",
 							}}
 						>
 							{isUngrouped
-								? <IconFolderDashed16 size={15} />
-								: open ? <IconFolderOpenOutline16 size={15} /> : <IconFolderClose16 size={15} />}
+								? <IconFolderDashed16 size={20} />
+								: open ? <IconFolderOpenOutline16 size={20} /> : <IconFolderClose16 size={20} />}
 						</span>
 						<span
 							className="isx-menu-shift truncate"
@@ -899,18 +885,19 @@ function SessionSidebarImpl({
 						{!isUngrouped && (
 							<button
 								type="button"
-								className="icon-btn"
+								className={`icon-btn ${styles.chevronButton}`}
 								style={{ width: 22, height: 22 }}
 								title={open ? shellT.projectCollapse : shellT.projectExpand}
 								aria-label={open ? shellT.projectCollapse : shellT.projectExpand}
 								aria-expanded={open}
+								aria-controls={sessionsId}
 								data-testid="workspace-chevron"
 								onClick={(e) => {
 									e.stopPropagation();
 									toggleOpen(g.cwd);
 								}}
 							>
-								<span style={{ display: "inline-flex", transform: open ? "rotate(90deg)" : "none", transition: "transform 180ms var(--isx-ease)" }}>
+								<span className={styles.chevron} aria-hidden="true">
 									<IconChevronRightOutline12 size={12} />
 								</span>
 							</button>
@@ -1018,39 +1005,43 @@ function SessionSidebarImpl({
 						/>
 					</AnchoredRowMenu>
 				)}
-				{open && (
-					<>
-						{/* dsh 草稿新会话：显示在所属工作区分组内，发送第一条消息才真正创建，切走即消失 */}
-						{draftInThisGroup && (
-							<div
-								className="flex items-center rounded-lg"
-								style={{
-									background: "var(--dsw-active)",
-									paddingLeft: 38,
-									paddingRight: 8,
-									paddingTop: 6,
-									paddingBottom: 6,
-									marginTop: 2,
-									marginBottom: 2,
-								}}
-							>
-								<IconNewChatOutline16 size={14} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
-								<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-accent)" }}>
-									{t.newChat}
-								</span>
-							</div>
-						)}
-						{g.sessions.map((s) => sessionRow(s, true))}
-					</>
-				)}
+				<ExpandableRows
+					id={sessionsId}
+					open={open}
+					renderContent={() => (
+						<>
+							{/* dsh 草稿新会话：显示在所属工作区分组内，发送第一条消息才真正创建，切走即消失 */}
+							{draftInThisGroup && (
+								<div
+									className="flex items-center rounded-lg"
+									style={{
+										background: "var(--dsw-active)",
+										paddingLeft: 38,
+										paddingRight: 8,
+										paddingTop: 6,
+										paddingBottom: 6,
+										marginTop: 2,
+										marginBottom: 2,
+									}}
+								>
+									<IconNewChatOutline16 size={14} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
+									<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-accent)" }}>
+										{t.newChat}
+									</span>
+								</div>
+							)}
+							{g.sessions.map((s) => sessionRow(s, true))}
+						</>
+					)}
+				/>
 			</div>
 		);
 	};
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{/* 顶部工具条：只保留抽屉开合图标（去掉品牌字标） */}
-			<div className="flex items-center gap-1" style={{ height: 42, padding: "10px 12px 6px 14px" }}>
+			{/* 顶部工具条：抽屉开合图标 + PiWeb 品牌 */}
+			<div className={styles.header}>
 				<button
 					type="button"
 					className="icon-btn"
@@ -1062,7 +1053,9 @@ function SessionSidebarImpl({
 				>
 					<IconSidebarSplit16 size={16} />
 				</button>
-				<div className="flex-1" />
+				<div className={styles.brand} data-testid="sidebar-brand">
+					<BrandPi />
+				</div>
 			</div>
 
 			{/* 新会话（Iconsax .button-gradient 光晕胶囊） */}
@@ -1225,7 +1218,7 @@ function SessionSidebarImpl({
 								title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
 							>
 								<span className="isx-menu-icon" style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-									{isUngrouped ? <IconFolderDashed16 size={15} /> : <IconFolderClose16 size={15} />}
+									{isUngrouped ? <IconFolderDashed16 size={20} /> : <IconFolderClose16 size={20} />}
 								</span>
 								<span className="isx-menu-shift truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
 									{label}
@@ -1283,7 +1276,7 @@ function SessionSidebarImpl({
 										title={isUngrouped ? label : isMissing ? `${label} · ${t.workspaceMissing} (${g.cwd})` : g.cwd}
 									>
 										<span style={{ color: isMissing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)", display: "inline-flex" }}>
-											{isUngrouped ? <IconFolderDashed16 size={15} /> : <IconFolderClose16 size={15} />}
+											{isUngrouped ? <IconFolderDashed16 size={20} /> : <IconFolderClose16 size={20} />}
 										</span>
 										<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)" }}>
 											{label}
@@ -1329,63 +1322,13 @@ function SessionSidebarImpl({
 			)}
 
 			{/* 删除会话确认弹窗：文件直接进入运行 PiWeb 的电脑的系统回收站 */}
-			{mounted && deleteSessionTarget && createPortal(
-				<div
-					className="modal-mask fixed inset-0 z-[9999] flex items-center justify-center p-4 animate-in fade-in duration-150"
-					onClick={() => !deleteSessionPending && setDeleteSessionTarget(null)}
-				>
-					<div
-						ref={deleteSessionDialogRef}
-						className="glass-modal relative w-full max-w-[420px] p-6"
-						style={{ boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
-						onClick={(e) => e.stopPropagation()}
-						role="dialog"
-						aria-modal="true"
-						aria-labelledby="delete-session-dialog-title"
-					>
-						<button
-							type="button"
-							onClick={() => setDeleteSessionTarget(null)}
-							disabled={deleteSessionPending}
-							className="icon-btn absolute right-5 top-5"
-							style={{ width: 28, height: 28 }}
-							aria-label={t.close}
-						>
-							<IconCloseOutline14 size={16} />
-						</button>
-						<h3 id="delete-session-dialog-title" className="pr-8 text-lg font-medium" style={{ color: "var(--dsw-label-primary)" }}>
-							{t.deleteSession}
-						</h3>
-						<p className="mt-3 text-[14.5px] leading-relaxed break-words" style={{ color: "var(--dsw-label-secondary)" }}>
-							{t.deleteSessionConfirm.replace("{name}", deleteSessionTarget.name)}
-						</p>
-						{deleteSessionPending && (
-							<p className="mt-4 text-sm" style={{ color: "var(--dsw-label-caption)" }} role="status">{t.deleteSessionPending}</p>
-						)}
-						{deleteSessionError && (
-							<p className="mt-4 text-sm" style={{ color: "var(--dsw-danger)" }} role="alert">{deleteSessionError}</p>
-						)}
-						<div className="mt-6 flex items-center justify-end gap-2.5">
-							<button
-								type="button"
-								onClick={() => setDeleteSessionTarget(null)}
-								disabled={deleteSessionPending}
-								className="btn-outline"
-							>
-								{t.cancel}
-							</button>
-							<button
-								type="button"
-								onClick={() => void handleConfirmDeleteSession()}
-								disabled={deleteSessionPending}
-								className="pw-btn-danger"
-							>
-								{t.deleteSession}
-							</button>
-						</div>
-					</div>
-				</div>,
-				document.body
+			{mounted && deleteSessionTarget && onDelete && (
+				<SessionDeleteDialog
+					key={deleteSessionTarget.path}
+					target={deleteSessionTarget}
+					onClose={() => setDeleteSessionTarget(null)}
+					onDelete={onDelete}
+				/>
 			)}
 
 			{/* 删除工作区确认弹窗（通过 createPortal 挂载到 document.body 确保浏览器正居中） */}
@@ -1517,171 +1460,6 @@ function SessionSidebarImpl({
  * （会话列表、回调）在此期间全部不变，几百行会话树的 reconciliation 是纯浪费。
  */
 export const SessionSidebar = memo(SessionSidebarImpl);
-
-type RenameTarget = { type: "session"; path: string; name: string } | { type: "workspace"; cwd: string; name: string };
-
-/** 重命名弹窗：输入状态留在子组件内部，打字不触发整棵侧栏重渲染 */
-function RenameDialog({
-	target,
-	addedWorkspaces,
-	getWorkspaceName,
-	onRename,
-	onRenameWorkspace,
-	onClose,
-}: {
-	target: RenameTarget;
-	addedWorkspaces: string[];
-	getWorkspaceName?: (cwd: string) => string;
-	onRename: (path: string, newName: string) => Promise<void>;
-	onRenameWorkspace?: (cwd: string, newName: string) => Promise<void>;
-	onClose: () => void;
-}) {
-	const { t } = useI18n();
-	const [value, setValue] = useState(target.name);
-	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const inputRef = useRef<HTMLInputElement>(null);
-	const dialogRef = useRef<HTMLDivElement>(null);
-	const composingRef = useRef(false);
-
-	const workspaceConflict = target.type === "workspace"
-		&& value.trim().length > 0
-		&& addedWorkspaces.some((cwd) => (
-			normPath(cwd) !== normPath(target.cwd)
-			&& (getWorkspaceName ? getWorkspaceName(cwd) : basename(cwd)) === value.trim()
-		));
-
-	useEffect(() => {
-		const timer = setTimeout(() => {
-			inputRef.current?.focus();
-			inputRef.current?.select();
-		}, 30);
-		return () => clearTimeout(timer);
-	}, []);
-
-	const close = () => {
-		if (pending) return;
-		onClose();
-	};
-	useDialog({ open: true, onClose: close, ref: dialogRef });
-
-	const confirm = async () => {
-		if (pending) return;
-		const val = value.trim();
-		if (!val || (target.type === "workspace" && (val === target.name || workspaceConflict))) {
-			if (workspaceConflict) {
-				setError(t.workspaceNameConflict.replace("{name}", val));
-			}
-			return;
-		}
-		setPending(true);
-		setError(null);
-		try {
-			if (target.type === "session") {
-				await onRename(target.path, val);
-			} else {
-				await onRenameWorkspace?.(target.cwd, val);
-			}
-			onClose();
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setPending(false);
-		}
-	};
-
-	return createPortal(
-		<div
-			className="modal-mask fixed inset-0 z-[9999] flex items-center justify-center p-4 animate-in fade-in duration-150"
-			onClick={close}
-		>
-			<div
-				ref={dialogRef}
-				className="glass-modal relative w-full max-w-[420px] p-6"
-				style={{ boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
-				onClick={(e) => e.stopPropagation()}
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="rename-dialog-title"
-			>
-				{/* 关闭按钮 */}
-				<button
-					type="button"
-					onClick={close}
-					disabled={pending}
-					className="icon-btn absolute right-5 top-5"
-					style={{ width: 28, height: 28 }}
-					aria-label={t.close}
-				>
-					<IconCloseOutline14 size={16} />
-				</button>
-
-				{/* 标题 */}
-				<h3 id="rename-dialog-title" className="pr-8 text-lg font-medium" style={{ color: "var(--dsw-label-primary)" }}>
-					{target.type === "session"
-						? (t.renameSession || "重命名会话")
-						: (t.renameWorkspace || "重命名工作区")}
-				</h3>
-
-				{/* 输入框 */}
-				<div className="mt-5 mb-6">
-					<input
-						ref={inputRef}
-						type="text"
-						value={value}
-						disabled={pending}
-						onChange={(e) => {
-							setValue(e.target.value);
-							setError(null);
-						}}
-						onKeyDown={(e) => {
-							if (composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-								e.stopPropagation();
-								return;
-							}
-							if (e.key === "Enter") {
-								e.preventDefault();
-								void confirm();
-							}
-						}}
-						onCompositionStart={() => { composingRef.current = true; }}
-						onCompositionEnd={() => { composingRef.current = false; }}
-						className="pw-modal-input w-full rounded-full px-4 py-2.5 text-[14.5px] outline-none transition"
-						style={{
-							background: "var(--dsw-bg-elevated)",
-							border: "1px solid var(--dsw-border-l2)",
-							color: "var(--dsw-label-primary)",
-						}}
-					/>
-				</div>
-				{error && (
-					<p className="-mt-3 mb-5 text-sm" style={{ color: "var(--dsw-danger)" }} role="alert">{error}</p>
-				)}
-
-				{/* 按钮区 */}
-				<div className="flex items-center justify-end gap-2.5">
-					<button
-						type="button"
-						onClick={close}
-						disabled={pending}
-						className="btn-outline"
-					>
-						{t.cancel}
-					</button>
-					<button
-						type="button"
-						onClick={() => void confirm()}
-						disabled={pending || !value.trim() || (target.type === "workspace" && (value.trim() === target.name || workspaceConflict))}
-						className="btn-primary-white"
-					>
-						{t.rename}
-					</button>
-				</div>
-			</div>
-		</div>,
-		document.body
-	);
-}
 
 function MenuCheck({ label, checked, onClick }: { label: string; checked: boolean; onClick: () => void }) {
 	return (

@@ -234,7 +234,20 @@ afterEach(() => {
 });
 
 describe("drawer home (tool cards)", () => {
-	it("opens on home with only the three tool cards (terminal, git, import) and never mounts or starts the terminal", () => {
+	it("opens one artifacts tab from the home card or shortcut without starting a terminal", async () => {
+		renderHarness({ initial: "home" });
+		const open = screen.getByTestId("drawer-home-card-artifacts");
+		expect(open.getAttribute("aria-keyshortcuts")).toBe("A");
+		fireEvent.click(open);
+		expect(await screen.findByTestId("drawer-tab-artifacts")).toBeTruthy();
+		expect(screen.getByTestId("artifacts-scope-session")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("drawer-tab-close-artifacts"));
+		fireEvent.keyDown(document, { key: "a" });
+		expect(screen.getAllByTestId("drawer-tab-artifacts")).toHaveLength(1);
+		expect(screen.queryByTestId("terminal-body")).toBeNull();
+	});
+
+	it("opens on home with only the four tool cards (terminal, git, artifacts, import) and never mounts or starts the terminal", () => {
 		const onClose = vi.fn();
 		renderHarness({ initial: "home", onClose });
 
@@ -245,12 +258,13 @@ describe("drawer home (tool cards)", () => {
 		expect(terminalCard.tagName).toBe("BUTTON");
 		expect(gitCard.tagName).toBe("BUTTON");
 		expect(importCard.tagName).toBe("BUTTON");
-		// 首屏卡片顺序严格为 终端、Git、导入会话
+		// 首屏卡片顺序为终端、Git、产物、导入会话
 		expect(terminalCard.compareDocumentPosition(gitCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(gitCard.compareDocumentPosition(importCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(Array.from(screen.getByTestId("drawer-home").querySelectorAll('[data-testid^="drawer-home-card-"]')).map((el) => el.getAttribute("data-testid"))).toEqual([
 			"drawer-home-card-terminal",
 			"drawer-home-card-git",
+			"drawer-home-card-artifacts",
 			"drawer-home-card-import",
 		]);
 		expect(terminalCard.getAttribute("aria-keyshortcuts")).toBe("T");
@@ -747,6 +761,36 @@ describe("panel state preservation and hidden isolation", () => {
 });
 
 describe("terminal tab metadata", () => {
+	it("counts scoped terminals once, marks the active tab and jumps directly to a chosen tool or terminal", () => {
+		terminalMock.state.byScope[SCOPE_KEY] = [
+			makeTerminal({ id: "t1", title: "service" }),
+			makeTerminal({ id: "t2", title: "service" }),
+			makeTerminal({ id: "t3", title: "build" }),
+		];
+		terminalMock.state.activeIdByScope[SCOPE_KEY] = "t3";
+		terminalMock.state.byScope["/s/other.jsonl"] = [makeTerminal({ id: "other", title: "other session" })];
+		const onOpenTerminal = vi.fn();
+		const onToggleMaximize = vi.fn();
+		const { setSection } = renderHarness({ initial: "git", extraProps: { onOpenTerminal, onToggleMaximize } });
+		setSection("terminal");
+		const trigger = screen.getByTestId("drawer-tabs-menu");
+		expect(trigger.textContent).toBe("4");
+		fireEvent.click(trigger);
+		const menu = screen.getByRole("menu");
+		expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(4);
+		expect(within(menu).queryByText("other session")).toBeNull();
+		expect(within(menu).getByRole("menuitemradio", { checked: true }).textContent).toBe("build");
+		fireEvent.click(within(menu).getByText("Git"));
+		expect(sectionAttr()).toBe("git");
+		fireEvent.click(trigger);
+		fireEvent.click(within(screen.getByRole("menu")).getByText("service · 2"));
+		expect(onOpenTerminal).toHaveBeenCalledExactlyOnceWith("t2");
+		fireEvent.click(screen.getByTestId("drawer-maximize"));
+		expect(onToggleMaximize).toHaveBeenCalledOnce();
+		fireEvent.click(screen.getByTestId("drawer-tab-close-terminal"));
+		expect(trigger.textContent).toBe("1");
+	});
+
 	it("labels the terminal tab with the real terminal title and shows a green dot only while a terminal is running", () => {
 		terminalMock.state.byScope[SCOPE_KEY] = [makeTerminal({ id: "t1", title: "dev server", state: "running" })];
 		terminalMock.state.activeIdByScope[SCOPE_KEY] = "t1";

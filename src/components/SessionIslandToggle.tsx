@@ -176,6 +176,7 @@ export const SessionIslandToggle = forwardRef<HTMLButtonElement, SessionIslandTo
 			ref={ref}
 			type="button"
 			className={css.trigger}
+			id="piweb-board-toggle"
 			style={{ background: open ? "var(--dsw-active)" : undefined }}
 			title={tooltip}
 			aria-label={ariaLabel}

@@ -71,6 +71,10 @@ const zh = {
 	archiveProjectSuccess: "已归档项目「{name}」。",
 	archiveProjectFailed: "归档项目失败",
 	projectActionsMenu: "项目操作",
+	sessionActions: "会话操作",
+	copySessionPath: "复制会话路径",
+	sessionPathCopied: "已复制会话路径",
+	leaveSession: "离开会话",
 	pickFolderTitle: "打开项目",
 	changeFolderPickFailed: "没有选择文件夹或无法打开选择器。",
 } as const;
@@ -139,6 +143,10 @@ const en: ShellKettuText = {
 	archiveProjectSuccess: "Archived project “{name}”.",
 	archiveProjectFailed: "Failed to archive project",
 	projectActionsMenu: "Project actions",
+	sessionActions: "Session actions",
+	copySessionPath: "Copy session path",
+	sessionPathCopied: "Session path copied",
+	leaveSession: "Leave session",
 	pickFolderTitle: "Open project",
 	changeFolderPickFailed: "No folder was selected or the picker could not open.",
 };
@@ -198,6 +206,10 @@ const zhHant: Partial<ShellKettuText> = {
 	confirmArchiveProject: "封存項目",
 	archiveProjectPending: "正在封存項目…",
 	projectActionsMenu: "項目操作",
+	sessionActions: "工作階段操作",
+	copySessionPath: "複製工作階段路徑",
+	sessionPathCopied: "已複製工作階段路徑",
+	leaveSession: "離開工作階段",
 	pickFolderTitle: "開啟項目",
 };
 
@@ -228,6 +240,10 @@ const ja: Partial<ShellKettuText> = {
 	pickOtherFolder: "別のフォルダを選択",
 	confirmArchiveProject: "プロジェクトをアーカイブ",
 	projectActionsMenu: "プロジェクト操作",
+	sessionActions: "セッション操作",
+	copySessionPath: "セッションのパスをコピー",
+	sessionPathCopied: "セッションのパスをコピーしました",
+	leaveSession: "セッションを離れる",
 	pickFolderTitle: "プロジェクトを開く",
 };
 
@@ -258,6 +274,10 @@ const ru: Partial<ShellKettuText> = {
 	pickOtherFolder: "Выбрать другую папку",
 	confirmArchiveProject: "Архивировать проект",
 	projectActionsMenu: "Действия с проектом",
+	sessionActions: "Действия с сессией",
+	copySessionPath: "Копировать путь к сессии",
+	sessionPathCopied: "Путь к сессии скопирован",
+	leaveSession: "Выйти из сессии",
 	pickFolderTitle: "Открыть проект",
 };
 

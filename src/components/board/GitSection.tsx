@@ -1,14 +1,16 @@
 "use client";
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { IconBranchOutline16 } from "@/components/icons";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { IconBranchOutline16, IconRefreshOutline14 } from "@/components/icons";
+import { IconPRGit16 } from "@/components/icons-kettu";
 import { useI18n } from "@/i18n";
 import { useBoardT } from "@/i18n-board";
 import type { BoardGitSummary, BoardPanelProps } from "@/lib/contracts/kettu-refresh";
 import { diffModeForGitFile, runBoardGitAction } from "@/lib/kettu-board-client";
 import type { OverviewGitFile } from "@/lib/overview-data";
+import { deriveGitCardEligibility, type BoardGitPaneTab, type ExtendedGitInfo } from "./board-helpers";
+import { IconArrowDown14, IconArrowUp14, IconDiffFile14, IconHistoryClock14 } from "./BoardIcons";
 import { BoardSection, type BoardSectionShellProps } from "./BoardSection";
-import { StatusRow } from "./StatusRow";
 import css from "./BoardPanel.module.css";
 
 export interface GitSectionProps {
@@ -16,9 +18,12 @@ export interface GitSectionProps {
 	cwd: string;
 	hasWorkspace: boolean;
 	git: BoardGitSummary;
+	gitInfo: ExtendedGitInfo | null;
+	boardGithubRepo?: string | null;
 	gitFiles: OverviewGitFile[];
 	loading: boolean;
 	error: string;
+	onManualRefresh: () => void;
 	onRefresh: () => void;
 	onOpenGitDiff?: BoardPanelProps["onOpenGitDiff"];
 	onOpenDrawerSection?: BoardPanelProps["onOpenDrawerSection"];
@@ -31,17 +36,24 @@ interface GitActionNote {
 }
 
 /**
- * Git 分区：分支行（点击打开项目面板）+ 改动统计 + Diff / 更新 / 推送快捷药丸按钮。
- * pull / push 只在用户主动点击时发起请求，带 busy 防重复与行内结果提示。
+ * 卡片 2 — Git 卡片（展开态约 201px）：
+ * - 左上 `Git ⌄`，右上刷新按钮 + 「提交记录」图标文字链接（点开 history）；
+ * - 中段：小绿底分支图标 + 等宽加粗分支名 + 真实工作区标签（非 detached 时显示「主工作区」），
+ *   第二行灰色「工作区干净」或未提交增删统计，远端信息收敛到 title 提示，零值不展示；
+ * - 下半部分 2×2 满宽按钮（高度 35px，间距 8px）：更新 / 推送（或发布分支）、创建 PR / Diff。
+ *   只读展示态绝不自动发写操作；启用态细边描边，禁用态低对比实底。
  */
 export const GitSection = memo(function GitSection({
 	shell,
 	cwd,
 	hasWorkspace,
 	git,
+	gitInfo,
+	boardGithubRepo,
 	gitFiles,
 	loading,
 	error,
+	onManualRefresh,
 	onRefresh,
 	onOpenGitDiff,
 	onOpenDrawerSection,
@@ -97,33 +109,117 @@ export const GitSection = memo(function GitSection({
 	const firstChange = gitFiles[0];
 	const conflicts = gitFiles.filter((file) => file.kind === "conflict").length;
 	const branchName = git.branch ?? (git.detached ? t("detachedHead") : "—");
-	const showAheadBehind = Boolean(git.upstream) || git.ahead > 0 || git.behind > 0;
+	const hasAheadBehind = git.ahead > 0 || git.behind > 0;
 
 	const canOpenGitPanel = Boolean(onOpenGitPane || onOpenDrawerSection);
-	const openGitPanel = useCallback(() => {
-		if (onOpenGitPane) onOpenGitPane();
-		else onOpenDrawerSection?.("project");
-	}, [onOpenDrawerSection, onOpenGitPane]);
+	const openGitPaneTab = useCallback(
+		(tab: BoardGitPaneTab) => {
+			if (onOpenGitPane) onOpenGitPane(tab);
+			else onOpenDrawerSection?.("project");
+		},
+		[onOpenDrawerSection, onOpenGitPane],
+	);
 
 	const openDiff = useCallback(() => {
-		if (!firstChange || !onOpenGitDiff) return;
-		const mode = diffModeForGitFile(firstChange);
-		onOpenGitDiff({
-			path: firstChange.path,
-			...(firstChange.from ? { from: firstChange.from } : {}),
-			mode,
-			label: mode === "staged" ? baseT.gitStagedDiff : mode === "untracked" ? baseT.gitUntracked : baseT.gitWorktreeDiff,
-		});
-	}, [baseT.gitStagedDiff, baseT.gitUntracked, baseT.gitWorktreeDiff, firstChange, onOpenGitDiff]);
+		if (firstChange && onOpenGitDiff) {
+			const mode = diffModeForGitFile(firstChange);
+			onOpenGitDiff({
+				path: firstChange.path,
+				...(firstChange.from ? { from: firstChange.from } : {}),
+				mode,
+				label: mode === "staged" ? baseT.gitStagedDiff : mode === "untracked" ? baseT.gitUntracked : baseT.gitWorktreeDiff,
+			});
+			return;
+		}
+		if (canOpenGitPanel) openGitPaneTab("changes");
+	}, [baseT.gitStagedDiff, baseT.gitUntracked, baseT.gitWorktreeDiff, canOpenGitPanel, firstChange, onOpenGitDiff, openGitPaneTab]);
+
+	const eligibility = useMemo(
+		() => deriveGitCardEligibility({ git, gitInfo, boardGithubRepo }),
+		[git, gitInfo, boardGithubRepo],
+	);
+
+	const remoteParts: string[] = [];
+	if (git.upstream) remoteParts.push(git.upstream);
+	else remoteParts.push(t("noUpstream"));
+	if (git.ahead > 0) remoteParts.push(`↑${git.ahead}`);
+	if (git.behind > 0) remoteParts.push(`↓${git.behind}`);
+	const remoteTitle = remoteParts.join(" · ");
 
 	const rollup = !hasWorkspace || !git.isRepo
 		? t("rollupGitNoRepo")
 		: git.changesCount > 0
 			? t("rollupGitChanges", { n: git.changesCount })
 			: t("rollupGitClean");
-	const rollupDot = !hasWorkspace || !git.isRepo ? null : git.changesCount > 0 ? "live" : "green";
-
+	const rollupDot = !hasWorkspace || !git.isRepo ? "muted" : git.changesCount > 0 ? "live" : "green";
 	const errorText = error || git.statusError || "";
+
+	const headerAction = hasWorkspace ? (
+		<>
+			<button
+				type="button"
+				className={css.headerIconBtn}
+				title={t("refresh")}
+				aria-label={t("refresh")}
+				data-testid="board-refresh"
+				onClick={onManualRefresh}
+			>
+				<IconRefreshOutline14 size={13} className={loading ? "piweb-spin" : undefined} aria-hidden="true" />
+			</button>
+			{git.isRepo && canOpenGitPanel && (
+				<button
+					type="button"
+					className={css.headerLinkBtn}
+					title={t("historyAction")}
+					aria-label={t("historyAction")}
+					data-testid="board-git-history"
+					onClick={() => openGitPaneTab("history")}
+				>
+					<IconHistoryClock14 size={13} aria-hidden="true" />
+					<span>{t("historyAction")}</span>
+				</button>
+			)}
+		</>
+	) : undefined;
+
+	const pullDisabled = busy !== null || !eligibility.canPull;
+	const pullTitle = eligibility.canPull
+		? git.behind > 0
+			? `${t("pullAction")} · ↓${git.behind} (${git.upstream})`
+			: `${t("pullAction")} (${git.upstream})`
+		: git.detached
+			? t("detachedHead")
+			: t("pullNeedsUpstream");
+
+	const pushLabel = busy === "push" ? t("pushBusy") : eligibility.hasUpstream ? t("pushAction") : t("publishBranch");
+	const pushDisabled = busy !== null || !eligibility.canPush;
+	const pushTitle = git.detached
+		? t("detachedHead")
+		: eligibility.hasUpstream
+			? eligibility.canPush
+				? `${t("pushAction")} · ↑${git.ahead} (${git.upstream})`
+				: t("pushUpToDate")
+			: eligibility.publishNeedsCommit
+				? t("publishNeedsCommit")
+				: t("publishBranch");
+
+	const prDisabled = busy !== null || !canOpenGitPanel || !eligibility.canCreatePr;
+	const prTitle =
+		eligibility.createPrDisableReason === "defaultBranch"
+			? t("createPrDefaultBranch")
+			: eligibility.createPrDisableReason === "detached"
+				? t("createPrDetached")
+				: eligibility.createPrDisableReason === "notGithub"
+					? t("createPrNotGithub")
+					: t("createPrAction");
+
+	// 有本地文件改动时用 Diff 查看器或切到 changes；工作区干净时，仅当外部具备 onOpenGitPane 能力才启用并进 changes。
+	const diffEnabled = busy === null && (firstChange ? Boolean(onOpenGitDiff || canOpenGitPanel) : Boolean(onOpenGitPane));
+	const diffTitle = firstChange
+		? `${t("diffAction")}: ${firstChange.path}`
+		: onOpenGitPane
+			? t("diffOpenChanges")
+			: t("workspaceClean");
 
 	return (
 		<BoardSection
@@ -135,7 +231,7 @@ export const GitSection = memo(function GitSection({
 			rollup={rollup}
 			rollupDot={rollupDot}
 			rollupWarn={git.isRepo && git.changesCount > 0}
-			headerAction={shell.headerAction}
+			headerAction={headerAction}
 			dragging={shell.dragging}
 			dropPosition={shell.dropPosition}
 			onDragStart={shell.onDragStart}
@@ -172,75 +268,112 @@ export const GitSection = memo(function GitSection({
 				</>
 			) : (
 				<>
-					<StatusRow
-						testId="board-git-branch"
-						icon={<IconBranchOutline16 size={13} />}
-						iconTone="info"
-						title={branchName}
-						titleText={branchName}
-						metric={showAheadBehind ? <span data-testid="board-git-aheadbehind">↑{git.ahead} ↓{git.behind}</span> : undefined}
-						label={git.upstream ? undefined : t("noUpstream")}
-						labelTone="draft"
-						subtitle={
-							git.upstream ? (
-								<span className={`${css.subtitleText} ${css.subtitleMono}`} data-testid="board-git-upstream">
-									{git.upstream}
-								</span>
-							) : undefined
-						}
-						onClick={canOpenGitPanel ? openGitPanel : undefined}
-						clickLabel={`${t("openGit")}: ${branchName}`}
-					/>
-					<div className={css.gitStats} data-testid="board-git-stats">
-						{git.statusError ? null : git.changesCount > 0 ? (
-							<>
-								<span className={css.gitStatsText}>{t("changesCount", { n: git.changesCount })}</span>
-								{(git.insertions > 0 || git.deletions > 0) && (
-									<span className={css.gitCounts}>
-										{git.insertions > 0 && <span className={css.statAdd}>+{git.insertions}</span>}
-										{git.deletions > 0 && <span className={css.statDel}>−{git.deletions}</span>}
-									</span>
-								)}
-								{conflicts > 0 && <span className={css.gitConflict}>{t("conflictsCount", { n: conflicts })}</span>}
-							</>
-						) : (
-							<span className={css.gitStatsClean}>{t("workspaceClean")}</span>
-						)}
-					</div>
-					<div className={css.gitActions} data-testid="board-git-actions">
-						{onOpenGitDiff && (
+					<div className={css.gitBranchWrap} data-clickable={canOpenGitPanel ? "true" : undefined} title={remoteTitle}>
+						{canOpenGitPanel && (
 							<button
 								type="button"
-								className={`${css.pillBtn} ${css.pillPrimary}`}
-								data-testid="board-git-diff"
-								disabled={!firstChange}
-								title={firstChange ? `${t("diffAction")}: ${firstChange.path}` : t("diffAction")}
-								onClick={openDiff}
-							>
-								{git.changesCount > 0 ? t("diffActionCount", { n: git.changesCount }) : t("diffAction")}
-							</button>
+								className={css.rowHit}
+								data-testid="board-git-branch-hit"
+								aria-label={`${t("openGit")}: ${branchName}`}
+								title={`${t("openGit")}: ${branchName} (${remoteTitle})`}
+								onClick={() => openGitPaneTab("changes")}
+							/>
 						)}
+						<span className={css.gitBranchTile} aria-hidden="true">
+							<IconBranchOutline16 size={13} />
+						</span>
+						<div className={css.gitBranchInfo}>
+							<div className={css.gitBranchLine} data-testid="board-git-branch">
+								<span className={css.gitBranchName}>{branchName}</span>
+								<span className={css.gitWorkspaceTag} data-testid="board-git-workspace-tag">
+									{git.detached ? t("detachedHead") : t("mainWorkspace")}
+								</span>
+								{hasAheadBehind && (
+									<span className={css.gitAheadBehind} data-testid="board-git-aheadbehind">
+										{git.ahead > 0 ? `↑${git.ahead}` : null}
+										{git.ahead > 0 && git.behind > 0 ? " " : null}
+										{git.behind > 0 ? `↓${git.behind}` : null}
+									</span>
+								)}
+							</div>
+							<div className={css.gitStats} data-testid="board-git-stats">
+								{git.statusError ? null : git.changesCount > 0 ? (
+									<>
+										<span className={css.gitStatsText}>{t("changesCount", { n: git.changesCount })}</span>
+										{(git.insertions > 0 || git.deletions > 0) && (
+											<span className={css.gitCounts}>
+												{git.insertions > 0 && <span className={css.statAdd}>+{git.insertions}</span>}
+												{git.deletions > 0 && <span className={css.statDel}>−{git.deletions}</span>}
+											</span>
+										)}
+										{conflicts > 0 && <span className={css.gitConflict}>{t("conflictsCount", { n: conflicts })}</span>}
+									</>
+								) : (
+									<span className={css.gitStatsClean}>{t("workspaceClean")}</span>
+								)}
+							</div>
+						</div>
+					</div>
+
+					<div className={css.gitActionsGrid} data-testid="board-git-actions">
 						<button
 							type="button"
-							className={css.pillBtn}
+							className={css.gitActionBtn}
 							data-testid="board-git-pull"
 							data-busy={busy === "pull" ? "true" : undefined}
-							disabled={busy !== null}
+							disabled={pullDisabled}
+							title={pullTitle}
 							onClick={() => void runAction("pull")}
 						>
-							{busy === "pull" ? t("pullBusy") : t("pullAction")}
+							{busy === "pull" ? (
+								<IconRefreshOutline14 size={13} className={css.spin} aria-hidden="true" />
+							) : (
+								<IconArrowDown14 size={13} aria-hidden="true" />
+							)}
+							<span className={css.gitActionLabel}>{busy === "pull" ? t("pullBusy") : t("pullAction")}</span>
 						</button>
 						<button
 							type="button"
-							className={css.pillBtn}
+							className={css.gitActionBtn}
 							data-testid="board-git-push"
 							data-busy={busy === "push" ? "true" : undefined}
-							disabled={busy !== null}
+							disabled={pushDisabled}
+							title={pushTitle}
 							onClick={() => void runAction("push")}
 						>
-							{busy === "push" ? t("pushBusy") : git.upstream ? t("pushAction") : t("publishBranch")}
+							{busy === "push" ? (
+								<IconRefreshOutline14 size={13} className={css.spin} aria-hidden="true" />
+							) : (
+								<IconArrowUp14 size={13} aria-hidden="true" />
+							)}
+							<span className={css.gitActionLabel}>{pushLabel}</span>
+						</button>
+						<button
+							type="button"
+							className={css.gitActionBtn}
+							data-testid="board-git-create-pr"
+							disabled={prDisabled}
+							title={prTitle}
+							onClick={() => openGitPaneTab("pr")}
+						>
+							<IconPRGit16 size={13} aria-hidden="true" />
+							<span className={css.gitActionLabel}>{t("createPrAction")}</span>
+						</button>
+						<button
+							type="button"
+							className={css.gitActionBtn}
+							data-testid="board-git-diff"
+							disabled={!diffEnabled}
+							title={diffTitle}
+							onClick={openDiff}
+						>
+							<IconDiffFile14 size={13} aria-hidden="true" />
+							<span className={css.gitActionLabel}>
+								{git.changesCount > 0 ? t("diffActionCount", { n: git.changesCount }) : t("diffAction")}
+							</span>
 						</button>
 					</div>
+
 					{note && (
 						<div className={css.gitNote} data-tone={note.tone} role="status" data-testid="board-git-note">
 							{note.text}

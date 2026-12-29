@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@/i18n";
-import { OverviewPanel } from "@/components/OverviewPanel";
 import { SessionIslandToggle } from "@/components/SessionIslandToggle";
 import { buildGlowTrack, createBorderGlowController, glowBeadSpecs, remapGlowDistance } from "@/lib/border-glow";
 import {
@@ -264,122 +263,5 @@ describe("SessionIslandToggle behavior", () => {
 		);
 		await waitFor(() => expect(toggle.hasAttribute("data-running")).toBe(false));
 		expect(toggle.hasAttribute("data-summarized")).toBe(false);
-	});
-});
-
-describe("OverviewPanel enhanced interactions", () => {
-	it("shows live running tools, attention dialogs, elapsed duration, hover detail card, and disarms stop on mouse leave", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
-		vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-			matches: query === "(hover: hover)",
-			media: query,
-			onchange: null,
-			addListener: () => {},
-			removeListener: () => {},
-			addEventListener: () => {},
-			removeEventListener: () => {},
-			dispatchEvent: () => false,
-		}));
-		try {
-			const now = Date.now();
-			const terminals: TerminalInfo[] = [
-				makeTerminal({ id: "t-run", processName: "npm", startedAt: now - 72_000 }),
-				makeTerminal({ id: "t-done", state: "exited", exitCode: 0, processName: "zsh", startedAt: now - 120_000 }),
-			];
-			const deleted: string[] = [];
-			vi.stubGlobal(
-				"fetch",
-				vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-					const url = String(input);
-					if (url.includes("/api/terminal/")) {
-						if (init?.method === "DELETE") {
-							const id = url.split("/api/terminal/")[1]!;
-							deleted.push(id);
-						}
-						return { ok: true, json: async () => ({ success: true, data: { closed: true } }) };
-					}
-					if (url.includes("/api/terminal")) {
-						return {
-							ok: true,
-							json: async () => ({
-								success: true,
-								data: {
-									support: { available: true },
-									environment: { cwd: "/repo/demo", maxCols: 200, maxRows: 80, maxInputBytes: 65536, scrollback: 1000 },
-									shells: [{ name: "zsh", path: "/bin/zsh", args: ["-l"] }],
-									defaultShell: { name: "zsh", path: "/bin/zsh", args: ["-l"] },
-									terminals,
-									cleanup: [],
-								},
-							}),
-						};
-					}
-					return { ok: true, json: async () => ({ success: true, data: { available: true, isRepo: false, files: [] } }) };
-				}),
-			);
-
-			const onFocusAttention = vi.fn();
-			render(
-				<I18nProvider initialLang="zh">
-					<OverviewPanel
-						cwd="/repo/demo"
-						workspaceName="Demo"
-						hasSession={true}
-						sessionKey="/session-a"
-						tools={{
-							run1: { name: "bash", args: { command: "pnpm test" }, state: "running", startedAt: now - 15_000 },
-						}}
-						attentionDialogs={[{ id: "dlg-1", title: "确认执行命令", ts: now - 8_000 }]}
-						onFocusAttention={onFocusAttention}
-					/>
-				</I18nProvider>,
-			);
-
-			expect(screen.getByTestId("overview-attention-tasks").textContent).toContain("确认执行命令");
-			expect(screen.getByTestId("overview-running-tools").textContent).toContain("pnpm test");
-
-			fireEvent.click(screen.getByTestId("overview-attention-task").querySelector("button")!);
-			expect(onFocusAttention).toHaveBeenCalledTimes(1);
-
-			await waitFor(() => expect(screen.getByTestId("overview-bg-time-t-run")).toBeTruthy());
-			expect(screen.getByTestId("overview-bg-time-t-run").textContent).toMatch(/1分1\d秒/);
-
-			// Hovering a running task row opens the left-side HoverCard after 450ms
-			const rows = screen.getAllByTestId("overview-bg-task");
-			const runningRow = rows[0]!;
-			runningRow.getBoundingClientRect = () => ({
-				x: 900,
-				y: 120,
-				top: 120,
-				left: 900,
-				right: 1160,
-				bottom: 148,
-				width: 260,
-				height: 28,
-				toJSON: () => ({}),
-			});
-			fireEvent.mouseEnter(runningRow);
-			await act(async () => {
-				vi.advanceTimersByTime(500);
-			});
-			expect(screen.getByTestId("overview-hover-card").textContent).toContain("/repo/demo");
-
-			// Hovering the stop button dismisses the hover card immediately; 1st click arms, mouseLeave disarms
-			const runStopBtn = screen.getByTestId("overview-bg-stop-t-run");
-			fireEvent.mouseEnter(runStopBtn);
-			expect(screen.queryByTestId("overview-hover-card")).toBeNull();
-			fireEvent.click(runStopBtn);
-			expect(runStopBtn.getAttribute("data-stop-state")).toBe("armed");
-			expect(deleted).toEqual([]);
-			fireEvent.mouseLeave(runningRow);
-			expect(runStopBtn.getAttribute("data-stop-state")).toBe("idle");
-
-			// Already-exited terminal dismisses in a single click
-			const doneStopBtn = screen.getByTestId("overview-bg-stop-t-done");
-			fireEvent.click(doneStopBtn);
-			await waitFor(() => expect(deleted).toEqual(["t-done"]));
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });

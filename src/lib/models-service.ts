@@ -29,6 +29,7 @@ import {
 import { withExternalSettingsLock, withSettingsWriteLock } from "./settings-write-lock";
 import { replaceFileAtomically } from "./atomic-file";
 import { redactSecrets } from "./secret-redaction";
+import { ModelDiscoveryError } from "./model-discovery-error";
 import { MONTHLY_WINDOW_SECONDS, WEEKLY_WINDOW_SECONDS, type BalanceAmount, type BalanceSpendPeriod, type BalanceUsage, type ProviderUsage, type QuotaExtraUsage, type QuotaUsage, type QuotaWindow, type XaiUsage } from "./provider-usage";
 // 用量的纯类型/纯函数拆在 provider-usage（客户端安全：设置面板按值导入它们）；这里重导出，路由与测试的导入不变。
 export { MONTHLY_WINDOW_SECONDS, WEEKLY_WINDOW_SECONDS, quotaWindowKind, supportsUsageProbe } from "./provider-usage";
@@ -709,12 +710,12 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 	const allowed = allowPrivate || process.env.PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY === "1";
 	const literalFamily = isIP(endpoint.hostname.replace(/^\[|\]$/g, ""));
 	if (!allowed && literalFamily && !isPublicModelDiscoveryAddress(endpoint.hostname.replace(/^\[|\]$/g, ""))) {
-		throw new Error("模型目录地址指向本机或私有网络；勾选「允许访问本机/私有网络地址」后重试，或设置 PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY=1");
+		throw new ModelDiscoveryError("MODEL_DISCOVERY_PRIVATE_NETWORK");
 	}
 	if (!allowed && !literalFamily) {
 		const addresses = await dns.lookup(endpoint.hostname, { all: true });
 		if (!addresses.length || addresses.some(({ address }) => !isPublicModelDiscoveryAddress(address))) {
-			throw new Error("模型目录地址指向本机或私有网络；勾选「允许访问本机/私有网络地址」后重试，或设置 PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY=1");
+			throw new ModelDiscoveryError("MODEL_DISCOVERY_PRIVATE_NETWORK");
 		}
 	}
 	return new Promise<Response>((resolve, reject) => {
@@ -731,7 +732,7 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 				void dns.lookup(hostname, { all: true }).then((addresses) => {
 					const publicAddress = addresses.find(({ address }) => isPublicModelDiscoveryAddress(address));
 					if (!publicAddress) {
-						callback(new Error("模型目录地址指向本机或私有网络；勾选「允许访问本机/私有网络地址」后重试，或设置 PI_WEB_ALLOW_PRIVATE_MODEL_DISCOVERY=1"), "", 0);
+						callback(new ModelDiscoveryError("MODEL_DISCOVERY_PRIVATE_NETWORK"), "", 0);
 						return;
 					}
 					if (options.all) callback(null, [publicAddress]);
@@ -742,7 +743,7 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 			const status = response.statusCode ?? 0;
 			if (status >= 300 && status < 400) {
 				response.destroy();
-				reject(new Error("模型目录不允许重定向"));
+				reject(new ModelDiscoveryError("MODEL_DISCOVERY_REDIRECT_BLOCKED"));
 				return;
 			}
 			const chunks: Buffer[] = [];
@@ -750,21 +751,21 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 			const declaredSize = Number(response.headers["content-length"]);
 			if (declaredSize > MAX_MODEL_CATALOG_BYTES) {
 				response.destroy();
-				reject(new Error("模型目录响应过大（上限 4 MiB）"));
+				reject(new ModelDiscoveryError("MODEL_DISCOVERY_RESPONSE_TOO_LARGE"));
 				return;
 			}
 			response.on("data", (chunk: Buffer) => {
 				size += chunk.length;
 				if (size > MAX_MODEL_CATALOG_BYTES) {
 					response.destroy();
-					reject(new Error("模型目录响应过大（上限 4 MiB）"));
+					reject(new ModelDiscoveryError("MODEL_DISCOVERY_RESPONSE_TOO_LARGE"));
 					return;
 				}
 				chunks.push(chunk);
 			});
 			response.on("error", reject);
 			response.on("close", () => {
-				if (!response.complete) reject(new Error("模型目录连接提前关闭"));
+				if (!response.complete) reject(Object.assign(new Error("model catalog connection closed early"), { code: "ERR_STREAM_PREMATURE_CLOSE" }));
 			});
 			response.on("end", () => resolve(new Response(status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks, size), { status })));
 		});
@@ -776,8 +777,8 @@ async function requestModelCatalog(endpoint: URL, headers: Record<string, string
 
 async function readModelCatalog(response: Response): Promise<unknown> {
 	const declaredSize = Number(response.headers.get("content-length"));
-	if (declaredSize > MAX_MODEL_CATALOG_BYTES) throw new Error("模型目录响应过大（上限 4 MiB）");
-	if (!response.body) throw new Error("模型目录响应为空");
+	if (declaredSize > MAX_MODEL_CATALOG_BYTES) throw new ModelDiscoveryError("MODEL_DISCOVERY_RESPONSE_TOO_LARGE");
+	if (!response.body) throw new ModelDiscoveryError("MODEL_DISCOVERY_EMPTY");
 	const reader = response.body.getReader();
 	const chunks: Buffer[] = [];
 	let size = 0;
@@ -786,23 +787,100 @@ async function readModelCatalog(response: Response): Promise<unknown> {
 			const { done, value } = await reader.read();
 			if (done) break;
 			size += value.byteLength;
-			if (size > MAX_MODEL_CATALOG_BYTES) throw new Error("模型目录响应过大（上限 4 MiB）");
+			if (size > MAX_MODEL_CATALOG_BYTES) throw new ModelDiscoveryError("MODEL_DISCOVERY_RESPONSE_TOO_LARGE");
 			chunks.push(Buffer.from(value));
 		}
 	} finally {
 		await reader.cancel().catch(() => undefined);
 		reader.releaseLock();
 	}
-	return JSON.parse(Buffer.concat(chunks, size).toString("utf8")) as unknown;
+	const text = Buffer.concat(chunks, size).toString("utf8").trim();
+	if (!text) throw new ModelDiscoveryError("MODEL_DISCOVERY_EMPTY");
+	try {
+		return JSON.parse(text) as unknown;
+	} catch {
+		throw new ModelDiscoveryError("MODEL_DISCOVERY_INVALID_JSON");
+	}
+}
+
+const MAX_MODEL_CATALOG_MODELS = 500;
+const CATALOG_COLLECTION_KEYS = ["data", "models", "items", "result", "list"] as const;
+const NON_CHAT_MODEL_RESOURCE = /(?:^|[^a-z])(?:embed|embeddings?|images?|audio|speech|tts|asr|stt|transcri(?:be|ption)|whisper|moderation|rerank(?:er)?|video|realtime|music|voice|ocr|files?|tools?|batch|datasets?)(?:$|[^a-z])/i;
+
+function catalogPayloadCandidates(payload: unknown, depth = 0): unknown[] {
+	if (Array.isArray(payload)) return payload;
+	if (!payload || typeof payload !== "object" || depth > 2) return [];
+	const record = payload as Record<string, unknown>;
+	for (const key of CATALOG_COLLECTION_KEYS) {
+		const value = record[key];
+		if (Array.isArray(value)) return value;
+	}
+	for (const key of CATALOG_COLLECTION_KEYS) {
+		const value = record[key];
+		if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+		const nested = catalogPayloadCandidates(value, depth + 1);
+		if (nested.length) return nested;
+	}
+	return [];
+}
+
+function isExplicitNonChatResource(value: Record<string, unknown>): boolean {
+	for (const field of ["type", "object"] as const) {
+		const raw = value[field];
+		if (typeof raw !== "string") continue;
+		const normalized = raw.trim().replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+		if (normalized && NON_CHAT_MODEL_RESOURCE.test(normalized)) return true;
+	}
+	return false;
+}
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+	for (const value of values) {
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return undefined;
+}
+
+function normalizeCatalogModel(candidate: unknown): DiscoveredModel | null {
+	if (typeof candidate === "string") {
+		const id = candidate.trim();
+		return id ? { id } : null;
+	}
+	if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+	const value = candidate as Record<string, unknown>;
+	if (isExplicitNonChatResource(value)) return null;
+	const id = firstNonEmptyString(value.id, value.model, value.model_id, value.modelId);
+	if (!id) return null;
+	const name = firstNonEmptyString(value.name, value.display_name, value.displayName);
+	return { id, ...(name ? { name } : {}), ...catalogCapabilities(value) };
+}
+
+function isModelDiscoveryNetworkError(error: unknown): boolean {
+	if (!error || typeof error !== "object") return false;
+	const code = (error as NodeJS.ErrnoException).code;
+	if (typeof code === "string" && (
+		[
+			"ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH",
+			"EHOSTDOWN", "ENETDOWN", "EAI_AGAIN", "EAI_NONAME", "EAI_FAIL", "ESERVFAIL",
+			"EPIPE", "ERR_STREAM_PREMATURE_CLOSE",
+		].includes(code)
+		|| /^(?:ERR_TLS_|ERR_SSL_|CERT_|SELF_SIGNED_CERT|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|HOSTNAME_MISMATCH)/.test(code)
+	)) return true;
+	return error instanceof TypeError && /fetch|network/i.test(error.message);
 }
 
 /** Fetch a provider's conventional /models catalog without persisting credentials. */
 export async function discoverModels(input: { baseUrl: string; api?: string; apiKey?: string; providerId?: string; allowPrivate?: boolean; headers?: Record<string, string>; signal?: AbortSignal; background?: boolean }): Promise<DiscoveredModel[]> {
-	const rawBaseUrl = input.baseUrl.trim();
-	if (!rawBaseUrl) throw new Error("缺少 API 地址");
-	const base = new URL(rawBaseUrl);
-	if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("API 地址必须使用 http 或 https");
-	if (base.username || base.password) throw new Error("API 地址不能包含用户名或密码");
+	const rawBaseUrl = typeof input.baseUrl === "string" ? input.baseUrl.trim() : "";
+	if (!rawBaseUrl) throw new ModelDiscoveryError("MODEL_API_URL_MISSING");
+	let base: URL;
+	try {
+		base = new URL(rawBaseUrl);
+	} catch {
+		throw new ModelDiscoveryError("MODEL_API_URL_INVALID");
+	}
+	if (base.protocol !== "http:" && base.protocol !== "https:") throw new ModelDiscoveryError("MODEL_API_URL_INVALID");
+	if (base.username || base.password) throw new ModelDiscoveryError("MODEL_API_URL_CREDENTIALS");
 	const endpoint = modelsEndpoint(base);
 	const headers: Record<string, string> = { Accept: "application/json" };
 	// 表单 key 为空时回退到该 provider 已配置的凭证（编辑场景：占位符「留空保持不变」）
@@ -818,7 +896,7 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 		trustedStoredEndpoint = isTrustedCredentialEndpoint(endpoint, configuredUrls);
 	}
 	if (credential && !input.apiKey?.trim() && !trustedStoredEndpoint) {
-		throw new Error("已配置的凭证只能用于该 Provider 已配置的 API 地址；新地址请显式填写密钥");
+		throw new ModelDiscoveryError("MODEL_DISCOVERY_CREDENTIAL_ENDPOINT_MISMATCH");
 	}
 	if (trustedStoredEndpoint && storedCredential?.headers) {
 		for (const [name, value] of Object.entries(storedCredential.headers)) {
@@ -829,7 +907,7 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 	// 或该 provider 已配置过的地址。否则一个新主机名就能把用户存好的头骗走。
 	if (input.headers && Object.keys(input.headers).length) {
 		if (!input.apiKey?.trim() && !trustedStoredEndpoint) {
-			throw new Error("自定义请求头只能用于该 Provider 已配置的 API 地址；新地址请显式填写密钥");
+			throw new ModelDiscoveryError("MODEL_DISCOVERY_HEADER_ENDPOINT_MISMATCH");
 		}
 		for (const [name, value] of Object.entries(input.headers)) {
 			if (typeof value === "string" && value) headers[name] = value;
@@ -838,7 +916,7 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 	const apiKey = credential?.key;
 	// OpenAI Codex 的模型目录由 SDK 内置（chatgpt.com 后端无公开 /models），OAuth 令牌无法用于目录探测
 	if (!input.apiKey?.trim() && credential?.oauth && input.providerId === "openai-codex") {
-		throw new Error("OpenAI Codex 的模型目录由 SDK 内置，无需获取；如需自定义请手动添加模型 ID");
+		throw new ModelDiscoveryError("MODEL_DISCOVERY_BUILTIN_CATALOG");
 	}
 	const hasHeader = (target: string) => Object.keys(headers).some((k) => k.toLowerCase() === target.toLowerCase());
 	if (apiKey && !(apiKey === "unused" && (hasHeader("authorization") || hasHeader("x-api-key")))) {
@@ -853,52 +931,38 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 	if (input.api === "anthropic-messages") headers["anthropic-version"] = "2023-06-01";
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 15000);
-		try {
-			const signal = input.signal ? AbortSignal.any([controller.signal, input.signal]) : controller.signal;
-			signal.throwIfAborted();
-			const response = await requestModelCatalog(endpoint, headers, signal, input.allowPrivate === true);
-			if (response.status === 401) {
-				throw new Error(apiKey ? "模型目录请求失败（HTTP 401）：密钥或令牌无效" : "模型目录请求失败（HTTP 401）：请先填写 API 密钥");
-			}
-			if (response.status === 403) {
-				throw new Error(credential?.oauth
-					? "模型目录请求失败（HTTP 403）：该 OAuth 令牌无权访问模型目录（部分提供商不支持），请手动填写模型 ID"
-					: "模型目录请求失败（HTTP 403）：密钥无权访问模型目录");
-			}
-			if (!response.ok) throw new Error(`模型目录请求失败（HTTP ${response.status}）`);
+	try {
+		const signal = input.signal ? AbortSignal.any([controller.signal, input.signal]) : controller.signal;
+		signal.throwIfAborted();
+		const response = await requestModelCatalog(endpoint, headers, signal, input.allowPrivate === true);
+		if (response.status === 401) throw new ModelDiscoveryError("MODEL_DISCOVERY_UNAUTHORIZED");
+		if (response.status === 403) throw new ModelDiscoveryError("MODEL_DISCOVERY_FORBIDDEN");
+		if (response.status === 404) throw new ModelDiscoveryError("MODEL_DISCOVERY_NOT_FOUND");
+		if (response.status === 429) throw new ModelDiscoveryError("MODEL_DISCOVERY_RATE_LIMITED");
+		if (!response.ok) {
+			if (response.status === 408) throw new ModelDiscoveryError("MODEL_DISCOVERY_TIMEOUT");
+			throw new ModelDiscoveryError(response.status >= 500 ? "MODEL_DISCOVERY_UPSTREAM_UNAVAILABLE" : "MODEL_DISCOVERY_REQUEST_REJECTED");
+		}
 		const payload = await readModelCatalog(response);
-		const candidates = Array.isArray(payload)
-			? payload
-			: payload && typeof payload === "object"
-				? Array.isArray((payload as { data?: unknown }).data)
-					? (payload as { data: unknown[] }).data
-					: Array.isArray((payload as { models?: unknown }).models)
-						? (payload as { models: unknown[] }).models
-						: []
-				: [];
-		const models = candidates
-			.map((candidate): DiscoveredModel | null => {
-				if (typeof candidate === "string") return { id: candidate };
-				if (!candidate || typeof candidate !== "object") return null;
-				const value = candidate as Record<string, unknown>;
-				if (typeof value.type === "string" && !["chat", "language", "text", "text-generation"].includes(value.type.toLowerCase())) return null;
-				const id = typeof value.id === "string" ? value.id.trim() : "";
-				if (!id) return null;
-				const name = typeof value.name === "string" && value.name.trim() ? value.name.trim() : undefined;
-				return { id, ...(name ? { name } : {}), ...catalogCapabilities(value) };
-			})
-			.filter((model): model is DiscoveredModel => Boolean(model))
-			.filter((model, index, all) => all.findIndex((item) => item.id === model.id) === index)
-			.slice(0, 500);
-		if (!models.length) throw new Error("响应中没有可识别的模型 ID");
+		const models: DiscoveredModel[] = [];
+		const seen = new Set<string>();
+		for (const candidate of catalogPayloadCandidates(payload)) {
+			const model = normalizeCatalogModel(candidate);
+			if (!model || seen.has(model.id)) continue;
+			seen.add(model.id);
+			models.push(model);
+			if (models.length >= MAX_MODEL_CATALOG_MODELS) break;
+		}
+		if (!models.length) throw new ModelDiscoveryError("MODEL_DISCOVERY_EMPTY");
 		return models;
 	} catch (error) {
-		if (error instanceof Error && error.name === "AbortError") throw new Error("模型目录请求超时");
-		if (error && typeof error === "object" && "code" in error
-			&& ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT"].includes(String(error.code))) {
-			throw new Error("无法连接模型目录，请检查 API 地址和网络");
+		if (error instanceof ModelDiscoveryError) throw error;
+		const errorName = error && typeof error === "object" && typeof (error as { name?: unknown }).name === "string" ? (error as { name: string }).name : "";
+		const errorCode = error && typeof error === "object" ? (error as NodeJS.ErrnoException).code : undefined;
+		if (controller.signal.aborted || input.signal?.aborted || errorName === "AbortError" || errorName === "TimeoutError" || errorCode === "ABORT_ERR" || errorCode === "ETIMEDOUT") {
+			throw new ModelDiscoveryError("MODEL_DISCOVERY_TIMEOUT");
 		}
-		if (error instanceof TypeError && error.message.toLowerCase().includes("fetch")) throw new Error("无法连接模型目录，请检查 API 地址和网络");
+		if (isModelDiscoveryNetworkError(error)) throw new ModelDiscoveryError("MODEL_DISCOVERY_NETWORK_ERROR");
 		throw error;
 	} finally {
 		clearTimeout(timeout);

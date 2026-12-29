@@ -299,6 +299,18 @@ describe("AppShell board integration", () => {
 		await waitFor(() => expect(screen.queryByTestId("drawer-panel")).toBeNull());
 	});
 
+	it.each([560, 940])("keeps the floating board beside the drawer only when both fit (%i px)", async width => {
+		getBoardStoreState().setBoardPlacement("floating");
+		render(<AppShell />);
+		const surface = document.querySelector('[data-view="chat"]')!;
+		Object.defineProperty(surface, "clientWidth", { value: width, configurable: true });
+		fireEvent.click(screen.getByTestId("overview-toggle"));
+		expect(getBoardStoreState().floatingBoardOpen).toBe(true);
+		fireEvent.click(screen.getByTestId("drawer-toggle"));
+		await screen.findByTestId("drawer-panel");
+		expect(getBoardStoreState().floatingBoardOpen).toBe(width >= 720);
+	});
+
 	it("toggles the floating board and switches back to side placement when the board tab is chosen", async () => {
 		getBoardStoreState().setBoardPlacement("floating");
 		render(<AppShell />);

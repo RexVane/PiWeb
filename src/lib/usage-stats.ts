@@ -13,7 +13,6 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 import { getAgentDir } from "./agent-paths";
-import type { UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
 import {
 	buildActivityDaily,
 	buildBreakdownByModel,
@@ -26,9 +25,8 @@ import {
 	computeMostActiveLabel,
 	computeMostActiveWeekday,
 	computeStreaks,
-	computeTotals,
 	computeTotalsFromWindow,
-	filterRecordsInWindow,
+	recordsInSortedWindow,
 	HOUR_DISTRIBUTION_DAYS,
 	isPlausibleTimestamp,
 	isValidDateKey,
@@ -42,8 +40,6 @@ import {
 	type UsageRecord,
 	type UsageStatsPayloadWithCustom,
 } from "./usage-stats-shared";
-
-export type { UsageRecord, UsageStatsPayloadWithCustom } from "./usage-stats-shared";
 
 export interface UsageStatsOptions {
 	range?: string | null;
@@ -300,19 +296,24 @@ export async function getUsageReport(options: UsageStatsOptions = {}): Promise<U
 	});
 	const isCustom = customValid;
 
-	const windowRecords = filterRecordsInWindow(records, plan.from, plan.to);
+	const windowRecords = recordsInSortedWindow(records, plan.from, plan.to);
 	const totals = computeTotalsFromWindow(windowRecords);
-	const buckets = buildUsageBuckets(windowRecords, plan.from, plan.to, plan.buckets);
-	const previousTotals = plan.previousFrom !== null && plan.previousTo !== null ? computeTotals(records, plan.previousFrom, plan.previousTo) : null;
+	const breakdownByModel = buildBreakdownByModel(windowRecords, totals.tokens);
+	const buckets = buildUsageBuckets(windowRecords, plan.from, plan.to, plan.buckets, breakdownByModel);
+	const previousRecords = plan.previousFrom === null || plan.previousTo === null
+		? null : recordsInSortedWindow(records, plan.previousFrom, plan.previousTo);
+	const previousTotals = previousRecords && computeTotalsFromWindow(previousRecords);
 	const previousBuckets =
-		plan.previousFrom !== null && plan.previousTo !== null && plan.previousBuckets.length > 0
-			? buildUsageBuckets(records, plan.previousFrom, plan.previousTo, plan.previousBuckets)
+		previousRecords && plan.previousFrom !== null && plan.previousTo !== null && plan.previousBuckets.length > 0
+			? buildUsageBuckets(previousRecords, plan.previousFrom, plan.previousTo, plan.previousBuckets)
 			: [];
 
 	const todayStart = localDayStart(now);
-	const heroTodayTokens = sumTokensInRange(records, todayStart, now);
 	const last30Start = shiftLocalDays(todayStart, -(HOUR_DISTRIBUTION_DAYS - 1));
-	const last30Totals = computeTotals(records, last30Start, now);
+	const sameWindow = plan.from === last30Start && plan.to === now;
+	const last30Records = sameWindow ? windowRecords : recordsInSortedWindow(records, last30Start, now);
+	const last30Totals = sameWindow ? totals : computeTotalsFromWindow(last30Records);
+	const heroTodayTokens = sumTokensInRange(last30Records, todayStart, now);
 	const averageLinePerBucket = computeAverageLine({
 		range: requestedRange,
 		isCustom,
@@ -321,11 +322,10 @@ export async function getUsageReport(options: UsageStatsOptions = {}): Promise<U
 		bucketCount: buckets.length,
 	});
 
-	const breakdownByModel = buildBreakdownByModel(windowRecords, totals.tokens);
 	const breakdownByProject = buildBreakdownByProject(windowRecords, totals.tokens);
 	const breakdownByType = buildBreakdownByType(windowRecords);
 	const activityDaily = buildActivityDaily(records, now);
-	const hourDistribution = buildHourDistribution(records, now);
+	const hourDistribution = buildHourDistribution(last30Records, now);
 	const streaks = computeStreaks(activityDaily, localDateKey(now));
 	const weekday = computeMostActiveWeekday(windowRecords);
 	const hourStats = computeHourStats(hourDistribution);
@@ -342,11 +342,13 @@ export async function getUsageReport(options: UsageStatsOptions = {}): Promise<U
 	const payload: UsageStatsPayloadWithCustom = {
 		generatedAt: now,
 		range: isCustom ? "all" : requestedRange,
+		granularity: plan.granularity,
 		// 自定义区间回显实际生效的本地起止日期（极端跨度会被截断到 MAX_USAGE_RANGE_DAYS 内）。
 		...(isCustom ? { customFrom: localDateKey(plan.from), customTo: localDateKey(plan.to), isCustomRange: true } : {}),
 		heroTodayTokens,
 		last30DaysTokens: last30Totals.tokens,
 		last30DaysCost: last30Totals.cost,
+		last30DaysUnpricedTokens: last30Totals.unpricedTokens,
 		totals,
 		previousTotals,
 		buckets,
@@ -379,11 +381,3 @@ export async function getUsageReport(options: UsageStatsOptions = {}): Promise<U
 	};
 	return { payload, records: windowRecords };
 }
-
-/** 只要聚合结果（不含明细记录）。 */
-export async function getUsageStats(options: UsageStatsOptions = {}): Promise<UsageStatsPayloadWithCustom> {
-	const { payload } = await getUsageReport(options);
-	return payload;
-}
-
-export type { UsageStatsPayload };

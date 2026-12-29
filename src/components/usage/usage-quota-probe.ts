@@ -21,10 +21,6 @@ const QUOTA_PROVIDER_ORDER = new Map<string, number>(QUOTA_PROVIDER_IDS.map((id,
 /** 同时最多探测的提供方数量（不限制可探测提供方总数，避免串行等待过长）。 */
 export const QUOTA_PROBE_CONCURRENCY = 3;
 
-export function isQuotaProviderId(id: string): boolean {
-	return QUOTA_PROVIDER_ORDER.has(id);
-}
-
 export interface QuotaProviderLike {
 	id: string;
 	name?: string;

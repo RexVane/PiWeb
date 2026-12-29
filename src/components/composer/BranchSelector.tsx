@@ -35,6 +35,22 @@ export interface GitBranchesPayload {
 	remote: GitBranchEntry[];
 }
 
+function normalizeBranches(data: GitBranchesPayload): GitBranchesPayload {
+	return {
+		...data,
+		local: Array.isArray(data.local) ? data.local : [],
+		remote: Array.isArray(data.remote) ? data.remote : [],
+	};
+}
+
+export interface BranchDiffStat {
+	insertions?: number | null;
+	deletions?: number | null;
+	ahead?: number | null;
+	/** 没有逐行增删数据但确有文件更改时的本地化文案（如「3 处改动」） */
+	changedLabel?: string | null;
+}
+
 export const BranchSelector = memo(function BranchSelector({
 	cwd,
 	disabled = false,
@@ -43,6 +59,7 @@ export const BranchSelector = memo(function BranchSelector({
 	portal = false,
 	compact = false,
 	summary,
+	diffStat,
 	triggerClassName = "max-w-[148px] gap-1 sm:max-w-[200px]",
 	open: openProp,
 	onOpenChange,
@@ -60,6 +77,8 @@ export const BranchSelector = memo(function BranchSelector({
 	 * 显式传 false 可让紧凑触发器沿用原有分支菜单，显式传 true 可强制启用。
 	 */
 	summary?: boolean;
+	/** 摘要胶囊内的 Git 增删统计；非摘要模式不渲染，完全保持原触发器 */
+	diffStat?: BranchDiffStat | null;
 	triggerClassName?: string;
 	open?: boolean;
 	onOpenChange?: (open: boolean) => void;
@@ -122,7 +141,7 @@ export const BranchSelector = memo(function BranchSelector({
 			);
 			if (!json || seq !== loadSeqRef.current || signal?.aborted) return;
 			if (json?.success && json.data?.isRepo) {
-				setData(json.data as GitBranchesPayload);
+				setData(normalizeBranches(json.data));
 			} else {
 				setData(null);
 			}
@@ -377,7 +396,7 @@ export const BranchSelector = memo(function BranchSelector({
 			window.visualViewport?.removeEventListener("resize", align);
 			window.visualViewport?.removeEventListener("scroll", onScroll);
 		};
-	}, [menuOpen, usePortalMenu, summaryMode, placementPref, resolvedPlacement, data?.local.length, data?.remote.length, error]);
+	}, [menuOpen, usePortalMenu, summaryMode, placementPref, resolvedPlacement, data?.local?.length, data?.remote?.length, error]);
 
 	// 摘要浮窗定位：优先向上弹出，空间不足回退向下，左右与上下都钳制在可视区内
 	useLayoutEffect(() => {
@@ -493,6 +512,31 @@ export const BranchSelector = memo(function BranchSelector({
 		? (data.headCommit ? `${t.gitDetached} (${data.headCommit})` : t.gitDetached)
 		: currentBranch;
 
+	// 仅摘要模式把统计并入胶囊；0 / 缺失都不渲染，避免在干净工作区伪造 +0 −0
+	const rawInsertions = summaryMode ? diffStat?.insertions : null;
+	const statInsertions =
+		typeof rawInsertions === "number" && Number.isFinite(rawInsertions) && rawInsertions > 0 ? rawInsertions : null;
+	const rawDeletions = summaryMode ? diffStat?.deletions : null;
+	const statDeletions =
+		typeof rawDeletions === "number" && Number.isFinite(rawDeletions) && rawDeletions > 0 ? rawDeletions : null;
+	const rawAhead = summaryMode ? diffStat?.ahead : null;
+	const statAhead = typeof rawAhead === "number" && Number.isFinite(rawAhead) && rawAhead > 0 ? rawAhead : null;
+	const rawChangedLabel = summaryMode && statInsertions === null && statDeletions === null ? diffStat?.changedLabel : null;
+	const statChangedLabel =
+		typeof rawChangedLabel === "string" && rawChangedLabel.trim() ? rawChangedLabel.trim() : null;
+	const hasDiffStats = statInsertions !== null || statDeletions !== null || statAhead !== null || statChangedLabel !== null;
+	const diffStatsText = hasDiffStats
+		? [
+				statInsertions !== null ? `+${statInsertions}` : null,
+				statDeletions !== null ? `−${statDeletions}` : null,
+				statAhead !== null ? `↑${statAhead}` : null,
+				statChangedLabel,
+			]
+				.filter((part): part is string => Boolean(part))
+				.join(" ")
+		: "";
+	const triggerLabel = diffStatsText ? `${t.gitBranch}: ${currentLabel} · ${diffStatsText}` : `${t.gitBranch}: ${currentLabel}`;
+
 	const summaryDetached = Boolean(summaryInfo?.detached ?? data.detached);
 	// 分支名优先取 branches=1 的最新值（切换分支后立即更新），其次用完整 GET 的 branch
 	const summaryBranchName = (currentBranch || summaryInfo?.branch?.trim() || "").trim();
@@ -521,7 +565,7 @@ export const BranchSelector = memo(function BranchSelector({
 				setError(json?.error || t.toastError);
 				return;
 			}
-			if (json.data?.branches?.isRepo) setData(json.data.branches as GitBranchesPayload);
+			if (json.data?.branches?.isRepo) setData(normalizeBranches(json.data.branches));
 			onBranchChanged?.();
 			closeMenu();
 			if (summaryMode) setSummaryReloadNonce((value) => value + 1);
@@ -686,46 +730,79 @@ export const BranchSelector = memo(function BranchSelector({
 				}
 			}}
 		>
-			<button
-				ref={triggerRef}
-				type="button"
-				data-testid="composer-branch-btn"
-				data-open={open ? "true" : undefined}
-				data-summary={summaryMode ? "true" : undefined}
-				disabled={disabled}
-				aria-haspopup="dialog"
-				aria-expanded={open}
-				title={`${t.gitBranch}: ${currentLabel}`}
-				aria-label={`${t.gitBranch}: ${currentLabel}`}
-				data-compact={compact ? "true" : undefined}
-				className={`inline-flex min-w-0 items-center transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${compact ? "h-6 gap-1 rounded-md px-1.5" : "h-7 rounded-full px-2"} ${triggerClassName}`}
-				style={{
-					fontSize: compact ? 12 : "var(--dsh-ui-font-sm)",
-					color: open ? "var(--dsw-label-primary)" : compact ? "var(--dsw-label-caption)" : "var(--dsw-label-secondary)",
-					background: open ? "var(--dsw-active)" : "transparent",
-				}}
-				onMouseEnter={(e) => {
-					if (!disabled && !open) {
-						e.currentTarget.style.background = "var(--dsw-hover)";
-						e.currentTarget.style.color = "var(--dsw-label-primary)";
-					}
-				}}
-				onMouseLeave={(e) => {
-					if (!open) {
-						e.currentTarget.style.background = "transparent";
-						e.currentTarget.style.color = compact ? "var(--dsw-label-caption)" : "var(--dsw-label-secondary)";
-					}
-				}}
-				onClick={() => setOpen(!open)}
-			>
-				{busy ? (
-					<IconRefreshOutline14 size={14} className="piweb-spin flex-none" aria-hidden="true" />
-				) : (
-					<IconBranchOutline16 size={14} className="flex-none" aria-hidden="true" />
-				)}
-				<span className="min-w-0 truncate">{currentLabel}</span>
-				<IconChevronDown14 size={12} className="flex-none opacity-70" aria-hidden="true" />
-			</button>
+			{summaryMode ? (
+				<button
+					ref={triggerRef}
+					type="button"
+					data-testid="composer-branch-btn"
+					data-open={open ? "true" : undefined}
+					data-summary="true"
+					disabled={disabled}
+					aria-haspopup="dialog"
+					aria-expanded={open}
+					title={triggerLabel}
+					aria-label={triggerLabel}
+					data-compact={compact ? "true" : undefined}
+					className={`pw-branch-pill inline-flex min-w-0 items-center ${triggerClassName}`}
+					onClick={() => setOpen(!open)}
+				>
+					{busy ? (
+						<IconRefreshOutline14 size={14} className="piweb-spin flex-none" aria-hidden="true" />
+					) : (
+						<IconBranchOutline16 size={14} className="flex-none" aria-hidden="true" />
+					)}
+					<span className="pw-branch-pill-name">{currentLabel}</span>
+					{hasDiffStats ? (
+						<span className="pw-branch-pill-diff" data-testid="composer-tray-diff">
+							{statInsertions !== null ? <span className="pw-tray-ins">+{statInsertions}</span> : null}
+							{statDeletions !== null ? <span className="pw-tray-del">−{statDeletions}</span> : null}
+							{statAhead !== null ? <span className="pw-tray-ahead">↑{statAhead}</span> : null}
+							{statChangedLabel ? <span className="pw-tray-changes">{statChangedLabel}</span> : null}
+						</span>
+					) : null}
+				</button>
+			) : (
+				<button
+					ref={triggerRef}
+					type="button"
+					data-testid="composer-branch-btn"
+					data-open={open ? "true" : undefined}
+					data-summary={summaryMode ? "true" : undefined}
+					disabled={disabled}
+					aria-haspopup="dialog"
+					aria-expanded={open}
+					title={triggerLabel}
+					aria-label={triggerLabel}
+					data-compact={compact ? "true" : undefined}
+					className={`inline-flex min-w-0 items-center transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${compact ? "h-6 gap-1 rounded-md px-1.5" : "h-7 rounded-full px-2"} ${triggerClassName}`}
+					style={{
+						fontSize: compact ? 12 : "var(--dsh-ui-font-sm)",
+						color: open ? "var(--dsw-label-primary)" : compact ? "var(--dsw-label-caption)" : "var(--dsw-label-secondary)",
+						background: open ? "var(--dsw-active)" : "transparent",
+					}}
+					onMouseEnter={(e) => {
+						if (!disabled && !open) {
+							e.currentTarget.style.background = "var(--dsw-hover)";
+							e.currentTarget.style.color = "var(--dsw-label-primary)";
+						}
+					}}
+					onMouseLeave={(e) => {
+						if (!open) {
+							e.currentTarget.style.background = "transparent";
+							e.currentTarget.style.color = compact ? "var(--dsw-label-caption)" : "var(--dsw-label-secondary)";
+						}
+					}}
+					onClick={() => setOpen(!open)}
+				>
+					{busy ? (
+						<IconRefreshOutline14 size={14} className="piweb-spin flex-none" aria-hidden="true" />
+					) : (
+						<IconBranchOutline16 size={14} className="flex-none" aria-hidden="true" />
+					)}
+					<span className="min-w-0 truncate">{currentLabel}</span>
+					<IconChevronDown14 size={12} className="flex-none opacity-70" aria-hidden="true" />
+				</button>
+			)}
 
 			{summaryNode && typeof document !== "undefined" ? createPortal(summaryNode, document.body) : null}
 			{usePortalMenu && typeof document !== "undefined" ? (menuNode ? createPortal(menuNode, document.body) : null) : menuNode}

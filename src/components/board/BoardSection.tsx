@@ -6,7 +6,7 @@ import { IconChevronDown14, IconGripVertical14 } from "@/components/icons";
 import { IconChevronRightOutline12 } from "@/components/icons-kettu";
 import css from "./BoardPanel.module.css";
 
-export type BoardRollupDot = "live" | "green" | "danger" | null;
+export type BoardRollupDot = "live" | "green" | "danger" | "muted" | null;
 
 export interface BoardSectionShellProps {
 	index: number;
@@ -60,11 +60,10 @@ export interface BoardSectionProps {
 }
 
 /**
- * 看板分区外壳：
+ * 看板独立圆角卡片外壳：
  * - 标题行左侧 gutter 内是六点拖拽手柄（hover/focus 显现，可聚焦并用 ↑↓ 重排）；
- * - 唯一折展入口是标题按钮（标题 + 旋转箭头 + 收起态右侧 rollup 摘要）；
- * - 主区有活跃项且折叠项非空时，在正文底部渲染「+N」次级抽屉栏（带失败红点）；
- * - 单层回退（主区为空）由调用方直接把折叠内容作为 children 传入，不传 drawer 属性。
+ * - 折叠态箭头指向右（›），展开态旋转 90° 指向下（⌄）；
+ * - 主体与次级「+N」抽屉统一使用 CSS Grid 0fr → 1fr + opacity 过渡 + inert / aria-hidden 隔离隐藏焦点。
  */
 export const BoardSection = memo(function BoardSection({
 	id,
@@ -104,7 +103,7 @@ export const BoardSection = memo(function BoardSection({
 
 	return (
 		<section
-			className={css.section}
+			className={`${css.card} ${css.section}`}
 			data-testid={`board-section-${id}`}
 			data-board-section={id}
 			data-open={open ? "true" : "false"}
@@ -155,36 +154,53 @@ export const BoardSection = memo(function BoardSection({
 				</button>
 				{headerAction ? <div className={css.headerAction}>{headerAction}</div> : null}
 			</div>
-			{open && (
-				<div id={bodyId} className={css.secBody} data-testid={`board-body-${id}`}>
-					{children}
-					{hasDrawer && (
-						<div className={css.moreBlock}>
-							<button
-								type="button"
-								className={css.moreBtn}
-								data-testid={`board-more-${id}`}
-								aria-expanded={drawerOpen}
-								aria-controls={drawerId}
-								title={moreTitle}
-								onClick={onToggleDrawer}
-							>
-								{remainingHasFailure && (
-									<span className={css.moreDot} data-testid={`board-more-dot-${id}`} title={hasFailedLabel} aria-hidden="true" />
-								)}
-								<span className={css.moreLabel}>{moreLabel}</span>
-								<span className={css.moreCount}>· {remainingCount}</span>
-								<IconChevronDown14 size={11} className={css.moreChev} aria-hidden="true" />
-							</button>
-							{drawerOpen && (
-								<div id={drawerId} className={css.moreDrawer} data-testid={`board-drawer-${id}`}>
-									{drawerContent}
+
+			<div
+				id={bodyId}
+				className={css.collapseWrap}
+				data-open={open ? "true" : "false"}
+				data-testid={`board-body-${id}`}
+				inert={!open}
+				aria-hidden={!open}
+			>
+				<div className={css.collapseInner}>
+					<div className={css.secBodyInner}>
+						{children}
+						{hasDrawer && (
+							<div className={css.moreBlock}>
+								<button
+									type="button"
+									className={css.moreBtn}
+									data-testid={`board-more-${id}`}
+									aria-expanded={drawerOpen}
+									aria-controls={drawerId}
+									title={moreTitle}
+									onClick={onToggleDrawer}
+								>
+									{remainingHasFailure && (
+										<span className={css.moreDot} data-testid={`board-more-dot-${id}`} title={hasFailedLabel} aria-hidden="true" />
+									)}
+									<span className={css.moreLabel}>{moreLabel}</span>
+									<span className={css.moreCount}>· {remainingCount}</span>
+									<IconChevronDown14 size={11} className={css.moreChev} aria-hidden="true" />
+								</button>
+								<div
+									id={drawerId}
+									className={css.collapseWrap}
+									data-open={drawerOpen ? "true" : "false"}
+									data-testid={`board-drawer-${id}`}
+									inert={!drawerOpen}
+									aria-hidden={!drawerOpen}
+								>
+									<div className={css.collapseInner}>
+										<div className={css.moreDrawer}>{drawerContent}</div>
+									</div>
 								</div>
-							)}
-						</div>
-					)}
+							</div>
+						)}
+					</div>
 				</div>
-			)}
+			</div>
 		</section>
 	);
 });

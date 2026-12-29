@@ -271,6 +271,7 @@ describe("UsageWorkspaceView", () => {
 	});
 
 	it("4 张指标卡齐全：Token / 请求数 / 估算费用 / 来自缓存", async () => {
+		usageHandler = () => makePayload("30");
 		render(<UsageWorkspaceView />);
 		await waitFor(() => expect(screen.getByTestId("usage-metrics-grid")).toBeTruthy());
 
@@ -333,7 +334,7 @@ describe("UsageWorkspaceView", () => {
 	it("切换「7 天」按钮发起 range=7 请求，并支持自定义日期与导出", async () => {
 		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 		render(<UsageWorkspaceView />);
-		await waitFor(() => expect(usageCalls.some((url) => url === "/api/usage?range=30")).toBe(true));
+		await waitFor(() => expect(usageCalls.some((url) => url === "/api/usage?range=1")).toBe(true));
 		await waitFor(() => expect(screen.getByTestId("usage-metrics-grid")).toBeTruthy());
 
 		const sevenButton = screen.getByRole("button", { name: "7 天" });
@@ -625,7 +626,77 @@ describe("UsageWorkspaceView", () => {
 		}
 	});
 
+	it("今天使用完整时间轴，键盘和指标切换更新趋势，不制造未来时段数据", async () => {
+		usageHandler = () => {
+			const result = makePayload("1");
+			result.buckets[9]!.modelTokens = [3000, 700, 200];
+			return result;
+		};
+		render(<UsageWorkspaceView />);
+		const card = await screen.findByTestId("usage-trend-card");
+		expect(screen.getByRole("button", { name: "今天" }).getAttribute("aria-pressed")).toBe("true");
+		expect(card.textContent).toContain("每小时用量");
+		expect(card.textContent).toContain("21时");
+		expect(within(card).getByTestId("usage-trend-peak").textContent).toBe("4,000");
+		expect(within(card).getByTestId("usage-trend-now")).toBeTruthy();
+		expect(within(card).queryByTestId("usage-trend-hit-17")).toBeNull();
+		const bar = within(card).getByTestId("usage-trend-bar-9");
+		expect(bar.querySelectorAll("[data-model]")).toHaveLength(4);
+		const plot = within(card).getByRole("slider");
+		fireEvent.keyDown(plot, { key: "Home" });
+		fireEvent.keyDown(plot, { key: "ArrowRight" });
+		expect(within(card).getByTestId("usage-trend-tooltip").textContent).toContain("1时");
+		fireEvent.keyDown(plot, { key: "Escape" });
+		expect(within(card).queryByTestId("usage-trend-tooltip")).toBeNull();
+		for (const key of ["requests", "cost", "cache", "tokens"]) {
+			const metric = screen.getByTestId(`usage-metric-${key}`);
+			fireEvent.click(metric);
+			expect(metric.getAttribute("aria-pressed")).toBe("true");
+			expect(card.getAttribute("data-metric")).toBe(key);
+		}
+		expect(usageCalls).toHaveLength(1);
+	});
+
+	it("图例和明细保留完整模型标识，只缩短唯一的名称，也检查被合并的模型", async () => {
+		usageHandler = () => {
+			const result = makePayload("1");
+			result.buckets[9]!.modelTokens = [3000, 700, 200];
+			const ids = ["router/team/unique-model", "first/shared-model", "plain", "second/shared-model"];
+			result.breakdownByModel = result.breakdownByModel.map((row, i) => ({ ...row, key: ids[i]!, label: ids[i]! }));
+			return result;
+		};
+		render(<UsageWorkspaceView />);
+		const chart = await screen.findByTestId("usage-trend-card");
+		const list = screen.getByTestId("usage-breakdown-list");
+		for (const container of [chart, list]) {
+			expect(within(container).getByText("unique-model").closest("[title]")?.getAttribute("title")).toContain("router/team/unique-model");
+			expect(within(container).getByText("first/shared-model")).toBeTruthy();
+		}
+		expect(chart.querySelector('[data-model="router/team/unique-model"]')).toBeTruthy();
+		expect(within(list).getByText("second/shared-model")).toBeTruthy();
+	});
+
+	it("长跨度区间标注真实的月或周，同步显示未定价状态", async () => {
+		usageHandler = () => {
+			const result = makePayload("all");
+			result.buckets = [bucket("2026-09", "2026/9", 15000, 5)];
+			result.totals.cost = 0;
+			result.totals.unpricedTokens = result.totals.tokens;
+			return result;
+		};
+		render(<UsageWorkspaceView />);
+		const card = await screen.findByTestId("usage-trend-card");
+		expect(card.textContent).toContain("每月用量");
+		expect(screen.getByTestId("usage-metric-cost").textContent).toContain("暂无定价");
+		expect(screen.getByTestId("usage-metric-cost").textContent).not.toContain("$0.00");
+		usageHandler = () => ({ ...makePayload("all"), granularity: "week" });
+		fireEvent.click(screen.getByRole("button", { name: "全部" }));
+		await waitFor(() => expect(card.textContent).toContain("每周用量"));
+		expect(card.textContent).not.toContain("每日用量");
+	});
+
 	it("趋势图 hover 显示 tooltip；小时分布高亮最忙 2 小时窗口并给出摘要", async () => {
+		usageHandler = () => makePayload("30");
 		render(<UsageWorkspaceView />);
 		await waitFor(() => expect(screen.getByTestId("usage-trend-card")).toBeTruthy());
 		expect(screen.getByTestId("usage-trend-average")).toBeTruthy();
@@ -669,7 +740,7 @@ describe("UsageWorkspaceView", () => {
 		render(<UsageWorkspaceView />);
 		await waitFor(() => expect(screen.getByTestId("usage-metrics-grid")).toBeTruthy());
 		fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-		await waitFor(() => expect(usageCalls.some((url) => url.includes("force=1") && url.includes("range=30"))).toBe(true));
+		await waitFor(() => expect(usageCalls.some((url) => url.includes("force=1") && url.includes("range=1"))).toBe(true));
 	});
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useChartTooltip } from "./useChartTooltip";
 import type { UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
 import { fill, type UsageDict } from "@/i18n-usage";
 import {
@@ -25,7 +26,7 @@ export interface UsageHourDistributionProps {
 
 /** 行 5 右侧「按小时的分布」：近 30 天 24 根暖橙柱，最忙的连续 2 小时窗口背后铺柔色背景块。 */
 export function UsageHourDistribution({ payload, t, lang }: UsageHourDistributionProps) {
-	const [hover, setHover] = useState<number | null>(null);
+	const { value: hover, setValue: setHover, wrapRef: plotRef, touchStartRef } = useChartTooltip<number>("[data-hour]");
 	const distribution = useMemo(() => {
 		const list = payload.hourDistribution;
 		return Array.from({ length: 24 }, (_, hour) => {
@@ -74,7 +75,7 @@ export function UsageHourDistribution({ payload, t, lang }: UsageHourDistributio
 				<span className={styles.cardMeta}>{t.uHourDistRange}</span>
 			</div>
 
-			<div className={styles.hourPlot}>
+			<div className={styles.hourPlot} ref={plotRef}>
 				<div className={styles.hourBars} role="img" aria-label={t.uHourDistAria}>
 					{bands.map((band, index) => (
 						<span
@@ -95,6 +96,12 @@ export function UsageHourDistribution({ payload, t, lang }: UsageHourDistributio
 								data-peak={item.hour === peakHour ? "true" : undefined}
 								data-testid={`usage-hour-slot-${item.hour}`}
 								onMouseEnter={() => setHover(item.hour)}
+								onPointerDown={(event) => {
+									if (event.pointerType !== "mouse") {
+										touchStartRef.current = { x: event.clientX, y: event.clientY };
+										setHover(item.hour);
+									}
+								}}
 								onMouseLeave={() => setHover((current) => (current === item.hour ? null : current))}
 							>
 								{item.tokens > 0 ? <span className={styles.hourBar} style={{ height: `${heightPct}%` }} /> : null}
@@ -115,8 +122,8 @@ export function UsageHourDistribution({ payload, t, lang }: UsageHourDistributio
 						role="tooltip"
 						data-testid="usage-hour-tooltip"
 						style={{
-							left: `${Math.min(92, Math.max(8, ((hovered.hour + 0.5) / 24) * 100))}%`,
-							top: `${maxTokens > 0 ? Math.max(44, 134 - (hovered.tokens / maxTokens) * 130) : 44}px`,
+							left: `clamp(96px, ${((hovered.hour + 0.5) / 24) * 100}%, 100% - 96px)`,
+							top: `max(40px, calc((100% - 22px) * ${maxTokens > 0 ? 1 - hovered.tokens / maxTokens : 0}))`,
 						}}
 					>
 						<div className={styles.tooltipTitle}>{localizeHourLabel(hovered.label, lang)}</div>

@@ -1,14 +1,8 @@
 "use client";
 
-import { safeLocalStorage } from "@/lib/browser-storage";
 
-/**
- * 对话视图 —— 过程步骤。
- * 每个回合 = 用户消息 → 过程（叙述句是阶段标题，其下是带图标的步骤列表）→ 最终回答。
- * 进行中的思考 / 命令用闪光渐变的状态词；回合结束后过程折成一行活动统计
- * 「已查阅 N 项，已执行 N 命令，已修改 N 文件」（同 ZCode，零计数不显示），展开后各行保持原有时序、编辑保留 diff。
- */
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+/** 对话按 Pi 消息顺序排版，叙述分隔相邻操作，最终回答保留独立的操作行。 */
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import {
@@ -48,10 +42,13 @@ import { PiMark } from "@/components/PiMark";
 import { PreviewImage } from "@/components/PreviewImage";
 import { ChatScrollContext, type ChatScroll } from "@/components/chat/chat-scroll";
 import { MarkdownActionsProvider, type MarkdownActions } from "@/components/chat/markdown-actions";
+import { MessageEditor, ReeditIcon, UserImages, type EditablePrompt, type ResendMessage } from "@/components/chat/MessageEditor";
+import { ActivityRun, ToolIcon } from "@/components/chat/ActivityRun";
 import { WebSourcesPanel, WebSourcesTrigger } from "@/components/chat/web-sources";
 import { ViewedImages } from "@/components/chat/viewed-images";
 import { imageToolsFromMessages, toolImagePreviews } from "@/lib/chat/tool-images";
 import { useChatReadingAnchor } from "@/components/chat/reading-anchor";
+import { useChatWidth } from "@/components/chat/useChatWidth";
 import { useI18n } from "@/i18n";
 import { fmtDuration, fmtPercent, fmtThroughput, fmtTokens } from "@/lib/format";
 import { fileIconSrc } from "@/lib/file-icons";
@@ -60,9 +57,7 @@ import type { ContextResource, TrajTokens, WebMessage, WebStats } from "@/lib/ty
 import {
 	extractWebQuery,
 	formatWebUrlLabel,
-	mergeWebSources,
 	normalizeWebUrl,
-	type WebSource,
 } from "@/lib/web-search";
 import {
 	classifyModelError,
@@ -72,9 +67,6 @@ import {
 	compactPathsInText,
 	describeCommandIntent,
 	displayToolName,
-	firstSentence,
-	langOfPath,
-	previewSide,
 	relativizePath,
 	skillNameFromRead,
 	splitLines,
@@ -86,14 +78,9 @@ import {
 import {
 	buildProcessBlocks,
 	collectToolWebData,
-	countActivity,
-	EMPTY_WEB_SOURCES,
-	itemWebInfo,
 	nestedNodes,
-	type ActivityCounts,
 	type ProcessBlock,
 	type ProcessItem,
-	type ProcessRun,
 	type ToolNode,
 } from "@/lib/process-phases";
 
@@ -298,11 +285,31 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs?: 
 	);
 }
 
+function MessageClock({ time, start }: { time: number; start: boolean }) {
+	const { t } = useI18n();
+	const [recent, setRecent] = useState(false);
+	useEffect(() => {
+		const delay = time + 60_000 - Date.now();
+		const showRecent = start && delay > 0 && delay <= 60_000;
+		setRecent(showRecent);
+		if (!showRecent) return;
+		const timer = setTimeout(() => setRecent(false), delay);
+		return () => clearTimeout(timer);
+	}, [start, time]);
+	const label = formatMessageClock(time, t);
+	return (
+		<span className={start ? "msg-clock msg-clock-start" : "msg-clock"} title={label} suppressHydrationWarning>
+			{recent ? t.messageJustNow : label}
+		</span>
+	);
+}
+
 function MessageActions({
 	text,
 	image,
 	onFork,
 	onEdit,
+	onReedit,
 	durationMs,
 	usage,
 	provider,
@@ -316,6 +323,7 @@ function MessageActions({
 	onFork?: () => void | Promise<unknown>;
 	/** 用户消息：原地编辑后重新发送（模型从这条消息重新回答） */
 	onEdit?: () => void;
+	onReedit?: () => void;
 	/** 回合墙钟耗时（最终回答时间戳 − 回合首条用户消息时间戳），dsh runMs 的对应物 */
 	durationMs?: number;
 	usage?: TurnUsage;
@@ -333,15 +341,16 @@ function MessageActions({
 	const hasCopyText = text.trim().length > 0;
 	const canCopy = hasCopyText || Boolean(image);
 	const hasMeta = durationMs !== undefined || Boolean(usage) || Boolean(provider) || Boolean(model);
-	const clock = time === undefined ? null : (
-		<span className={`msg-clock ${clockStart ? "msg-clock-start" : ""}`} style={{ whiteSpace: "nowrap" }} suppressHydrationWarning>
-			{formatMessageClock(time, t)}
-		</span>
-	);
-	if (!canCopy && !onEdit && !onFork && !hasMeta && !clock) return null;
+	const clock = time === undefined ? null : <MessageClock time={time} start={clockStart} />;
+	if (!canCopy && !onEdit && !onReedit && !onFork && !hasMeta && !clock) return null;
 	return (
 		<div className="msg-actions">
 			{clockStart && clock}
+			{onReedit && (
+				<button type="button" className="icon-btn msg-reedit-action" aria-label={t.reeditFromHere} onClick={onReedit}>
+					<ReeditIcon />
+				</button>
+			)}
 			{canCopy && (
 				<button
 					className="icon-btn"
@@ -390,13 +399,7 @@ function MessageActions({
 	);
 }
 
-// ---------- 过程步骤（Pi 版）----------
-// 叙述句是阶段标题（基线对齐，主色），其下是带图标的步骤列表（Grok 的图标步骤 + Codex 的一行一命令）；
-// 进行中的思考 / 命令用闪光渐变的英文状态词；回合结束后每个阶段下的思考与命令折成一行
-// 「思考了 1m 12s，运行了 6 条命令」（Claude Code 的折叠摘要），编辑文件保留 diff；末尾 π 记号做工作指示。没有连线。
-
-/** 命令输出默认露出的行数 */
-const PREVIEW_LINES = 3;
+// ---------- 过程步骤 ----------
 
 /** 每秒刷新一次的已用时长（仅在 active 时计时） */
 function useElapsed(startedAt: number | undefined, active: boolean): number {
@@ -477,6 +480,8 @@ function KindIcon({ kind }: { kind: StepKind }) {
 			return <IconCloseOutline14 {...p} />;
 		case "retry":
 			return <IconRefreshOutline14 {...p} />;
+		case "other":
+			return <ToolIcon />;
 		case "work":
 			return <span className="pw-pi" aria-hidden="true"><PiMark size={14} /></span>;
 		case "skill":
@@ -486,10 +491,11 @@ function KindIcon({ kind }: { kind: StepKind }) {
 	}
 }
 
-function Step({ kind, tone = "dim", badgeTone, icon, live, hideIcon, className, children }: { kind: StepKind; tone?: StepTone; badgeTone?: StepBadgeTone; icon?: ReactNode; live?: boolean; hideIcon?: boolean; className?: string; children: ReactNode }) {
+function Step({ kind, tone = "dim", badgeTone, icon, live, hideIcon, expanded, className, children }: { kind: StepKind; expanded?: boolean; tone?: StepTone; badgeTone?: StepBadgeTone; icon?: ReactNode; live?: boolean; hideIcon?: boolean; className?: string; children: ReactNode }) {
 	const resolvedBadge = tone === "fail" ? "fail" : tone === "warn" ? "warn" : badgeTone ?? stepBadgeTone(kind, tone);
 	return (
-		<div className={className ? `pw-step ${className}` : "pw-step"} data-kind={kind} data-tone={tone} data-live={live || undefined}>
+		<div className={className ? `pw-step ${className}` : "pw-step"} data-kind={kind} data-tone={tone} data-live={live || undefined} data-expanded={expanded}>
+			{expanded !== undefined && <IconChevronRight14 size={14} className="pw-disclosure" aria-hidden />}
 			{!hideIcon && (
 				<span className="pw-icon" data-badge={resolvedBadge} aria-hidden>
 					{tone === "fail" ? <IconAlertCircle14 size={13} style={{ flex: "none" }} /> : (icon ?? <KindIcon kind={kind} />)}
@@ -524,53 +530,16 @@ function toolSummary(name: string, args: unknown, cwd?: string): { text: string;
 	return { text: (first ?? "").replace(/\s+/g, " ").slice(0, 160), scriptLines: 0 };
 }
 
-type Preview = { head?: string; lines: string[]; hidden: number; side?: "head" | "tail" };
-
-/** ⎿ 结果预览：查看类命令看开头、构建测试类看结尾，搜索给条数，读取给行数 */
-function toolPreview(kind: ToolKind, state: ToolCardState, t: Dict, cwd?: string): Preview {
-	const running = state.state === "running";
-	const raw = (state.result ?? state.partialResult ?? "").replace(/\r/g, "");
-	const exitMatch = raw.match(/Command exited with code (\d+)/);
-	const exitCode = exitMatch ? Number(exitMatch[1]) : undefined;
-	const body = splitLines(raw).filter((l) => !/^Command exited with code \d+/.test(l));
-	const count = (k: string, v: number) => t[k].replace("{n}", String(v));
-	const rel = (lines: string[]) => lines.map((l) => compactPathsInText(l, cwd));
-	const tailBody = trimNoiseTail(body);
-	const tail = (n: number): Preview => ({ lines: rel(tailBody.slice(-n)), hidden: Math.max(0, body.length - Math.min(n, tailBody.length)), side: "tail" });
-	const head = (n: number): Preview => ({ lines: rel(body.slice(0, n)), hidden: Math.max(0, body.length - n), side: "head" });
-	const none: Preview = { lines: [], hidden: 0 };
-	const a = state.args as Record<string, unknown> | undefined;
-	const command = kind === "cmd" ? (str(a?.command) ?? str(a?.cmd) ?? str(a?.script) ?? "") : "";
-	const byCmd = (n: number) => (previewSide(cleanCommand(command, cwd).text) === "head" ? head(n) : tail(n));
-	if (running) return kind === "cmd" && body.length ? tail(PREVIEW_LINES) : none;
-	if (isCancelledTool(state.name, state.isError, raw)) {
-		const cleaned = cleanErrorPreviewLines(kind === "cmd" ? trimNoiseTail(body) : body, cwd);
-		const shown = kind === "cmd" ? cleaned.slice(-2) : cleaned.slice(0, 2);
-		return { head: t.turnAborted, lines: shown, hidden: Math.max(0, cleaned.length - shown.length), side: kind === "cmd" ? "tail" : "head" };
-	}
-	if (state.isError) {
-		const h = exitCode !== undefined && exitCode !== 0 ? `${t.toolFailed} · ${t.toolExit.replace("{code}", String(exitCode))}` : t.toolFailed;
-		const cleaned = cleanErrorPreviewLines(kind === "cmd" ? trimNoiseTail(body) : body, cwd);
-		const shown = kind === "cmd" ? cleaned.slice(-2) : cleaned.slice(0, 2);
-		return { head: h, lines: shown, hidden: Math.max(0, cleaned.length - shown.length), side: kind === "cmd" ? "tail" : "head" };
-	}
-	switch (kind) {
-		case "read": {
-			const lang = langOfPath(str(a?.path ?? a?.file_path) ?? "");
-			return { head: body.length ? `${count("resultRead", body.length)}${lang ? ` · ${lang}` : ""}` : t.toolNoOutput, lines: [], hidden: 0 };
-		}
-		case "search":
-			return body.length ? { head: count("resultFound", body.length), ...head(PREVIEW_LINES) } : { head: t.toolNoOutput, lines: [], hidden: 0 };
-		case "cmd": {
-			const h = exitCode !== undefined && exitCode !== 0 ? t.toolExit.replace("{code}", String(exitCode)) : undefined;
-			if (!body.length) return { head: h ?? t.toolNoOutput, lines: [], hidden: 0 };
-			return { head: h, ...byCmd(PREVIEW_LINES) };
-		}
-		case "write":
-			return none;
-		default:
-			return body.length ? head(2) : { head: t.toolNoOutput, lines: [], hidden: 0 };
-	}
+/** 成功与执行中的输出按需展开，失败或取消时预留简短的原因。 */
+function failurePreview(kind: ToolKind, output: string, cancelled: boolean, t: Dict, cwd?: string) {
+	const exit = /Command exited with code (\d+)/.exec(output);
+	const head = cancelled ? t.turnAborted : exit && Number(exit[1]) !== 0
+		? t.toolFailed + " · " + t.toolExit.replace("{code}", exit[1])
+		: t.toolFailed;
+	const body = splitLines(output.replace(/\r/g, "")).filter(line => !/^Command exited with code \d+/.test(line));
+	const tail = kind === "cmd";
+	const lines = cleanErrorPreviewLines(tail ? trimNoiseTail(body) : body, cwd);
+	return { head, lines: tail ? lines.slice(-2) : lines.slice(0, 2), hidden: Math.max(0, lines.length - 2), tail };
 }
 
 function stepVerb(t: Dict, kind: ToolKind, name: string): string {
@@ -655,8 +624,8 @@ const ToolStep = memo(function ToolStep({
 	const webSources = webInfo.sources;
 	const isWriteTool = name.toLowerCase() === "write";
 	const diff = useMemo(() => {
-		// 失败的编辑同样渲染 diff：出错信息单独展示，不因为失败就把红绿藏掉
-		if (kind !== "write" || !state || state.state !== "done") return null;
+		// 失败时只展示原因，避免把待写入的内容显示成实际增删。
+		if (kind !== "write" || !state || state.state !== "done" || state.isError) return null;
 		const parsed = parseUnifiedDiff(state.patch || output);
 		if (parsed) return parsed;
 		// pi 的 write 工具不带 patch：新文件按新增行展示（全绿 +），与 edit 的 diff 口径一致
@@ -702,28 +671,17 @@ const ToolStep = memo(function ToolStep({
 	const showCmdlineInOutput = Boolean(
 		fullCommand && (summary.scriptLines > 1 || fullCommand.trim() !== displayCmd.trim() || fullCommand.length > 64),
 	);
-	const formattedOutput = output
+	const formattedOutput = open && output
 		? output.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "").replace(/\n{3,}/g, "\n\n")
 		: "";
 	const hasDiff = Boolean(diff && diff.length);
 	const hasOutput = Boolean(output || state?.encodingLoss);
-	const preview = state ? toolPreview(kind, state, tt, cwd) : { lines: [], hidden: 0 };
-	const redundantSingleLineError =
-		failed &&
-		!fullCommand &&
-		!state?.encodingLoss &&
-		preview.hidden === 0 &&
-		preview.lines.length > 0 &&
-		splitLines(output ?? "").length <= 2;
-	const canExpand = hasOutput && !hasDiff && !running && !redundantSingleLineError;
-	const inlineStatusHead = failed || cancelled ? preview.head : undefined;
-	// Completed tools share a neutral summary; extensions own their specialized UI.
-	const showPreview = running
-		? Boolean(preview.head) || preview.lines.length > 0
-		: (failed || cancelled) && !open && (preview.lines.length > 0 || preview.hidden > 0);
+	const preview = failed || cancelled ? failurePreview(kind, output, cancelled, tt, cwd) : null;
+	const redundantSingleLineError = failed && !fullCommand && !state?.encodingLoss && preview && !preview.hidden && preview.lines.length > 0 && splitLines(output).length <= 2;
+	const canExpand = (hasOutput || showCmdlineInOutput) && !hasDiff && !redundantSingleLineError;
 	const lineInteractive = hasDiff || canExpand;
-	// 失败且有 diff 时，出错信息要完整可见（此时 diff 占用了展开位）
-	const showFullOutput = hasOutput && (open && canExpand || (failed && hasDiff));
+	const showFullOutput = open && canExpand;
+	const inlineStatusHead = preview?.head;
 	// 折叠时只留标题行：diff 正文整块不渲染（原来固定露出前 12 行，手机上十几次编辑
 	// 会把整段对话淹没）。标题里已经有「+N −M」，点标题行展开看全文。
 	const diffLines = hasDiff && diff ? (open ? diff : null) : null;
@@ -745,7 +703,6 @@ const ToolStep = memo(function ToolStep({
 			toggle();
 		}
 	};
-	const splitInteractiveLine = webRole !== null || webSources.length > 0;
 	const actionButtons = (
 		<>
 			{summary.scriptLines > 1 && <span className="pw-meta pw-cmd-lines">· {summary.scriptLines}L</span>}
@@ -783,15 +740,6 @@ const ToolStep = memo(function ToolStep({
 			)}
 		</>
 	);
-	const rawChevron = lineInteractive ? (
-		<span
-			className="pw-meta pw-touch-reveal opacity-0 group-hover/tool:opacity-100"
-			aria-hidden
-			style={{ display: "inline-flex", transform: open ? "rotate(90deg)" : undefined, transition: "transform var(--ds-duration-fast)", opacity: open ? 1 : undefined }}
-		>
-			<IconChevronRight14 size={11} />
-		</span>
-	) : null;
 	const webVerbNode = running ? (
 		<span className="pw-shimmer">{webRole === "fetch" ? t.stepWebFetching : t.stepWebSearching}</span>
 	) : (
@@ -819,7 +767,7 @@ const ToolStep = memo(function ToolStep({
 				<span className="pw-shimmer">{t.stepRunning}</span>
 			) : (
 				<span className="pw-verb" data-tone={failed || cancelled ? undefined : "exec"} data-failed={failed || undefined}>
-					{isGitCmd ? "Git" : stepVerb(tt, kind, name)}
+					{stepVerb(tt, kind, name)}
 				</span>
 			)}
 			{badge && <span className="pw-badge">{badge}</span>}
@@ -858,12 +806,12 @@ const ToolStep = memo(function ToolStep({
 			</>
 		);
 	const renderMainSlot = (content: ReactNode) =>
-		canExpand ? (
+		lineInteractive ? (
 			<button
 				type="button"
 				className="pw-line-main"
 				aria-expanded={open}
-				title={open ? t.collapseOutput : t.expandOutput}
+				title={open ? t.collapseOutput : hasDiff ? t.expandDiff : t.expandOutput}
 				onClick={toggle}
 			>
 				{content}
@@ -901,75 +849,54 @@ const ToolStep = memo(function ToolStep({
 		);
 	}
 	return (
-		<Step kind={stepKind} tone={running ? "live" : failed ? "fail" : "dim"} icon={stepIconNode} live={running} className="group/tool">
-			{splitInteractiveLine ? (
-				<div className={lineInteractive ? "pw-line pw-line-interactive" : "pw-line"}>
-					{webRole === "search" ? (
-						renderMainSlot(webSearchBody)
-					) : webRole === "fetch" ? (
-						<>
-							{renderMainSlot(
-								<>
-									{webVerbNode}
-									{badge && <span className="pw-badge">{badge}</span>}
-								</>,
-							)}
-							{webTargetHref ? (
-								<a
-									href={webTargetHref}
-									target="_blank"
-									rel="noopener noreferrer"
-									className="pw-arg pw-arg-web-link"
-									title={webTargetHref}
-								>
-									{formatWebUrlLabel(webTargetHref)}
-								</a>
-							) : summary.text ? (
-								<span className="pw-arg" title={argsTitle}>{summary.text}</span>
-							) : (
-								<span className="pw-arg" style={{ color: "var(--dsw-label-caption)" }}>{displayToolName(name)}</span>
-							)}
-						</>
-					) : (
-						renderMainSlot(regularSummaryNode)
-					)}
-					{webSources.length > 0 && (
-						<WebSourcesTrigger
-							sources={webSources}
-							expanded={sourcesOpen}
-							onToggle={() => setSourcesOpen((v) => !v)}
-						/>
-					)}
-					{diffStat && <span className="pw-phase-diff">{diffStat}</span>}
-					{inlineStatusHead && <span className="pw-meta pw-status-head" data-failed={failed || undefined}>{inlineStatusHead}</span>}
-					{webSources.length === 0 && rawChevron}
-					{actionButtons}
-				</div>
-			) : (
-				<div
-					className={lineInteractive ? "pw-line pw-line-interactive" : "pw-line"}
-					role={lineInteractive ? "button" : undefined}
-					tabIndex={lineInteractive ? 0 : undefined}
-					aria-expanded={lineInteractive ? open : undefined}
-					style={lineInteractive ? { cursor: "pointer" } : undefined}
-					title={lineInteractive ? (open ? t.collapseOutput : hasDiff ? t.expandDiff : t.expandOutput) : undefined}
-					onClick={lineInteractive ? toggle : undefined}
-					onKeyDown={lineInteractive ? onKey : undefined}
-				>
-					{regularSummaryNode}
-					{diffStat && <span className="pw-phase-diff">{diffStat}</span>}
-					{inlineStatusHead && <span className="pw-meta pw-status-head" data-failed={failed || undefined}>{inlineStatusHead}</span>}
-					{rawChevron}
-					{actionButtons}
-				</div>
-			)}
+		<Step kind={stepKind} tone={running ? "live" : failed ? "fail" : "dim"} icon={stepIconNode} live={running} expanded={lineInteractive ? open : undefined} className="group/tool">
+			<div className={lineInteractive ? "pw-line pw-line-interactive" : "pw-line"}>
+				{webRole === "search" ? (
+					renderMainSlot(webSearchBody)
+				) : webRole === "fetch" ? (
+					<>
+						{renderMainSlot(
+							<>
+								{webVerbNode}
+								{badge && <span className="pw-badge">{badge}</span>}
+							</>,
+						)}
+						{webTargetHref ? (
+							<a
+								href={webTargetHref}
+								target="_blank"
+								rel="noopener noreferrer"
+								className="pw-arg pw-arg-web-link"
+								title={webTargetHref}
+							>
+								{formatWebUrlLabel(webTargetHref)}
+							</a>
+						) : summary.text ? (
+							<span className="pw-arg" title={argsTitle}>{summary.text}</span>
+						) : (
+							<span className="pw-arg" style={{ color: "var(--dsw-label-caption)" }}>{displayToolName(name)}</span>
+						)}
+					</>
+				) : (
+					renderMainSlot(<>{regularSummaryNode}{diffStat && <span className="pw-phase-diff">{diffStat}</span>}</>)
+				)}
+				{webSources.length > 0 && (
+					<WebSourcesTrigger
+						sources={webSources}
+						expanded={sourcesOpen}
+						onToggle={() => setSourcesOpen((v) => !v)}
+					/>
+				)}
+				{inlineStatusHead && <span className="pw-meta pw-status-head" data-failed={failed || undefined}>{inlineStatusHead}</span>}
+				{actionButtons}
+			</div>
 			{sourcesOpen && webSources.length > 0 && (
 				<WebSourcesPanel
 					sources={webSources}
 					rawToggle={canExpand ? { open, onToggle: toggle } : undefined}
 				/>
 			)}
-			{showPreview && (
+			{preview && !open && (preview.lines.length > 0 || preview.hidden > 0) && (
 				<div
 					className="pw-result"
 					data-failed={failed || undefined}
@@ -979,13 +906,11 @@ const ToolStep = memo(function ToolStep({
 					onKeyDown={canExpand ? onKey : undefined}
 					title={canExpand ? (open ? t.collapseOutput : t.expandOutput) : undefined}
 				>
-					<span className="pw-lines">
-						{!inlineStatusHead && preview.head && <div className="pw-head">{preview.head}</div>}
-						{!open && preview.side === "tail" && preview.hidden > 0 && <div className="pw-more">… {t.moreLines.replace("{n}", String(preview.hidden))}</div>}
-						{!open && preview.lines.map((l, i) => <div key={i}>{l}</div>)}
-						{!open && preview.side !== "tail" && preview.hidden > 0 && <div className="pw-more">… {t.moreLines.replace("{n}", String(preview.hidden))}</div>}
-						{open && canExpand && <div className="pw-more">{t.collapseOutput}</div>}
-					</span>
+					<div className="pw-lines">
+						{preview.tail && preview.hidden > 0 && <div className="pw-more">… {t.moreLines.replace("{n}", String(preview.hidden))}</div>}
+						{preview.lines.map((line, i) => <div key={i}>{line}</div>)}
+						{!preview.tail && preview.hidden > 0 && <div className="pw-more">… {t.moreLines.replace("{n}", String(preview.hidden))}</div>}
+					</div>
 				</div>
 			)}
 			{diffLines && diffLines.length > 0 && (
@@ -1015,38 +940,17 @@ const ToolStep = memo(function ToolStep({
 	);
 });
 
-// ---------- 思考步骤：进行中闪光「Thinking…」+ 流动的两行尾巴；完成后收成「思考 持续 Ns」 ----------
-
+// Pi 返回的 thinking 内容按需展开，流式增量不会挤开相邻操作。
 const ThinkStep = memo(function ThinkStep({ text, live, startedAt, durationMs }: { text: string; live?: boolean; startedAt?: number; durationMs?: number }) {
 	const [open, setOpen] = useState(false);
 	const { t } = useI18n();
 	const elapsed = useElapsed(startedAt, Boolean(live));
-	if (live) {
-		const one = text.replace(/\s+/g, " ").trim();
-		const tail = one.length > 220 ? `…${one.slice(-220)}` : one;
-		return (
-			<Step kind="think" tone="live" icon={<IconThinkBrain14 size={13} style={{ flex: "none" }} />} live>
-				<button type="button" className="pw-line pw-clickable" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={t.thinkLabel}>
-					<span className="pw-shimmer">{t.thinkingStepLive}…</span>
-					{startedAt && elapsed >= 3000 ? <span className="pw-meta">{fmtSpan(elapsed)}</span> : null}
-					{tail && <IconChevronRight14 size={11} className="pw-chev" />}
-				</button>
-				{open && text.trim() ? (
-					<pre className="pw-output pw-think-full">{text}</pre>
-				) : (
-					tail && <div className="pw-tail">{tail}</div>
-				)}
-			</Step>
-		);
-	}
-	// 完成后只留「思考」和持续时长（同 ZCode）；时长算不准或不足 1 秒时退回首句，正文点开或悬停再看
-	const lasted = durationMs !== undefined && durationMs >= 1000 ? t.thinkLasted.replace("{d}", fmtSpan(durationMs)) : "";
 	return (
-		<Step kind="think" className="pw-step-think-prose" icon={<IconThinkBrain14 size={13} style={{ flex: "none" }} />}>
-			<button type="button" className="pw-line pw-clickable pw-think-prose-line" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={firstSentence(text, 400)}>
-				<span className="pw-verb" data-tone="think">{t.thinkLabel}</span>{" "}
-				{lasted ? <span className="pw-meta">{lasted}</span> : <span className="pw-gist">{firstSentence(text, 180)}</span>}
-				<IconChevronRight14 size={11} className="pw-chev pw-hover-chev" />
+		<Step kind="think" tone={live ? "live" : "dim"} live={live} expanded={open}>
+			<button type="button" className="pw-line pw-clickable" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+				<span className={live ? "pw-shimmer" : "pw-verb"}>{live ? t.thinkingStepLive + "…" : t.thinkLabel}</span>
+				{live && elapsed >= 1000 && <span className="pw-meta">{fmtSpan(elapsed)}</span>}
+				{!live && durationMs !== undefined && durationMs >= 1000 && <span className="pw-meta">{t.thinkLasted.replace("{d}", fmtSpan(durationMs))}</span>}
 			</button>
 			{open && <pre className="pw-output pw-think-full">{text}</pre>}
 		</Step>
@@ -1109,7 +1013,7 @@ function RetryStep({ text }: { text: string }) {
 	const oneLine = text.replace(/\s+/g, " ").trim();
 	const [label, ...rest] = oneLine.split("：");
 	return (
-		<Step kind="retry" tone="warn" live>
+		<Step kind="retry" tone="warn" live expanded={open}>
 			<button type="button" className="pw-line pw-clickable" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
 				<span className="pw-verb" style={{ color: "var(--dsw-warn-text)" }}>{label}</span>
 				{!open && rest.length > 0 && <span className="pw-gist">{rest.join("：")}</span>}
@@ -1123,13 +1027,18 @@ function ContextStep({ resource, cwd }: { resource: ContextResource | string; cw
 	const [open, setOpen] = useState(false);
 	const { t } = useI18n();
 	const normalized = typeof resource === "string" ? { path: resource, content: "", source: "project" as const } : resource;
+	const label = (
+		<>
+			<span className="pw-verb">{t.contextInject}</span>
+			<span className="pw-arg" title={normalized.path}>{relativizePath(normalized.path, cwd)}</span>
+		</>
+	);
 	return (
-		<Step kind="context">
-			<button type="button" className="pw-line pw-clickable" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-				<span className="pw-verb">{t.contextInject}</span>
-				<span className="pw-arg" title={normalized.path}>{relativizePath(normalized.path, cwd)}</span>
-			</button>
-			{open && normalized.content && <pre className="pw-output" style={{ maxHeight: 160 }}>{normalized.content}</pre>}
+		<Step kind="context" expanded={normalized.content ? open : undefined}>
+			{normalized.content ? (
+				<button type="button" className="pw-line pw-clickable" aria-expanded={open} onClick={() => setOpen(value => !value)}>{label}</button>
+			) : <div className="pw-line">{label}</div>}
+			{open && <pre className="pw-output" style={{ maxHeight: 160 }}>{normalized.content}</pre>}
 		</Step>
 	);
 }
@@ -1156,7 +1065,7 @@ function SkillStep({ name, args }: { name: string; args: string }) {
 		</>
 	);
 	return (
-		<Step kind="skill">
+		<Step kind="skill" expanded={oneLine ? open : undefined}>
 			{oneLine ? (
 				<button type="button" className="pw-line pw-clickable" aria-expanded={open} onClick={() => setOpen((value) => !value)} title={args}>
 					{line}
@@ -1180,12 +1089,11 @@ function CustomStep({ customType, text }: { customType: string; text: string }) 
 	const oneLine = text.replace(/\s+/g, " ").trim();
 	const label = customType || t.customMessage;
 	return (
-		<Step kind="custom">
+		<Step kind="custom" expanded={oneLine ? open : undefined}>
 			{oneLine ? (
 				<button type="button" className="pw-line pw-clickable" aria-expanded={open} onClick={() => setOpen((value) => !value)} title={`${t.customMessageTitle} · ${label}`}>
 					<span className="pw-verb">{label}</span>
 					{!open && <span className="pw-gist">{oneLine}</span>}
-					<IconChevronRight14 size={12} className="pw-chev" />
 				</button>
 			) : (
 				<div className="pw-line" title={t.customMessageTitle}>
@@ -1324,132 +1232,6 @@ function groupViewedImageReads(items: ProcessItem[]): ProcessItem[] {
 	return grouped;
 }
 
-function fillBold(template: string, vars: Record<string, string>): ReactNode[] {
-	return template.split(/(\{[a-z]+\})/g).map((chunk, i) => {
-		const key = chunk.startsWith("{") && chunk.endsWith("}") ? chunk.slice(1, -1) : "";
-		return key && key in vars ? <strong key={i}>{vars[key]}</strong> : chunk;
-	});
-}
-
-/** 活动统计的三段（已查阅 / 已执行 / 已修改）；零计数不显示，未闭合的组用进行时（同 ZCode） */
-function activitySegments(activity: ActivityCounts, closed: boolean, t: Dict): Array<{ template: string; n: number }> {
-	const seg = (n: number, done: string, doing: string) => {
-		if (!n) return null;
-		return { template: t[n === 1 ? `${closed ? done : doing}1` : closed ? done : doing], n };
-	};
-	return [
-		seg(activity.inspected, "sumInspected", "sumInspect"),
-		seg(activity.executed, "sumExecuted", "sumExecute"),
-		seg(activity.modified, "sumModified", "sumModify"),
-	].filter((s): s is { template: string; n: number } => s !== null);
-}
-
-function activityNode(segments: Array<{ template: string; n: number }>, t: Dict): ReactNode {
-	return segments.map((s, idx) => (
-		<Fragment key={idx}>
-			{idx > 0 && t.sumCommaJoin}
-			{fillBold(s.template, { n: String(s.n) })}
-		</Fragment>
-	));
-}
-
-/** 统计的纯文本，给悬停提示用（行上超长会省略） */
-function activityText(segments: Array<{ template: string; n: number }>, t: Dict): string {
-	return segments.map((s) => s.template.replace("{n}", String(s.n))).join(t.sumCommaJoin);
-}
-
-/** 活动统计前面的图标，优先级同 ZCode：修改 > 执行 > 查阅 */
-function ActivityIcon({ activity }: { activity: ActivityCounts }) {
-	const p = { size: 13, style: { flex: "none" as const } };
-	if (activity.modified) return <IconEditPencil14 {...p} />;
-	if (activity.executed) return <IconTerminalOutline16 {...p} />;
-	return <IconSearchOutline16 {...p} />;
-}
-
-function SummaryStep({ run, expanded, onToggle }: { run: ProcessRun; expanded: boolean; onToggle: () => void }) {
-	const { t } = useI18n();
-	const tt = t as unknown as Dict;
-	const [sourcesOpen, setSourcesOpen] = useState(false);
-	const isPureWeb = run.cmds === 0 && run.reads === 0 && run.searches === 0 && run.writes === 0 && (run.webSearches > 0 || run.webFetches > 0);
-	if (isPureWeb) {
-		const stepKind: StepKind = run.webSearches > 0 ? "web_search" : "web_fetch";
-		const label = run.webSearches > 0 ? t.sumWebSearched : t.sumWebFetched;
-		return (
-			<Step kind={stepKind} className="pw-step-summary">
-				<div className="pw-summary-row">
-					<button type="button" className="pw-line pw-clickable pw-summary pw-phase-head" aria-expanded={expanded} onClick={onToggle}>
-						<span className="pw-gist">{label}</span>
-						<IconChevronRight14 size={12} className="pw-chev" />
-					</button>
-					{run.webSources.length > 0 && (
-						<WebSourcesTrigger
-							sources={run.webSources}
-							expanded={sourcesOpen}
-							onToggle={() => setSourcesOpen((v) => !v)}
-						/>
-					)}
-				</div>
-				{sourcesOpen && run.webSources.length > 0 && <WebSourcesPanel sources={run.webSources} />}
-			</Step>
-		);
-	}
-	// 组头是活动统计；纯思考的组没有可统计的工具，退回思考时长
-	const segments = activitySegments(run.activity, run.closed, tt);
-	const head = segments.length > 0
-		? activityNode(segments, tt)
-		: run.durationMs !== undefined
-			? fillBold(t.sumThought, { d: fmtSpan(run.durationMs) })
-			: t.thinkLabel;
-	const headKind: StepKind = segments.length === 0
-		? "summary"
-		: run.activity.modified
-			? "write"
-			: run.activity.executed
-				? "cmd"
-				: run.webSearches > 0
-					? "web_search"
-					: run.webFetches > 0
-						? "web_fetch"
-						: run.reads > 0
-							? "read"
-							: "search";
-	const toggleButton = (
-		<button
-			type="button"
-			className="pw-line pw-clickable pw-summary pw-phase-head"
-			aria-expanded={expanded}
-			onClick={onToggle}
-			title={segments.length > 0 ? activityText(segments, tt) : undefined}
-		>
-			<span className="pw-gist">{head}</span>
-			<IconChevronRight14 size={12} className="pw-chev" />
-		</button>
-	);
-	return (
-		<Step
-			kind={headKind}
-			icon={segments.length > 0 ? <ActivityIcon activity={run.activity} /> : <IconThinkBrain14 size={13} style={{ flex: "none" }} />}
-			className="pw-step-summary"
-		>
-			{run.webSources.length > 0 ? (
-				<>
-					<div className="pw-summary-row">
-						{toggleButton}
-						<WebSourcesTrigger
-							sources={run.webSources}
-							expanded={sourcesOpen}
-							onToggle={() => setSourcesOpen((v) => !v)}
-						/>
-					</div>
-					{sourcesOpen && <WebSourcesPanel sources={run.webSources} />}
-				</>
-			) : (
-				toggleButton
-			)}
-		</Step>
-	);
-}
-
 function ItemView({ item, cwd, onInspectTool, onOpenFile }: { item: ProcessItem; cwd?: string; onInspectTool?: (toolCallId: string) => void; onOpenFile?: (path: string) => void }) {
 	switch (item.kind) {
 		case "think":
@@ -1578,40 +1360,22 @@ function userTextOf(message: WebMessage): string {
 		.join("\n");
 }
 
-/** 用户附带的图片；正常消息与技能消息共用一套排版（靠右、圆角、细描边） */
-function UserImages({ images, hasBubbleBelow = true }: { images: Array<{ type: "image"; data: string; mimeType: string; url?: string }>; hasBubbleBelow?: boolean }) {
-	if (!images.length) return null;
-	return (
-		<div className={`${hasBubbleBelow ? "mb-2 " : ""}flex max-w-[85%] flex-wrap justify-end gap-2 self-end`}>
-			{images.map((image, index) => (
-				<PreviewImage
-					key={index}
-					image={image}
-					images={images}
-					index={index}
-					className="max-h-72 max-w-full rounded-2xl object-contain"
-					style={{ border: "0.5px solid var(--dsw-border-l2)" }}
-				/>
-			))}
-		</div>
-	);
-}
-
 /** 行级 memo：流式期间只有最后一条消息变化，历史行全部跳过重渲染 */
 const UserMessage = memo(function UserMessage({
 	message,
 	onEditMessage,
+	onReedit,
 	hideTextBubble = false,
 	editInitialText,
 }: {
 	message: WebMessage;
-	onEditMessage?: (entryId: string, text: string) => void;
+	onEditMessage?: ResendMessage;
+	onReedit?: (source: EditablePrompt) => void;
 	/** 技能展开消息附带图片时，正文已在过程区渲染成 SkillStep，气泡不重复展示，仅保留图片与操作栏 */
 	hideTextBubble?: boolean;
 	/** 点开编辑框时的初始文本（例如把展开后的 <skill> 还原回 /skill:name 参数） */
 	editInitialText?: string;
 }) {
-	const { t } = useI18n();
 	const text = userTextOf(message);
 	const trimmedText = text.trim();
 	const hasVisibleText = !hideTextBubble && trimmedText.length > 0;
@@ -1619,81 +1383,16 @@ const UserMessage = memo(function UserMessage({
 	const hasImages = images.length > 0;
 	const initialDraft = editInitialText ?? (hasVisibleText ? text : "");
 	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState(initialDraft);
-	const editRef = useRef<HTMLTextAreaElement>(null);
-	const composingRef = useRef(false);
-	const sizedFor = useRef({ value: "", width: -1 });
-	useEffect(() => {
-		setEditing(false);
-	}, [message.id]);
-	const autoSize = useCallback(() => {
-		const ta = editRef.current;
-		if (!ta) return;
-		if (sizedFor.current.value === ta.value && sizedFor.current.width === ta.clientWidth) return;
-		ta.style.height = "auto";
-		ta.style.height = `${Math.min(Math.max(ta.scrollHeight, 68), 336)}px`;
-		sizedFor.current = { value: ta.value, width: ta.clientWidth };
-	}, []);
-	useLayoutEffect(() => {
-		if (!editing) {
-			composingRef.current = false;
-			sizedFor.current = { value: "", width: -1 };
-			return;
-		}
-		autoSize();
-	}, [editing, draft, autoSize]);
-	const canEdit = Boolean(onEditMessage && message.id && (hasVisibleText || hasImages));
-	if (editing) {
+	const source = message.id && (hasVisibleText || hasImages)
+		? { entryId: message.id, text: initialDraft, images }
+		: null;
+	useEffect(() => { setEditing(false); }, [message.id]);
+	if (editing && source && onEditMessage) {
 		return (
 			<div className="group mt-7 flex w-full flex-col items-end first:mt-0" data-role="user" data-message-id={message.id}>
-				{/* 编辑只改文字，图片由服务端从原消息里带进重发；照样显示，免得以为图被丢了 */}
-				<UserImages images={images} hasBubbleBelow />
-				<div className="msg-user-bubble w-full">
-					<textarea
-						ref={editRef}
-						className="w-full resize-none bg-transparent outline-none"
-						style={{ minHeight: 68, maxHeight: 336, font: "inherit", color: "inherit" }}
-						value={draft}
-						placeholder={t.inputPlaceholder}
-						aria-label={t.editMessage}
-						autoFocus
-						onChange={(e) => {
-							setDraft(e.target.value);
-							autoSize();
-						}}
-						onCompositionStart={() => { composingRef.current = true; }}
-						onCompositionEnd={() => { composingRef.current = false; }}
-						onKeyDown={(e) => {
-							if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
-							if (e.key === "Escape") { e.preventDefault(); setEditing(false); }
-							if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
-						}}
-					/>
-				</div>
-				<div className="mt-1.5 flex items-center gap-2">
-					<button type="button" className="btn-outline" style={{ height: 26, padding: "0 10px", fontSize: 12 }} onClick={() => setEditing(false)}>
-						{t.cancel}
-					</button>
-					<button
-						type="button"
-						className="btn-primary-white"
-						style={{ height: 26, padding: "0 12px", fontSize: 12 }}
-						disabled={!draft.trim() && !hasImages}
-						onClick={submit}
-					>
-						{t.sendEdit}
-					</button>
-				</div>
+				<MessageEditor key={source.entryId} source={source} onResend={onEditMessage} onClose={() => setEditing(false)} />
 			</div>
 		);
-	}
-	function submit() {
-		const next = draft.trim();
-		// 内容没改也允许重发：这个入口叫「取回编辑」，用户往往是想在同一位置重跑一遍，
-		// 「内容没变」不等于「意图没变」。无图时仍拦住空内容；带图消息允许补文字、删文字或原样重发图片。
-		if ((!next && !hasImages) || !onEditMessage || !message.id) return;
-		setEditing(false);
-		onEditMessage(message.id, next);
 	}
 	return (
 		// 回合边界：用户消息前留 28px（比回合内 8px 大得多），长对话里一眼找到“这一轮从哪开始”
@@ -1702,14 +1401,15 @@ const UserMessage = memo(function UserMessage({
 			{/* 用户消息也走 Markdown：贴进来的代码块/列表不再是一坨纯文本。
 			    技能展开的消息不会在这里出文字气泡（在回合层被识别成技能步骤，见 TurnBlockView）。 */}
 			{hasVisibleText && <div className="msg-user-bubble"><Markdown text={text} /></div>}
-			{/* 用户消息：时钟 + 复制（文字或纯图）+ 原地编辑重发（编辑后模型从这条消息重新回答） */}
+			{/* 用户消息：时间、取回到底部、复制、原地编辑 */}
 			{(hasVisibleText || hasImages) && (
 				<MessageActions
 					text={hasVisibleText ? text : ""}
 					image={!hasVisibleText ? images[0] : undefined}
 					clockStart={message.timestamp !== undefined}
 					time={message.timestamp}
-					onEdit={canEdit ? () => { setDraft(initialDraft); setEditing(true); } : undefined}
+					onReedit={source && onReedit ? () => onReedit(source) : undefined}
+					onEdit={source && onEditMessage ? () => setEditing(true) : undefined}
 				/>
 			)}
 		</div>
@@ -1783,6 +1483,7 @@ function TurnBlockView({
 	workingMessage,
 	onFork,
 	onEditMessage,
+	onReedit,
 	onInspectTool,
 	onOpenFile,
 }: {
@@ -1800,26 +1501,19 @@ function TurnBlockView({
 	workingMessage?: string | null;
 	onFork?: (entryId: string) => void;
 	/** 编辑该回合的用户消息并重新发送（模型从这条消息重新回答） */
-	onEditMessage?: (entryId: string, text: string) => void;
+	onEditMessage?: ResendMessage;
+	onReedit?: (source: EditablePrompt) => void;
 	onInspectTool?: (toolCallId: string) => void;
 	onOpenFile?: (path: string) => void;
 }) {
-	const { t } = useI18n();
-	const tt = t as unknown as Dict;
-	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-	const [processOpen, setProcessOpen] = useState(false);
-	const [turnSourcesOpen, setTurnSourcesOpen] = useState(false);
 	const user = turn.userIndex >= 0 ? messages[turn.userIndex] : undefined;
 	// 技能展开的用户消息不在这一层当「发言」渲染，改成本轮过程里的一个技能步骤
 	const skill = useMemo(() => (user ? parseExpandedSkill(userTextOf(user)) : null), [user]);
 	const assistants = turn.assistantIndexes;
 	const lastIdx = assistants[assistants.length - 1];
 	const turnLive = isStreaming && isLast;
-	// 正在流式的那条永远先在过程里，回合结束后才作为最终回答"走出"过程
 	// 正在流式的那条永远先在过程里，回合结束后才作为最终回答"走出"过程。
-	// 注意这里用 turnLive 而不是 isStreaming：发送新消息时（新回合刚挂上、助手还没开始回）
-	// isStreaming 已经是 true 了，但上一回合并不是正在流式的那个回合；否则它已经折叠的过程
-	// 会先展开再收起，看起来就是发消息前闪一下。
+	// 新消息只改变它所在的回合，历史回答不会在发送时重新变为叙述。
 	const finalIdx = lastIdx !== undefined && isFinalAnswer(messages[lastIdx]) && !(turnLive && lastIdx === lastAssistantIndex) ? lastIdx : -1;
 
 	// 连续相同的模型错误（内容为空的错误消息）合并成一行，标连续次数
@@ -1863,42 +1557,11 @@ function TurnBlockView({
 		return duration;
 	};
 	const lastStop = lastIdx !== undefined ? messages[lastIdx]?.stopReason : undefined;
-	// Failed turns must keep their terminal error(s) visibly surfaced outside any collapsed body.
-	let trailingErrorStart = items.length;
-	if (!turnLive && finalIdx < 0 && lastStop === "error") {
-		while (trailingErrorStart > 0 && items[trailingErrorStart - 1]?.kind === "error") trailingErrorStart -= 1;
-	}
-	const processItems = trailingErrorStart < items.length ? items.slice(0, trailingErrorStart) : items;
-	const visibleErrors = trailingErrorStart < items.length ? items.slice(trailingErrorStart) : [];
-	const canCollapseProcess = !turnLive && (finalIdx >= 0 || lastStop === "aborted" || (lastStop === "error" && processItems.length > 0));
-	const blocks: ProcessBlock[] = buildProcessBlocks(processItems, spanOf, { turnLive, cwd });
-	// 回合标题是整轮的活动统计（同 ZCode）。中止的回合仍写「已中止」；出错的回合保留红色状态点，
-	// 否则折叠时只剩一个中性的活动图标，看不出这一轮没跑完。
-	const turnActivity = countActivity(processItems);
-	const activityLabel = lastStop !== "aborted" ? activitySegments(turnActivity, true, tt) : [];
-	const showActivityIcon = activityLabel.length > 0 && lastStop !== "error";
-	// 整轮只有一组时不再套一层相同的统计：回合标题就是组头，展开直接是各行
-	const flatRun = canCollapseProcess && blocks.length === 1 && blocks[0].kind === "run" ? blocks[0] : null;
-	const turnWeb = (() => {
-		let hasWeb = false;
-		let hasSearch = false;
-		const batches: WebSource[][] = [];
-		for (const it of processItems) {
-			const info = itemWebInfo(it);
-			if (!info.hasWeb) continue;
-			hasWeb = true;
-			if (info.role !== "fetch") hasSearch = true;
-			if (info.sources.length > 0) batches.push(info.sources);
-		}
-		return {
-			hasWeb,
-			hasSearch,
-			sources: batches.length > 0 ? mergeWebSources(batches) : EMPTY_WEB_SOURCES,
-		};
-	})();
-	const hasCollapsibleSteps = processItems.length > 0 || Boolean(contextFiles?.length) || turnLive || Boolean(skill) || (isLast && Boolean(retryNotice));
-	const showProcess = hasCollapsibleSteps || visibleErrors.length > 0;
-	const processCollapsed = !processOpen && canCollapseProcess;
+	const blocks: ProcessBlock[] = buildProcessBlocks(items, spanOf, { turnLive, cwd });
+	const showProcess = items.length > 0 || Boolean(contextFiles?.length) || turnLive || Boolean(skill) || (isLast && Boolean(retryNotice));
+	const renderItem = (item: ProcessItem) => (
+		<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
+	);
 	const turnDurationMs = (() => {
 		const endIdx = finalIdx >= 0 ? finalIdx : (lastStop === "aborted" || lastStop === "error") ? lastIdx : -1;
 		if (endIdx < 0) return undefined;
@@ -1917,124 +1580,27 @@ function TurnBlockView({
 
 	return (
 		<>
-			{user && !skill && <UserMessage message={user} onEditMessage={onEditMessage} />}
+			{user && !skill && <UserMessage message={user} onEditMessage={onEditMessage} onReedit={onReedit} />}
 			{user && skill && userHasImages && (
 				<UserMessage
 					message={user}
 					onEditMessage={onEditMessage}
+					onReedit={onReedit}
 					hideTextBubble
 					editInitialText={promptTitleText(userTextOf(user))}
 				/>
 			)}
 			{showProcess && (
-				<div className="pw-turn" data-collapsed={processCollapsed || undefined}>
-					{hasCollapsibleSteps && canCollapseProcess && (
-						<div className="pw-turn-bar">
-							<button
-								type="button"
-								className="pw-turn-toggle"
-								aria-expanded={processOpen}
-								title={activityLabel.length > 0 ? activityText(activityLabel, tt) : undefined}
-								onClick={() => setProcessOpen((v) => !v)}
-							>
-								{showActivityIcon ? (
-									<span className="pw-turn-icon" aria-hidden="true">
-										<ActivityIcon activity={turnActivity} />
-									</span>
-								) : (
-									<span
-										className="pw-turn-dot"
-										data-tone={lastStop === "aborted" ? "warn" : lastStop === "error" ? "fail" : "done"}
-										aria-hidden="true"
-									/>
-								)}
-								<span className="pw-turn-label">
-									{lastStop === "aborted"
-										? (turnDurationMs !== undefined && turnDurationMs > 0
-											? `${t.turnAborted} · ${t.turnWorkedFor.replace("{duration}", fmtSpan(turnDurationMs))}`
-											: t.turnAborted)
-										: activityLabel.length > 0
-											? activityNode(activityLabel, tt)
-											: turnDurationMs !== undefined && turnDurationMs > 0
-												? t.turnWorkedFor.replace("{duration}", fmtSpan(turnDurationMs))
-												: lastStop === "error"
-													? t.modelError
-													: t.turnProcessToggle}
-								</span>
-								<IconChevronRight14 size={12} className="pw-turn-chev" />
-							</button>
-							{/* 整轮只有一组时组头的来源入口并到了这里：展开后也要留着去重后的总数 */}
-							{(processCollapsed || flatRun !== null) && turnWeb.hasWeb && (
-								<span className="pw-turn-web">
-									<IconGlobeOutline14 size={13} aria-hidden="true" />
-									{turnWeb.sources.length > 0 ? (
-										<>
-											<span className="pw-turn-web-label">{turnWeb.hasSearch ? t.stepWebSearched : t.stepWebFetched}</span>
-											<WebSourcesTrigger
-												sources={turnWeb.sources}
-												expanded={turnSourcesOpen}
-												onToggle={() => setTurnSourcesOpen((v) => !v)}
-											/>
-										</>
-									) : (
-										<button
-											type="button"
-											className="pw-turn-web-btn"
-											onClick={() => setProcessOpen(true)}
-										>
-											{turnWeb.hasSearch ? t.stepWebSearched : t.stepWebFetched}
-										</button>
-									)}
-								</span>
-							)}
-						</div>
-					)}
-					{hasCollapsibleSteps && (processCollapsed || flatRun !== null) && turnSourcesOpen && turnWeb.sources.length > 0 && (
-						<WebSourcesPanel sources={turnWeb.sources} />
-					)}
-					{hasCollapsibleSteps && (
-					<div className="pw-turn-body" data-collapsed={processCollapsed || undefined} inert={processCollapsed || undefined} aria-hidden={processCollapsed || undefined}>
-						<div className="pw-turn-body-inner">
-							{skill && <SkillStep name={skill.name} args={skill.args} />}
-							{contextFiles?.map((resource, i) => (
-								<ContextStep key={`ctx-${typeof resource === "string" ? resource : `${resource.source}-${resource.path}`}-${i}`} resource={resource} cwd={cwd} />
-							))}
-							{blocks.map((b) => {
-							if (b.kind === "item") return <ItemView key={b.item.key} item={b.item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />;
-							const open = b === flatRun || expanded.has(b.key);
-							return (
-								<div key={b.key} className="pw-run" data-open={open || undefined}>
-									{/* 整轮只有一组时回合标题就是组头，这里不再重复一行统计 */}
-									{b !== flatRun && (
-										<SummaryStep
-											run={b}
-											expanded={open}
-											onToggle={() => setExpanded((prev) => {
-												const next = new Set(prev);
-												if (next.has(b.key)) next.delete(b.key);
-												else next.add(b.key);
-												return next;
-											})}
-										/>
-									)}
-									{open && (
-										<div className="pw-phase-body">
-											{b.items.map((item) => (
-												<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
-											))}
-										</div>
-									)}
-								</div>
-							);
-							})}
-							{isLast && retryNotice && <RetryStep text={retryNotice} />}
-							{turnLive && streamStartedAt && <WorkingStep startedAt={streamStartedAt} outputTokens={outputTokens} workingMessage={workingMessage} />}
-						</div>
-					</div>
-					)}
-					{visibleErrors.map((item) => (
-						<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
+				<div className="pw-turn">
+					{skill && <SkillStep name={skill.name} args={skill.args} />}
+					{contextFiles?.map((resource, i) => (
+						<ContextStep key={`ctx-${typeof resource === "string" ? resource : `${resource.source}-${resource.path}`}-${i}`} resource={resource} cwd={cwd} />
 					))}
+					{blocks.map((block) => block.kind === "item" ? renderItem(block.item) : (
+						<ActivityRun key={block.key} run={block} renderItem={renderItem} />
+					))}
+					{isLast && retryNotice && <RetryStep text={retryNotice} />}
+					{turnLive && streamStartedAt && <WorkingStep startedAt={streamStartedAt} outputTokens={outputTokens} workingMessage={workingMessage} />}
 				</div>
 			)}
 			{finalIdx >= 0 && (
@@ -2322,6 +1888,7 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
 		prev.contextFiles !== next.contextFiles ||
 		prev.onFork !== next.onFork ||
 		prev.onEditMessage !== next.onEditMessage ||
+		prev.onReedit !== next.onReedit ||
 		prev.onInspectTool !== next.onInspectTool ||
 		prev.onOpenFile !== next.onOpenFile
 	) return false;
@@ -2360,30 +1927,9 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
 
 const TurnBlock = memo(TurnBlockView, turnBlockPropsEqual);
 
-const CHAT_WIDTH_KEY = "piweb.chatContentWidth";
-const CHAT_WIDTH_MIN = 480;
-const CHAT_WIDTH_MAX = 1200;
 /** 回合懒渲染：首屏完整渲染最近 N 回合；距视口 M px 内升级完整渲染 */
 const TURN_TAIL_FULL = 8;
 const TURN_NEAR_MARGIN = 1800;
-
-function resolveChatWidth(width: number, viewportWidth: number): number {
-	const max = Math.max(320, Math.min(CHAT_WIDTH_MAX, viewportWidth - 64));
-	return Math.max(Math.min(CHAT_WIDTH_MIN, max), Math.min(width, max));
-}
-
-function setChatWidth(root: HTMLElement, width: number | null): void {
-	const scope = root.closest<HTMLElement>(".pi-main");
-	if (!scope) return;
-	if (width === null) {
-		scope.style.removeProperty("--dsh-chat-content-width");
-		scope.style.removeProperty("--dsh-composer-card-max-width");
-		return;
-	}
-	const resolved = resolveChatWidth(width, root.clientWidth);
-	scope.style.setProperty("--dsh-chat-content-width", `${resolved}px`);
-	scope.style.setProperty("--dsh-composer-card-max-width", `${resolved + 32}px`);
-}
 
 export function ChatWindow({
 	messages,
@@ -2392,6 +1938,7 @@ export function ChatWindow({
 	cwd,
 	onFork,
 	onEditMessage,
+	onReedit,
 	isStreaming = false,
 	error,
 	connected = true,
@@ -2428,8 +1975,8 @@ export function ChatWindow({
 	/** 会话统计：工作指示里显示本轮输出 token */
 	stats?: WebStats | null;
 	onOpenTrajectory?: (toolCallId: string) => void;
-	/** 在本机编辑器打开工具行涉及的文件 */
-	onEditMessage?: (entryId: string, text: string) => void;
+	onEditMessage?: ResendMessage;
+	onReedit?: (source: EditablePrompt) => void;
 	onOpenFile?: (path: string) => void;
 	/** 正文行内代码里的路径：用页内文件查看器打开；没给就退回 onOpenFile（本机编辑器） */
 	onOpenPath?: (path: string) => void;
@@ -2441,8 +1988,8 @@ export function ChatWindow({
 }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
-	const widthPreference = useRef<number | null>(null);
-	const widthDrag = useRef<{ side: "left" | "right"; origin: number; width: number; pointerId: number } | null>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const widthHandle = useChatWidth(rootRef, contentRef);
 	const stickToBottom = useRef(true);
 	/** 上一次滚动事件时的 scrollTop：比它小就是在往上走（用户翻看、大纲 / 搜索跳转） */
 	const lastScrollTop = useRef(0);
@@ -2459,22 +2006,6 @@ export function ChatWindow({
 	// 点开走页内文件查看器（不离开页面，路径不存在时查看器自己会报「文件不存在」）。
 	const markdownActions = useMemo<MarkdownActions>(() => ({ openFile: onOpenPath ?? onOpenFile, workspaceCwd: cwd }), [onOpenPath, onOpenFile, cwd]);
 	const { t } = useI18n();
-	useEffect(() => {
-		const root = rootRef.current;
-		if (!root) return;
-		const saved = Number(safeLocalStorage.getItem(CHAT_WIDTH_KEY));
-		widthPreference.current = Number.isFinite(saved) && saved >= CHAT_WIDTH_MIN ? saved : null;
-		const syncWidth = () => setChatWidth(root, window.innerWidth <= 840 ? null : widthPreference.current);
-		const observer = new ResizeObserver(syncWidth);
-		observer.observe(root);
-		window.addEventListener("resize", syncWidth);
-		syncWidth();
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", syncWidth);
-			setChatWidth(root, null);
-		};
-	}, []);
 	// 脱离底部后累计的新内容条数（回到底部按钮上的角标）
 	const [unseen, setUnseen] = useState(0);
 	/** 是否已离开底部（state 版：ref 变化不会触发渲染，静态会话翻页时按钮出不来） */
@@ -2752,59 +2283,8 @@ export function ChatWindow({
 					aria-orientation="vertical"
 					aria-label={t.chatWidthHandle}
 					tabIndex={0}
-					onPointerDown={(event) => {
-						if (event.button !== 0 || !rootRef.current) return;
-						event.preventDefault();
-						const width = widthPreference.current ?? Math.max(580, Math.min(rootRef.current.clientWidth * 0.66, 760));
-						widthDrag.current = { side, origin: event.clientX, width, pointerId: event.pointerId };
-						event.currentTarget.setPointerCapture(event.pointerId);
-						event.currentTarget.dataset.dragging = "true";
-					}}
-					onPointerMove={(event) => {
-						const drag = widthDrag.current;
-						if (!drag || drag.pointerId !== event.pointerId || !rootRef.current) return;
-						const delta = (event.clientX - drag.origin) * (side === "right" ? 2 : -2);
-						drag.width = resolveChatWidth((widthPreference.current ?? drag.width) + delta, rootRef.current.clientWidth);
-						drag.origin = event.clientX;
-						widthPreference.current = drag.width;
-						setChatWidth(rootRef.current, drag.width);
-					}}
-					onPointerUp={(event) => {
-						const drag = widthDrag.current;
-						if (!drag || drag.pointerId !== event.pointerId) return;
-						widthDrag.current = null;
-						event.currentTarget.removeAttribute("data-dragging");
-						if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-						if (rootRef.current) {
-							const width = resolveChatWidth(drag.width, rootRef.current.clientWidth);
-							widthPreference.current = width;
-							safeLocalStorage.setItem(CHAT_WIDTH_KEY, String(width));
-							setChatWidth(rootRef.current, width);
-						}
-					}}
-					onPointerCancel={(event) => {
-						event.currentTarget.removeAttribute("data-dragging");
-						widthDrag.current = null;
-						if (rootRef.current) setChatWidth(rootRef.current, widthPreference.current);
-					}}
-					onLostPointerCapture={(event) => {
-						event.currentTarget.removeAttribute("data-dragging");
-						if (widthDrag.current) {
-							widthDrag.current = null;
-							if (rootRef.current) setChatWidth(rootRef.current, widthPreference.current);
-						}
-					}}
+					{...widthHandle(side)}
 					onWheel={(event) => scrollRef.current?.scrollBy({ top: event.deltaY })}
-					onKeyDown={(event) => {
-						if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && rootRef.current) {
-							event.preventDefault();
-							const delta = event.key === "ArrowRight" ? 24 : -24;
-							const width = resolveChatWidth((widthPreference.current ?? rootRef.current.clientWidth * 0.64) + delta, rootRef.current.clientWidth);
-							widthPreference.current = width;
-							safeLocalStorage.setItem(CHAT_WIDTH_KEY, String(width));
-							setChatWidth(rootRef.current, width);
-						}
-					}}
 				/>
 			))}
 			<ChatScrollContext.Provider value={chatScroll}>
@@ -2840,7 +2320,7 @@ export function ChatWindow({
 						scheduleUpgradeCheck();
 					}}
 				>
-					<div className="mx-auto flex w-full flex-col px-4 pt-6 pb-1.5" style={{ maxWidth: "var(--dsh-chat-content-width)" }}>
+					<div ref={contentRef} data-chat-content="" data-testid="chat-content" className="mx-auto flex w-full flex-col px-4 pt-6 pb-1.5" style={{ maxWidth: "var(--dsh-chat-content-width)" }}>
 						{loadingEarlier && (
 							<div className="mx-auto mb-2 flex items-center gap-2" role="status">
 								<span
@@ -2880,6 +2360,7 @@ export function ChatWindow({
 											workingMessage={workingMessage}
 											onFork={onFork}
 											onEditMessage={onEditMessage}
+											onReedit={onReedit}
 											onInspectTool={onOpenTrajectory}
 											onOpenFile={onOpenFile}
 										/>

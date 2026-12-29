@@ -54,6 +54,17 @@ describe("BranchSelector", () => {
 		expect(screen.queryByTestId("composer-branch-btn")).toBeNull();
 	});
 
+	it("can open a menu when a branch summary lacks lists", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({ success: true, data: { isRepo: true, current: "stable" } }),
+		}));
+		render(<BranchSelector cwd="/tmp/partial-summary" />);
+		const trigger = await screen.findByTestId("composer-branch-btn");
+		fireEvent.click(trigger);
+		expect(trigger.getAttribute("aria-expanded")).toBe("true");
+	});
+
 	it("shows current branch and supports switching and creating branches", async () => {
 		const payloadAfterSwitch = {
 			available: true,
@@ -326,5 +337,43 @@ describe("BranchSelector", () => {
 		} finally {
 			window.removeEventListener("keydown", windowKeyDown);
 		}
+	});
+
+	it("非摘要模式保持原触发器：带下拉箭头，不渲染胶囊或 diff 统计", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					success: true,
+					data: {
+						available: true,
+						isRepo: true,
+						root: "/tmp/repo",
+						current: "main",
+						detached: false,
+						local: [{ name: "main", kind: "local", current: true }],
+						remote: [],
+					},
+				}),
+			}),
+		);
+
+		render(
+			<I18nProvider initialLang="zh">
+				<BranchSelector cwd="/tmp/repo" diffStat={{ insertions: 12, deletions: 4, ahead: 2 }} />
+			</I18nProvider>,
+		);
+
+		const trigger = await screen.findByTestId("composer-branch-btn");
+		expect(trigger.getAttribute("data-summary")).toBeNull();
+		expect(trigger.className).not.toContain("pw-branch-pill");
+		expect(trigger.querySelectorAll("svg")).toHaveLength(2); // 分支图标 + 下拉箭头
+		expect(trigger.querySelector("[data-testid='composer-tray-diff']")).toBeNull();
+		expect(trigger.textContent).toBe("main");
+
+		fireEvent.click(trigger);
+		expect(await screen.findByTestId("composer-branch-menu")).toBeTruthy();
+		expect(screen.queryByTestId("branch-summary-popover")).toBeNull();
 	});
 });

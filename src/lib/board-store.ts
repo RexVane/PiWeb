@@ -9,7 +9,9 @@ import {
 	type BoardStoreState,
 } from "@/lib/contracts/kettu-refresh";
 
-const STORAGE_KEY = "piweb.boardState.v1";
+// v1 默认把看板放进工具抽屉。升级保留顺序/折叠等偏好，首次按独立卡片布局打开。
+const STORAGE_KEY = "piweb.boardState.v2";
+const LEGACY_STORAGE_KEY = "piweb.boardState.v1";
 
 interface PersistedBoardState {
 	boardPlacement: BoardPlacement;
@@ -56,7 +58,7 @@ function normalizeFlagMap(value: unknown): Record<string, boolean> {
 
 function createDefaultState(): CoreState {
 	return {
-		boardPlacement: "side",
+		boardPlacement: "floating",
 		floatingBoardOpen: false,
 		sectionOrder: [...BOARD_SECTION_IDS],
 		collapsedSections: {},
@@ -72,13 +74,14 @@ function loadInitial(): CoreState {
 	// 服务端渲染不读浏览器存储（避免把请求间的内存兜底状态带进 SSR 输出）。
 	if (typeof window === "undefined") return fallback;
 	try {
-		const raw = safeLocalStorage.getItem(STORAGE_KEY);
+		const current = safeLocalStorage.getItem(STORAGE_KEY);
+		const raw = current ?? safeLocalStorage.getItem(LEGACY_STORAGE_KEY);
 		if (!raw) return fallback;
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallback;
 		const p = parsed as Partial<PersistedBoardState>;
 		return {
-			boardPlacement: p.boardPlacement === "floating" ? "floating" : "side",
+			boardPlacement: current && p.boardPlacement === "side" ? "side" : "floating",
 			floatingBoardOpen: p.floatingBoardOpen === true,
 			sectionOrder: normalizeBoardOrder(p.sectionOrder),
 			collapsedSections: normalizeFlagMap(p.collapsedSections),

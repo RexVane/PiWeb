@@ -10,6 +10,8 @@ import { BoardSection, type BoardSectionShellProps } from "./BoardSection";
 import { StatusRow } from "./StatusRow";
 import css from "./BoardPanel.module.css";
 
+const ENDED_ONLY_PREVIEW_LIMIT = 5;
+
 export interface AgentsSectionProps {
 	shell: BoardSectionShellProps;
 	attentionDialogs: NonNullable<BoardPanelProps["attentionDialogs"]>;
@@ -21,10 +23,9 @@ export interface AgentsSectionProps {
 }
 
 /**
- * 智能体分区（适配 PiWeb 单智能体 + 工具调用模型）：
- * - 主区活跃行：待答确认对话框（警告瓷砖 + 待答圆点）与正在执行的顶层工具（旋转图标 + 计时）；
- * - 底部「已结束 · N」抽屉：最近 20 条已结束工具（✓ 成功 / ! 失败，失败带红点）；
- * - 主区为空且只有已结束工具时走单层回退，直接展示历史行。
+ * 智能体活动分区（表达 PiWeb 当前会话的模型工具活动与待答确认；无有效内容时由 BoardPanel 自动隐藏）：
+ * - 主区活跃行：待答确认对话框与正在执行的顶层工具调用；
+ * - 仅剩已结束工具且数量 ≤ 5 时按最近优先单层展示；超过 5 条时保留最近 3 条在主区、其余折叠进「已结束」抽屉。
  */
 export const AgentsSection = memo(function AgentsSection({
 	shell,
@@ -38,16 +39,32 @@ export const AgentsSection = memo(function AgentsSection({
 	const { t } = useBoardT();
 
 	const activeCount = attentionDialogs.length + runningTools.length;
-	const foldedCount = finishedTools.length;
-	const singleLayer = activeCount === 0 && foldedCount > 0;
-	const hasMore = activeCount > 0 && foldedCount > 0;
-	const hasFailure = finishedTools.some((tool) => tool.isError);
+	const totalEnded = finishedTools.length;
+	const singleLayer = activeCount === 0 && totalEnded > 0 && totalEnded <= ENDED_ONLY_PREVIEW_LIMIT;
+
+	const primaryEnded = activeCount === 0 && totalEnded > ENDED_ONLY_PREVIEW_LIMIT ? finishedTools.slice(0, 3) : [];
+	const foldedEnded =
+		activeCount > 0
+			? finishedTools
+			: totalEnded > ENDED_ONLY_PREVIEW_LIMIT
+				? finishedTools.slice(3)
+				: [];
+
+	const hasMore = foldedEnded.length > 0;
+	const hasFailure = foldedEnded.some((tool) => tool.isError);
 
 	const rollup = buildAgentsRollup(
-		{ attentionCount: attentionDialogs.length, runningCount: runningTools.length, endedCount: foldedCount },
+		{ attentionCount: attentionDialogs.length, runningCount: runningTools.length, endedCount: totalEnded },
 		{ idle: t("rollupIdle"), attention: t("rollupAttention"), running: t("rollupRunning"), ended: t("rollupEnded") },
 	);
-	const rollupDot = attentionDialogs.length > 0 || runningTools.length > 0 ? "live" : hasFailure ? "danger" : foldedCount > 0 ? "green" : null;
+	const rollupDot =
+		attentionDialogs.length > 0 || runningTools.length > 0
+			? "live"
+			: finishedTools.some((tool) => tool.isError)
+				? "danger"
+				: totalEnded > 0
+					? "green"
+					: "muted";
 
 	const renderAttentionRow = (dialog: NonNullable<BoardPanelProps["attentionDialogs"]>[number]) => (
 		<StatusRow
@@ -107,17 +124,21 @@ export const AgentsSection = memo(function AgentsSection({
 		/>
 	);
 
-	const activeRows = (
-		<>
-			{attentionDialogs.map(renderAttentionRow)}
-			{runningTools.map(renderRunningRow)}
-		</>
-	);
-	const emptyState = (
-		<div className={css.empty} data-testid="board-agents-empty">
-			{t("agentsEmpty")}
-		</div>
-	);
+	const mainRows =
+		activeCount > 0 ? (
+			<>
+				{attentionDialogs.map(renderAttentionRow)}
+				{runningTools.map(renderRunningRow)}
+			</>
+		) : singleLayer ? (
+			finishedTools.map(renderFinishedRow)
+		) : primaryEnded.length > 0 ? (
+			primaryEnded.map(renderFinishedRow)
+		) : (
+			<div className={css.empty} data-testid="board-agents-empty">
+				{t("agentsEmpty")}
+			</div>
+		);
 
 	return (
 		<BoardSection
@@ -128,13 +149,13 @@ export const AgentsSection = memo(function AgentsSection({
 			onToggleOpen={shell.onToggleOpen}
 			rollup={rollup}
 			rollupDot={rollupDot}
-			remainingCount={hasMore ? foldedCount : 0}
+			remainingCount={hasMore ? foldedEnded.length : 0}
 			remainingHasFailure={hasFailure}
 			moreLabel={t("moreEnded")}
 			moreTitle={t("sectionHasFailed")}
 			drawerOpen={shell.drawerOpen}
 			onToggleDrawer={shell.onToggleDrawer}
-			drawerContent={hasMore ? finishedTools.map(renderFinishedRow) : undefined}
+			drawerContent={hasMore ? foldedEnded.map(renderFinishedRow) : undefined}
 			dragging={shell.dragging}
 			dropPosition={shell.dropPosition}
 			onDragStart={shell.onDragStart}
@@ -148,7 +169,7 @@ export const AgentsSection = memo(function AgentsSection({
 			toggleLabel={t("sectionToggle", { section: t("sectionAgents") })}
 			hasFailedLabel={t("sectionHasFailed")}
 		>
-			{singleLayer ? finishedTools.map(renderFinishedRow) : activeCount > 0 ? activeRows : emptyState}
+			{mainRows}
 		</BoardSection>
 	);
 });

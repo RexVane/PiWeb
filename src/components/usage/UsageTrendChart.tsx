@@ -1,42 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { usePlotSize } from "./usePlotSize";
+import type { UsageBucket, UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
 import { fill, type UsageDict } from "@/i18n-usage";
-import { formatCompactNumber, formatInteger, formatUsd, localizeHourLabel, type CompactLang } from "@/lib/usage-stats-shared";
+import { cacheHitRatePercent, formatCompactNumber, formatDecimal, formatInteger, formatUsd, localizeHourLabel, usageModelLabels, type CompactLang } from "@/lib/usage-stats-shared";
+import type { UsageMetric } from "./UsageMetricsGrid";
 import { LineChartIcon } from "./UsageIcons";
 import styles from "./UsageWorkspaceView.module.css";
 
-const CHART_HEIGHT = 220;
-const FALLBACK_WIDTH = 720;
-const MARGIN = { top: 16, right: 10, bottom: 26, left: 48 };
+const COLORS = ["var(--usage-c1)", "var(--usage-c2)", "var(--usage-c3)", "var(--usage-other)"];
 
 function clamp(value: number, min: number, max: number): number {
 	if (max < min) return min;
 	return Math.max(min, Math.min(max, value));
-}
-
-/** 容器宽度测量：jsdom 或首屏 SSR 时回退到固定宽度，保证图表始终可渲染。 */
-function useContainerWidth(fallback: number): [RefObject<HTMLDivElement | null>, number] {
-	const ref = useRef<HTMLDivElement | null>(null);
-	const [width, setWidth] = useState(fallback);
-	useEffect(() => {
-		const element = ref.current;
-		if (!element) return;
-		const measure = () => {
-			const next = element.clientWidth;
-			if (next > 0) setWidth(next);
-		};
-		measure();
-		if (typeof ResizeObserver === "undefined") {
-			window.addEventListener("resize", measure);
-			return () => window.removeEventListener("resize", measure);
-		}
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, []);
-	return [ref, width];
 }
 
 function roundedTopBarPath(x: number, y: number, width: number, height: number, radius: number): string {
@@ -46,210 +23,225 @@ function roundedTopBarPath(x: number, y: number, width: number, height: number, 
 	return `M${x},${y + height}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${y + height}Z`;
 }
 
-/** 抽取互不重叠的 X 轴标签下标。 */
-function pickLabelIndices(count: number, hourly: boolean, plotWidth: number): number[] {
-	if (count <= 0) return [];
+function tickScale(max: number, metric: UsageMetric) {
+	if (metric === "cache") return { max: 100, ticks: [0, 25, 50, 75, 100] };
+	if (!max) return { max: 1, ticks: [0] };
+	const unit = 10 ** Math.floor(Math.log10(max / 4));
+	const step = Math.max(metric === "cost" ? 0 : 1, (unit * ([1, 2, 2.5, 5, 10].find(n => n * unit >= max / 4) ?? 10)));
+	const count = Math.ceil(max / step);
+	return { max: count * step, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
+}
+
+function labelIndices(count: number, hourly: boolean, width: number) {
 	if (hourly) {
-		const out: number[] = [];
-		for (let hour = 0; hour < count; hour += 3) out.push(hour);
-		return out;
+		const step = width < 220 ? 8 : width < 420 ? 6 : 3;
+		return Array.from({ length: 24 / step }, (_, i) => i * step);
 	}
-	const maxLabels = Math.max(2, Math.min(8, Math.floor(plotWidth / 72)));
-	if (count <= maxLabels) return Array.from({ length: count }, (_, index) => index);
-	const step = Math.ceil((count - 1) / (maxLabels - 1));
-	const out: number[] = [];
-	for (let index = 0; index < count; index += step) out.push(index);
-	return out;
+	const n = Math.min(count, Math.max(2, Math.floor(width / 66)));
+	if (n === 1) return [0];
+	return Array.from({ length: n }, (_, i) => Math.round(i * (count - 1) / (n - 1)));
+}
+
+function valueOf(item: Pick<UsageBucket, "cacheRead" | "input" | "cacheWrite" | "tokens" | "cost" | "requests">, metric: UsageMetric) {
+	return metric === "cache" ? cacheHitRatePercent(item.cacheRead, item.input, item.cacheWrite ?? 0) : item[metric];
+}
+
+type Series = { name: string; label?: string; total: number; color: string };
+
+function modelSeries(payload: UsageStatsPayload, t: UsageDict): Series[] {
+	const models = payload.breakdownByModel;
+	const size = payload.buckets.find(bucket => bucket.modelTokens?.length)?.modelTokens?.length;
+	if (!size || size > models.length) return [];
+	const labels = usageModelLabels(models);
+	const series: Series[] = models.slice(0, size).map((row, index) => ({
+		name: row.label, label: labels.get(row.key), total: row.tokens, color: COLORS[index]!,
+	}));
+	if (models.length > size) {
+		const remaining = models.slice(size).reduce((total, row) => total + row.tokens, 0);
+		series.push({ name: t.uOther, total: remaining, color: COLORS[3]! });
+	}
+	return series;
+}
+
+function parts(bucket: UsageBucket, series: Series[]) {
+	const values = bucket.modelTokens;
+	if (!values || !series.length) return [];
+	const other = bucket.tokens - values.reduce((sum, n) => sum + n, 0);
+	return series.map((item, i) => ({ ...item, value: values[i] ?? other })).filter(item => item.value > 0);
 }
 
 export interface UsageTrendChartProps {
 	payload: UsageStatsPayload;
+	metric: UsageMetric;
 	t: UsageDict;
 	lang: CompactLang;
 }
 
-/** 行 4 左侧趋势柱状图：纯 SVG 自绘，带 Y/X 轴、平均虚线、最大柱高亮与 hover tooltip。 */
-export function UsageTrendChart({ payload, t, lang }: UsageTrendChartProps) {
+export function UsageTrendChart({ payload, metric, t, lang }: UsageTrendChartProps) {
 	const buckets = payload.buckets;
-	const hourly = payload.range === "1" && !payload.customFrom;
-	const isCustom = Boolean(payload.customFrom && payload.customTo);
-	const [wrapRef, width] = useContainerWidth(FALLBACK_WIDTH);
+	const granularity = payload.granularity ?? (payload.range === "1" && !payload.customFrom ? "hour"
+		: /^\d{4}-\d{2}$/.test(buckets[0]?.key ?? "") ? "month" : "day");
+	const hourly = granularity === "hour";
+	const title = { hour: t.uTrendHourly, day: t.uTrendDaily, week: t.uTrendWeekly, month: t.uTrendMonthly }[granularity];
+	const metricLabel = { tokens: t.uMetricTokens, requests: t.uMetricRequests, cost: t.uMetricCost, cache: t.uMetricCache }[metric];
+	const { ref, width, height } = usePlotSize();
 	const [hover, setHover] = useState<number | null>(null);
+	const [selected, setSelected] = useState<number | null>(null);
+	useEffect(() => { setHover(null); setSelected(null); }, [payload, metric]);
 
-	const peak = useMemo(() => buckets.reduce((max, bucket) => (bucket.tokens > max ? bucket.tokens : max), 0), [buckets]);
-	const maxIndex = useMemo(() => (peak > 0 ? buckets.findIndex((bucket) => bucket.tokens === peak) : -1), [buckets, peak]);
-	const averageLine = Number.isFinite(payload.averageLinePerBucket) && payload.averageLinePerBucket > 0 ? payload.averageLinePerBucket : 0;
-	const maxValue = Math.max(peak, averageLine, 0);
-	const yScaleMax = maxValue > 0 ? maxValue : 1;
+	const values = buckets.map(bucket => valueOf(bucket, metric));
+	const total = valueOf(payload.totals, metric);
+	const peak = Math.max(0, ...values);
+	const peakIndex = peak ? values.indexOf(peak) : -1;
+	const hasPrice = metric !== "cost" || !payload.totals.unpricedTokens || total > 0;
+	const average = metric === "tokens" ? payload.averageLinePerBucket
+		: metric === "cache" ? total : total / Math.max(1, buckets.length);
+	const avgLabel = metric === "tokens" && payload.range !== "all" && !payload.customFrom ? t.uLegendAvg30 : t.uLegendAvg;
+	const series = useMemo(() => metric === "tokens" ? modelSeries(payload, t) : [], [metric, payload, t]);
+	const display = (value: number) => metric === "cost" ? formatUsd(value)
+		: metric === "cache" ? `${formatDecimal(value)}%` : formatCompactNumber(value, lang);
+	const label = (index: number) => localizeHourLabel(buckets[index]?.label ?? `${index}时`, lang);
+	const scale = tickScale(Math.max(peak, average), metric);
+	const left = clamp(Math.max(...scale.ticks.map(tick => display(tick).length)) * 6.5 + 12, 32, 82);
+	const top = 31;
+	const base = height - 30;
+	const plotHeight = Math.max(1, base - top);
+	const plotWidth = Math.max(1, width - left - 8);
+	// 今天始终按完整的一天定位。未来时段只画轴，不制造零用量记录或可交互的柱子。
+	const count = hourly ? 24 : Math.max(1, buckets.length);
+	const step = plotWidth / count;
+	const barWidth = Math.min(42, step * (count < 10 ? .65 : count < 60 ? .78 : .86));
+	const middle = (index: number) => left + (index + .5) * step;
+	const yOf = (value: number) => base - plotHeight * value / scale.max;
+	const nowX = left + step * (buckets.length - 1 + new Date(payload.generatedAt).getMinutes() / 60);
+	const active = hover ?? selected;
+	const detail = active === null ? undefined : buckets[active];
+	const tipWidth = Math.min(208, width);
+	const pointer = detail && active !== null ? active : Math.max(0, buckets.length - 1);
 
-	const innerWidth = Math.max(60, width - MARGIN.left - MARGIN.right);
-	const innerHeight = CHART_HEIGHT - MARGIN.top - MARGIN.bottom;
-	const count = Math.max(1, buckets.length);
-	const slotWidth = innerWidth / count;
-	const barGap = count <= 12 ? Math.min(7, slotWidth * 0.28) : count <= 40 ? Math.min(3, slotWidth * 0.22) : slotWidth > 2.5 ? 1 : 0.4;
-	const barWidth = Math.max(1, slotWidth - barGap);
-
-	const yOf = (value: number) => MARGIN.top + innerHeight - (value / yScaleMax) * innerHeight;
-	const ticks = maxValue > 0 ? [0, maxValue / 2, maxValue] : [0];
-	const labelIndices = pickLabelIndices(buckets.length, hourly, innerWidth);
-	const title = hourly ? t.uTrendHourly : t.uTrendDaily;
-	const avgLegend = !isCustom && payload.range !== "all" ? t.uLegendAvg30 : t.uLegendAvg;
-
-	const displayLabel = (label: string) => localizeHourLabel(label, lang);
-	const peakTokens = maxIndex >= 0 ? buckets[maxIndex]!.tokens : 0;
-
-	const avgText = hourly
-		? fill(t.uTrendAvgHourly, { avg: formatCompactNumber(averageLine, lang) })
-		: !isCustom && payload.range !== "all"
-			? fill(t.uTrendAvgDaily, { avg: formatCompactNumber(averageLine, lang) })
-			: fill(t.uTrendAvgBucket, { avg: formatCompactNumber(averageLine, lang) });
-
-	const hovered = hover !== null && hover >= 0 && hover < buckets.length ? buckets[hover]! : null;
+	const navigate = (event: KeyboardEvent) => {
+		let next = selected ?? pointer;
+		switch (event.key) {
+			case "ArrowLeft": case "ArrowDown": next--; break;
+			case "ArrowRight": case "ArrowUp": next++; break;
+			case "Home": next = 0; break;
+			case "End": next = buckets.length - 1; break;
+			case "Escape": setSelected(null); setHover(null); return;
+			default: return;
+		}
+		event.preventDefault();
+		setHover(null);
+		setSelected(clamp(next, 0, buckets.length - 1));
+	};
 
 	return (
-		<section className={styles.chartCard} aria-labelledby="usage-trend-title" data-testid="usage-trend-card">
+		<section id="usage-trend" className={styles.chartCard + " " + styles.trendCard} aria-labelledby="usage-trend-title"
+			data-testid="usage-trend-card" data-metric={metric} data-granularity={granularity}>
 			<div className={styles.chartHead}>
 				<h2 id="usage-trend-title" className={styles.cardTitle}>
 					<LineChartIcon size={15} className={styles.cardTitleIcon} />
 					{title}
 				</h2>
 				<div className={styles.legend}>
-					<span className={styles.legendItem}>
-						<span className={styles.legendDot} />
-						{fill(t.uLegendPi, { tokens: formatCompactNumber(payload.totals.tokens, lang) })}
-					</span>
-					<span className={styles.legendItem}>
-						<span className={styles.legendDash} />
-						{avgLegend}
-					</span>
+					{series.length ? series.map((item, i) => (
+						<span key={i} className={styles.legendItem} title={item.name + " · " + display(item.total)}>
+							<span className={styles.legendDot} style={{ background: item.color }} />
+							<span className={styles.legendName}>{item.label ?? item.name}</span>
+							<span className={styles.legendTotal}>{display(item.total)}</span>
+						</span>
+					)) : (
+						<span className={styles.legendItem}>
+							<span className={styles.legendDot} />
+							{metric === "tokens" ? fill(t.uLegendPi, { tokens: display(total) }) : `${metricLabel} ${hasPrice ? display(total) : "—"}`}
+						</span>
+					)}
+					{average > 0 && <span className={styles.legendItem}><span className={styles.legendDash} />{avgLabel}</span>}
 				</div>
 			</div>
 
-			<div className={styles.trendPlotWrap} ref={wrapRef}>
-				{buckets.length === 0 ? (
-					<div className={styles.bdEmpty}>{t.uEmptyRange}</div>
-				) : (
-					<svg className={styles.trendSvg} width={width} height={CHART_HEIGHT} viewBox={`0 0 ${width} ${CHART_HEIGHT}`} role="img" aria-label={t.uTrendAria}>
-						{/* 横向网格线与 Y 轴刻度 */}
-						{ticks.map((tick, index) => {
-							const y = yOf(tick);
+			<div className={styles.trendPlotWrap} ref={ref} tabIndex={buckets.length ? 0 : undefined}
+				role={buckets.length ? "slider" : undefined} aria-label={t.uTrendAria + " · " + metricLabel}
+				aria-valuemin={0} aria-valuemax={Math.max(0, buckets.length - 1)} aria-valuenow={pointer}
+				aria-valuetext={`${label(pointer)} · ${hasPrice ? display(values[pointer] ?? 0) : t.uUnpriced}`}
+				onFocus={e => { if (e.currentTarget.matches(":focus-visible")) setSelected(pointer); }}
+				onBlur={() => setSelected(null)} onKeyDown={navigate}>
+				<svg className={styles.trendSvg} width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden>
+					{scale.ticks.map(tick => (
+						<g key={tick}>
+							<line x1={left} x2={left + plotWidth} y1={yOf(tick)} y2={yOf(tick)} className={styles.gridLine} />
+							<text x={left - 8} y={yOf(tick) + 3.5} textAnchor="end" className={styles.axisLabel}>{display(tick)}</text>
+						</g>
+					))}
+					{detail && <rect x={left + pointer * step} y={top} width={step} height={plotHeight} className={styles.hoverBand} />}
+					<g key={metric + "-" + granularity + "-" + buckets[0]?.key} className={styles.barGroup}>
+						{buckets.map((bucket, index) => {
+							const value = values[index]!;
+							if (value <= 0) return null;
+							const x = middle(index) - barWidth / 2;
+							const pieces = parts(bucket, series);
+							if (!pieces.length) pieces.push({ value, name: metric, color: "var(--usage-c1)", total });
+							let offset = 0;
 							return (
-								<g key={`tick-${index}`}>
-									<line x1={MARGIN.left} x2={MARGIN.left + innerWidth} y1={y} y2={y} className={styles.gridLine} />
-									<text x={MARGIN.left - 8} y={y + 3.5} textAnchor="end" className={styles.axisLabel}>
-										{formatCompactNumber(tick, lang)}
-									</text>
+								<g key={bucket.key} data-testid={`usage-trend-bar-${index}`} data-dim={detail && index !== pointer || undefined}>
+									{pieces.map((part, i) => {
+										const h = plotHeight * part.value / scale.max;
+										offset += part.value;
+										return <path key={i} fill={part.color} data-model={series.length ? part.name : undefined}
+											d={roundedTopBarPath(x, yOf(offset), barWidth, h, i === pieces.length - 1 ? 3 : 0)} />;
+									})}
 								</g>
 							);
 						})}
-
-						{/* 平均线 */}
-						{averageLine > 0 ? (
-							<line
-								x1={MARGIN.left}
-								x2={MARGIN.left + innerWidth}
-								y1={clamp(yOf(averageLine), MARGIN.top, MARGIN.top + innerHeight)}
-								y2={clamp(yOf(averageLine), MARGIN.top, MARGIN.top + innerHeight)}
-								className={styles.avgLine}
-								data-testid="usage-trend-average"
-							/>
-						) : null}
-
-						{/* hover 背景条 */}
-						{hover !== null && hover >= 0 && hover < buckets.length ? (
-							<rect
-								x={MARGIN.left + hover * slotWidth}
-								y={MARGIN.top}
-								width={slotWidth}
-								height={innerHeight}
-								className={styles.hoverBand}
-								aria-hidden="true"
-							/>
-						) : null}
-
-						{/* 柱子 */}
-						{buckets.map((bucket, index) => {
-							if (bucket.tokens <= 0) return null;
-							const height = Math.max(1.5, (bucket.tokens / yScaleMax) * innerHeight);
-							const x = MARGIN.left + index * slotWidth + (slotWidth - barWidth) / 2;
-							const y = MARGIN.top + innerHeight - height;
-							const highlighted = index === maxIndex || (hourly && index === buckets.length - 1) || index === hover;
-							return (
-								<path
-									key={bucket.key}
-									d={roundedTopBarPath(x, y, barWidth, height, 3)}
-									className={highlighted ? styles.barHigh : styles.barLow}
-									data-testid={`usage-trend-bar-${index}`}
-									data-highlighted={highlighted ? "true" : undefined}
-								/>
-							);
-						})}
-
-						{/* X 轴标签 */}
-						{labelIndices.map((index) => {
-							const bucket = buckets[index];
-							if (!bucket) return null;
-							const isFirst = index === 0;
-							const isLast = index === buckets.length - 1;
-							const anchor = isFirst ? "start" : isLast ? "end" : "middle";
-							const x = isFirst ? MARGIN.left + index * slotWidth : isLast ? MARGIN.left + (index + 1) * slotWidth : MARGIN.left + (index + 0.5) * slotWidth;
-							return (
-								<text key={bucket.key} x={x} y={CHART_HEIGHT - 7} textAnchor={anchor} className={styles.axisLabel}>
-									{displayLabel(bucket.label)}
-								</text>
-							);
-						})}
-
-						{/* 透明热区 */}
-						{buckets.map((bucket, index) => (
-							<rect
-								key={`hit-${bucket.key}`}
-								x={MARGIN.left + index * slotWidth}
-								y={MARGIN.top}
-								width={slotWidth}
-								height={innerHeight}
-								className={styles.hitRect}
-								data-testid={`usage-trend-hit-${index}`}
-								onMouseEnter={() => setHover(index)}
-								onMouseMove={() => setHover(index)}
-								onMouseLeave={() => setHover((current) => (current === index ? null : current))}
-							/>
+					</g>
+					{average > 0 && <line x1={left} x2={left + plotWidth} y1={yOf(average)} y2={yOf(average)}
+						className={styles.avgLine} data-testid="usage-trend-average" />}
+					{hourly && buckets.length > 0 && (
+						<g data-testid="usage-trend-now">
+							<line x1={nowX} x2={nowX} y1={top - 8} y2={base} className={styles.nowLine} />
+							<text x={clamp(nowX, left, width - 24)} y={14} textAnchor="middle" className={styles.axisLabel}>{t.uNow}</text>
+						</g>
+					)}
+					{peakIndex >= 0 && <text className={styles.peakLabel} data-testid="usage-trend-peak"
+						x={clamp(middle(peakIndex), left + 18, width - 32)}
+						y={Math.max(hourly && Math.abs(middle(peakIndex) - nowX) < 64 ? 28 : 14, yOf(peak) - 8)}
+						textAnchor="middle" aria-label={fill(t.uPeak, { value: display(peak) })}>{display(peak)}</text>}
+					{labelIndices(count, hourly, plotWidth).map(index => (
+						<text key={index} x={middle(index)} y={height - 7} textAnchor={index === count - 1 && step < 55 ? "end" : "middle"}
+							className={styles.axisLabel}>{label(index)}</text>
+					))}
+					{buckets.map((bucket, index) => (
+						<rect key={bucket.key} x={left + index * step} y={top} width={step} height={plotHeight} className={styles.hitRect}
+							data-testid={`usage-trend-hit-${index}`} onMouseEnter={() => setHover(index)}
+							onMouseLeave={() => setHover(current => current === index ? null : current)}
+							onClick={() => { ref.current?.focus({ preventScroll: true }); setSelected(selected === index ? null : index); setHover(null); }}
+						/>
+					))}
+				</svg>
+				{(!hasPrice || !buckets.length) && <div className={styles.emptyChart}>{hasPrice ? t.uEmptyRange : t.uUnpriced}</div>}
+				{detail && (
+					<div className={styles.tooltip + " " + styles.trendTip} data-testid="usage-trend-tooltip" role="tooltip"
+						style={{ width: tipWidth, left: clamp(middle(pointer) + (middle(pointer) < width / 2 ? 12 : -tipWidth - 12), 0, width - tipWidth),
+							top: clamp(yOf(values[pointer]!) - 60, 4, height - 208) }}>
+						<div className={styles.tooltipTitle}>{label(pointer)}</div>
+						<div className={styles.tooltipRow}><span>{t.uTooltipTokens}</span><b>{formatInteger(detail.tokens)}</b></div>
+						{parts(detail, series).map((item, i) => (
+							<div key={i} className={styles.tooltipRow}>
+								<span title={item.name}><i className={styles.legendDot} style={{ background: item.color }} /> {item.label ?? item.name}</span><b>{formatInteger(item.value)}</b>
+							</div>
 						))}
-					</svg>
-				)}
-
-				{hovered && hover !== null ? (
-					<div
-						className={styles.tooltip}
-						data-testid="usage-trend-tooltip"
-						role="tooltip"
-						style={{
-							left: `${clamp(MARGIN.left + (hover + 0.5) * slotWidth, 80, Math.max(80, width - 80))}px`,
-							top: `${clamp(yOf(hovered.tokens) - 10, 58, CHART_HEIGHT - 4)}px`,
-						}}
-					>
-						<div className={styles.tooltipTitle}>{displayLabel(hovered.label)}</div>
-						<div className={styles.tooltipRow}>
-							<span>{t.uTooltipTokens}</span>
-							<b>{formatInteger(hovered.tokens)}</b>
-						</div>
-						<div className={styles.tooltipRow}>
-							<span>{t.uTooltipRequests}</span>
-							<b>{formatInteger(hovered.requests)}</b>
-						</div>
-						<div className={styles.tooltipRow}>
-							<span>{t.uTooltipCost}</span>
-							<b>{formatUsd(hovered.cost)}</b>
-						</div>
+						<div className={styles.tooltipRow}><span>{t.uTooltipRequests}</span><b>{formatInteger(detail.requests)}</b></div>
+						<div className={styles.tooltipRow}><span>{t.uTooltipCost}</span><b>{detail.unpricedTokens && !detail.cost ? "—" : formatUsd(detail.cost)}</b></div>
+						<div className={styles.tooltipRow}><span>{t.uMetricCache}</span><b>{valueOf(detail, "cache").toFixed(1)}%</b></div>
+						{metric === "cache" && <div className={styles.tooltipRow}><span>{t.uCacheTokens}</span><b>{formatInteger(detail.cacheRead)}</b></div>}
+						{Boolean(detail.unpricedTokens) && <div>{detail.cost ? t.uPartiallyPriced : t.uUnpriced}</div>}
 					</div>
-				) : null}
+				)}
 			</div>
-
 			<div className={styles.chartFoot}>
-				<span className={styles.chartFootStrong}>
-					{fill(t.uTrendBusiest, { label: displayLabel(payload.stats.mostActiveLabel), tokens: formatCompactNumber(peakTokens, lang) })}
-				</span>
-				<span>{avgText}</span>
+				{peakIndex >= 0 && <span className={styles.chartFootStrong}>{fill(t.uTrendBusiest, { label: label(peakIndex), tokens: display(peak) })}</span>}
+				{hasPrice && <span>{fill(metric === "cache" ? t.uTrendAvgBucket : hourly ? t.uTrendAvgHourly
+					: granularity === "day" ? t.uTrendAvgDaily : t.uTrendAvgBucket, { avg: display(average) })}</span>}
+				{metric === "cost" && payload.totals.unpricedTokens > 0 && <span>{hasPrice ? t.uPartiallyPriced : t.uUnpriced}</span>}
 			</div>
 		</section>
 	);

@@ -89,17 +89,20 @@ describe("permanentlyDeleteSession", () => {
 			|| ((input.startsWith("/proc/self/fd/") || input.startsWith("/.vol/")) && path.basename(input) === targetBase);
 		vi.spyOn(fs, "lstat").mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
 			const result = await lstat(...args);
-			// 第二次看这个文件（删除前的复核）时，它已经不是规划时的那一个了。
+			// NTFS 的相邻文件编号可能在转成 Number 后完全相同。
 			// Linux 下 withProtectedRemovalSource 会通过 /proc/self/fd/<fd>/<basename> 复核目标文件。
-			if (isTargetStatPath(String(args[0])) && ++looks === 2) {
+			if (isTargetStatPath(String(args[0]))) {
+				expect(typeof result.ino).toBe("bigint");
+				const ino = 2n ** 53n + BigInt(looks++);
 				const swapped = Object.create(Object.getPrototypeOf(result), Object.getOwnPropertyDescriptors(result)) as typeof result;
-				Object.defineProperty(swapped, "ino", { value: Number(result.ino) + 1, enumerable: true });
+				Object.defineProperty(swapped, "ino", { value: ino, enumerable: true });
 				return swapped;
 			}
 			return result;
 		});
 
 		await expect(permanentlyDeleteSession(target)).rejects.toThrow("changed during deletion");
+		expect(looks).toBe(2);
 		expect(await fs.readFile(target, "utf8")).toBe("original");
 	});
 });

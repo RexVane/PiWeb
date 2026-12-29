@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recycleFixture } from "./fixtures/recycle";
+import { readWorkspaceImage } from "../src/lib/files-service";
 import {
 	changesBetween,
 	commitRound,
@@ -116,6 +117,20 @@ describe("growth-service rounds (real git)", () => {
 	afterEach(async () => {
 		vi.unstubAllEnvs();
 		await recycleFixture(tempDir);
+	});
+
+	it("reads the original artifact image from its recorded tree, never the current disk file", async () => {
+		const first = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+		const current = Buffer.concat([first, Buffer.from([1])]);
+		await fs.writeFile(path.join(work, "plot.png"), first);
+		await fs.writeFile(path.join(work, "invalid.png"), "plain text");
+		const round = await recordWorkspaceChanges(work, path.join(tempDir, "plot.jsonl"), RECORD);
+		await fs.writeFile(path.join(work, "plot.png"), current);
+		await fs.writeFile(path.join(work, "new.png"), current);
+		await expect(readWorkspaceImage(work, "plot.png", null, round!.tree)).resolves.toEqual({ bytes: first, mimeType: "image/png" });
+		await expect(readWorkspaceImage(work, "new.png", null, round!.tree)).rejects.toThrow("snapshot image unavailable");
+		await expect(readWorkspaceImage(work, "invalid.png", null, round!.tree)).rejects.toThrow(/content does not match/);
+		await expect(readWorkspaceImage(work, "plot.png", null, "")).rejects.toThrow("snapshot image unavailable");
 	});
 
 	it("decodes BOM text and rejects malformed encodings in snapshot previews", async () => {

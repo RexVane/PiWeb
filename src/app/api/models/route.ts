@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { peekSessionModelRuntime } from "@/lib/agent-manager";
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
 import { apiError } from "@/lib/api-error";
+import { isModelDiscoveryErrorCode, modelDiscoveryFailure, publicModelDiscoveryFailure } from "@/lib/model-discovery-error";
 import {
 	answerLogin,
 	builtinCatalogModelIds,
@@ -103,38 +104,49 @@ export async function GET(req: Request) {
 	}
 }
 
+type ModelActionBody = {
+	action:
+		| "setKey"
+		| "removeKey"
+		| "saveCustomProviders"
+		| "resolveCapabilities"
+		| "discoverModels"
+		| "providerUsage"
+		| "contextWindowInfo"
+		| "setContextWindow"
+		| "thinkingProbe"
+		| "setThinkingLevelMap"
+		| "loginStart"
+		| "loginState"
+		| "loginAnswer"
+		| "loginCancel";
+	providerId?: string;
+	modelId?: string;
+	contextWindow?: number;
+	thinkingLevelMap?: unknown;
+	apiKey?: string;
+	baseUrl?: string;
+	api?: string;
+	content?: string;
+	revision?: string;
+	text?: string;
+	force?: boolean;
+	allowPrivate?: boolean;
+	headers?: unknown;
+};
+
 export async function POST(req: Request) {
+	let body: ModelActionBody;
+	let isDiscoverModels = false;
 	try {
-		const body = (await req.json()) as {
-			action:
-				| "setKey"
-				| "removeKey"
-				| "saveCustomProviders"
-				| "resolveCapabilities"
-				| "discoverModels"
-				| "providerUsage"
-				| "contextWindowInfo"
-				| "setContextWindow"
-				| "thinkingProbe"
-				| "setThinkingLevelMap"
-				| "loginStart"
-				| "loginState"
-				| "loginAnswer"
-				| "loginCancel";
-			providerId?: string;
-			modelId?: string;
-			contextWindow?: number;
-			thinkingLevelMap?: unknown;
-			apiKey?: string;
-			baseUrl?: string;
-			api?: string;
-			content?: string;
-			revision?: string;
-			text?: string;
-			force?: boolean;
-			allowPrivate?: boolean;
-			headers?: unknown;
-		};
+		body = (await req.json()) as ModelActionBody;
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			return json({ success: false, error: "请求内容不是有效的 JSON。", errorCode: "INVALID_JSON" }, { status: 400 });
+		}
+		return json({ success: false, ...apiError(error, "模型操作失败，请检查配置、凭据和网络后重试。") }, { status: 500 });
+	}
+	try {
 		if (!body || typeof body !== "object" || Array.isArray(body)) {
 			return json({ success: false, error: "请求内容必须是一个对象。", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 		}
@@ -163,23 +175,29 @@ export async function POST(req: Request) {
 			return json({ success: true, data: await resolveCustomModelCapabilities(body.revision) });
 		}
 		if (body.action === "discoverModels") {
-			if (!body.baseUrl) return json({ success: false, error: "missing baseUrl" }, { status: 400 });
+			isDiscoverModels = true;
+			const rawBaseUrl: unknown = body.baseUrl;
+			if (typeof body.baseUrl !== "string" || !body.baseUrl.trim()) {
+				const missing = rawBaseUrl === undefined || rawBaseUrl === null || (typeof rawBaseUrl === "string" && !rawBaseUrl.trim());
+				const failure = modelDiscoveryFailure(missing ? "MODEL_API_URL_MISSING" : "MODEL_API_URL_INVALID");
+				return json({ success: false, error: failure.error, errorCode: failure.errorCode }, { status: failure.status });
+			}
 			// 自定义请求头来自表单：只接受「名字与值都是字符串」的键值对，条数与长度都要设上限，
 			// 否则一个超大对象会原样发给上游。名字按 HTTP 令牌字符集收窄，避免注入换行等非法字符。
 			let headers: Record<string, string> | undefined;
 			if (body.headers !== undefined) {
 				if (!body.headers || typeof body.headers !== "object" || Array.isArray(body.headers)) {
-					return json({ success: false, error: "invalid headers" }, { status: 400 });
+					return json({ success: false, error: "请求头格式无效，请填写名称和值均为字符串的键值对。", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 				}
 				const entries = Object.entries(body.headers as Record<string, unknown>);
-				if (entries.length > 32) return json({ success: false, error: "too many headers" }, { status: 400 });
+				if (entries.length > 32) return json({ success: false, error: "请求头数量过多，最多 32 个。", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 				headers = {};
 				for (const [name, value] of entries) {
 					if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(name) || name === "__proto__") {
-						return json({ success: false, error: `invalid header name: ${name}` }, { status: 400 });
+						return json({ success: false, error: "请求头名称无效，请使用合法的 HTTP 头名称。", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 					}
 					if (typeof value !== "string" || value.length > 4096 || /[\r\n]/.test(value)) {
-						return json({ success: false, error: `invalid header value: ${name}` }, { status: 400 });
+						return json({ success: false, error: "请求头值无效，请检查是否包含换行或超过 4096 个字符。", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 					}
 					if (value) Object.defineProperty(headers, name, { value, enumerable: true, configurable: true, writable: true });
 				}
@@ -237,11 +255,22 @@ export async function POST(req: Request) {
 		}
 		return json({ success: false, error: "unknown action" }, { status: 400 });
 	} catch (err: any) {
+		const known = publicModelDiscoveryFailure(err);
+		if (known) return json({ success: false, error: known.error, errorCode: known.errorCode }, { status: known.status });
+		if (isDiscoverModels) {
+			return json({ success: false, error: "模型操作失败，请检查配置、凭据和网络后重试。", errorCode: "REQUEST_FAILED" }, { status: 500 });
+		}
 		const status = err instanceof CustomProvidersConflictError ? 409
-			: err instanceof CustomProvidersValidationError || err instanceof BoundaryError || err instanceof SyntaxError ? 400 : 500;
+			: err instanceof CustomProvidersValidationError || err instanceof BoundaryError ? 400 : 500;
 		const failure = err instanceof CustomProvidersConflictError
 			? { error: "模型配置已被其他修改更新，请重新载入后保存。", errorCode: "CONFIG_CHANGED" }
-			: apiError(err, "模型操作失败，请检查配置、凭据和网络后重试。", status === 400);
+			: apiError(
+				err instanceof SyntaxError || isModelDiscoveryErrorCode(err && typeof err === "object" ? (err as { code?: unknown }).code : undefined)
+					? { code: "REQUEST_FAILED" }
+					: err,
+				"模型操作失败，请检查配置、凭据和网络后重试。",
+				status === 400,
+			);
 		return json({ success: false, ...failure }, { status });
 	}
 }

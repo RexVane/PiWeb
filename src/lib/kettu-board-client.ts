@@ -297,30 +297,54 @@ export function summarizeToolDetail(args: unknown, maxLength = 120): string {
 	if (!args || typeof args !== "object") return "";
 	const record = args as Record<string, unknown>;
 	const candidate =
-		record.command ?? record.cmd ?? record.path ?? record.file_path ?? record.file ?? record.query ?? record.url ?? record.description ?? record.prompt;
+		record.command ?? record.cmd ?? record.path ?? record.file_path ?? record.file ?? record.pattern ?? record.query ?? record.url ?? record.description ?? record.prompt;
 	if (typeof candidate !== "string") return "";
 	const singleLine = candidate.replace(/\s+/g, " ").trim();
 	return truncateText(singleLine, maxLength);
 }
 
-/** 收集已结束的顶层工具调用（按 endedAt / startedAt 倒序，最多 limit 条）。 */
+function finishedToolTimestamp(item: Pick<FinishedToolSummary, "endedAt" | "startedAt">): number | null {
+	if (typeof item.endedAt === "number" && Number.isFinite(item.endedAt)) return item.endedAt;
+	if (typeof item.startedAt === "number" && Number.isFinite(item.startedAt)) return item.startedAt;
+	return null;
+}
+
+/**
+ * 收集已结束的顶层工具调用（最近优先，最多 limit 条）：
+ * 有 endedAt / startedAt 时按时间倒序；冷会话无时间戳时按出现顺序倒序，避免退化成最早几条。
+ */
 export function collectFinishedTools(tools: Record<string, OverviewToolSnapshot>, limit = BOARD_AGENT_ENDED_LIMIT): FinishedToolSummary[] {
-	const list: FinishedToolSummary[] = [];
+	const entries: Array<{ summary: FinishedToolSummary; order: number }> = [];
+	let order = 0;
 	for (const [id, tool] of Object.entries(tools)) {
+		const currentOrder = order;
+		order += 1;
 		if (!tool || tool.state !== "done" || tool.parentId) continue;
 		const hasDuration = typeof tool.startedAt === "number" && typeof tool.endedAt === "number";
-		list.push({
-			id,
-			name: tool.name,
-			detail: summarizeToolDetail(tool.args),
-			isError: Boolean(tool.isError),
-			startedAt: tool.startedAt,
-			endedAt: tool.endedAt,
-			durationMs: hasDuration ? Math.max(0, (tool.endedAt as number) - (tool.startedAt as number)) : undefined,
+		entries.push({
+			order: currentOrder,
+			summary: {
+				id,
+				name: tool.name,
+				detail: summarizeToolDetail(tool.args),
+				isError: Boolean(tool.isError),
+				startedAt: tool.startedAt,
+				endedAt: tool.endedAt,
+				durationMs: hasDuration ? Math.max(0, (tool.endedAt as number) - (tool.startedAt as number)) : undefined,
+			},
 		});
 	}
-	list.sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
-	return list.slice(0, Math.max(0, limit));
+	entries.sort((a, b) => {
+		const aTs = finishedToolTimestamp(a.summary);
+		const bTs = finishedToolTimestamp(b.summary);
+		if (aTs !== bTs) {
+			if (aTs === null) return 1;
+			if (bTs === null) return -1;
+			return bTs - aTs;
+		}
+		return b.order - a.order;
+	});
+	return entries.slice(0, Math.max(0, limit)).map((entry) => entry.summary);
 }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +460,9 @@ export interface BoardGitInfoLike {
 	isRepo?: boolean;
 	root?: string | null;
 	branch?: string | null;
+	defaultBranch?: string | null;
+	githubRepo?: string | null;
+	unpublished?: number;
 	upstream?: string | null;
 	ahead?: number;
 	behind?: number;

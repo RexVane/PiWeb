@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useI18n } from "@/i18n";
 import type { ImageAttachment } from "@/lib/types";
 import { useDialog } from "@/hooks/useDialog";
@@ -26,7 +26,7 @@ export function ImageViewer({ images, index, disabled, onIndex, onRemove, onClos
 	const closeRef = useRef<HTMLButtonElement>(null);
 	useDialog({ open: Boolean(images[index]), onClose, ref: dialogRef });
 	const count = images.length;
-	const go = (delta: number) => onIndex((index + delta + count) % count);
+	const go = useCallback((delta: number) => onIndex((index + delta + count) % count), [count, index, onIndex]);
 
 	// 打开时把焦点移进来、锁住页面滚动，关掉时把焦点还给原来那个元素（还在页面上的话）
 	useEffect(() => {
@@ -51,7 +51,7 @@ export function ImageViewer({ images, index, disabled, onIndex, onRemove, onClos
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [count, index, onClose, onIndex]);
+	}, [count, go]);
 
 	if (!images[index]) return null;
 	return (

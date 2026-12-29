@@ -62,6 +62,10 @@ const DEFAULT_GIT_FILES = [
 	{ path: "src/b.ts", indexStatus: "?", workStatus: "?", kind: "untracked" },
 ];
 
+const DEFAULT_COMMITS = [
+	{ hash: "abc1234", subject: "feat: init", author: "dev", relative: "2026-12-01 10:00" },
+];
+
 interface FetchScenario {
 	board?: { ok: boolean; status?: number; json: unknown };
 	git?: { ok: boolean; json: unknown };
@@ -82,7 +86,7 @@ function stubFetch(scenario: FetchScenario = {}) {
 			if (url.startsWith("/api/board")) {
 				const board = scenario.board ?? {
 					ok: true,
-					json: { success: true, data: { git: DEFAULT_BOARD_GIT, items: [], fetchedAt: 1 } },
+					json: { success: true, data: { git: DEFAULT_BOARD_GIT, githubRepo: "owner/repo", items: [], fetchedAt: 1 } },
 				};
 				return respond(board.ok, board.json, board.status ?? (board.ok ? 200 : 404));
 			}
@@ -105,8 +109,10 @@ function stubFetch(scenario: FetchScenario = {}) {
 							ahead: 1,
 							behind: 2,
 							detached: false,
+							defaultBranch: "main",
+							githubRepo: "owner/repo",
 							files: DEFAULT_GIT_FILES,
-							commits: [],
+							commits: DEFAULT_COMMITS,
 						},
 					},
 				};
@@ -237,70 +243,164 @@ afterEach(() => {
 });
 
 describe("BoardPanel", () => {
-	it("renders the project card and the five default sections in order", async () => {
+	it("renders the three core cards by default and hides empty agents / status / artifacts", async () => {
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: {
+						git: { ...DEFAULT_BOARD_GIT, changesCount: 0, insertions: 0, deletions: 0, ahead: 0, behind: 0 },
+						githubRepo: "owner/repo",
+						items: [],
+						fetchedAt: 1,
+					},
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: {
+						available: true,
+						isRepo: true,
+						root: CWD,
+						branch: "main",
+						upstream: "origin/main",
+						ahead: 0,
+						behind: 0,
+						detached: false,
+						defaultBranch: "main",
+						githubRepo: "owner/repo",
+						files: [],
+						commits: DEFAULT_COMMITS,
+					},
+				},
+			},
+		});
 		renderBoard();
-		expect(sectionIdsInDom()).toEqual(["git", "agents", "terminals", "status", "artifacts"]);
 
+		// 默认无智能体、无 PR/Issue、无文件产物时只渲染 Git 与终端两张分区卡（加顶部项目卡共三张）
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		expect(sectionIdsInDom()).toEqual(["git", "terminals"]);
+		expect(screen.queryByTestId("board-toolbar")).toBeNull();
+		expect(screen.queryByTestId("board-section-agents")).toBeNull();
+		expect(screen.queryByTestId("board-section-status")).toBeNull();
+		expect(screen.queryByTestId("board-section-artifacts")).toBeNull();
+
+		// 顶部项目卡：项目名、徽章、路径，无上下文数据不显示百分比胶囊，不重复显示 Git 统计
 		expect(screen.getByTestId("board-project-name").textContent).toBe("Demo");
 		expect(screen.getByTestId("board-project-capsule").textContent).toBe("本机 · 主工作区");
-		expect(screen.getByTestId("board-project-path").textContent).toBe(CWD);
-
-		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
 		expect(screen.getByTestId("board-project-branch").textContent).toContain("main");
-		const stats = screen.getByTestId("board-project-stats").textContent ?? "";
-		expect(stats).toContain("+12");
-		expect(stats).toContain("−3");
-		expect(stats).toContain("2 处改动");
-		expect(stats).toContain("↑1");
-		expect(stats).toContain("↓2");
-		expect(screen.getByTestId("board-git-aheadbehind").textContent).toBe("↑1 ↓2");
-		expect(screen.getByTestId("board-rollup-git").textContent).toContain("2 改动");
+		expect(screen.getByTestId("board-project-path").textContent).toBe(CWD);
+		expect(screen.queryByTestId("board-project-context")).toBeNull();
+		expect(screen.queryByTestId("board-project-stats")).toBeNull();
 
-		for (const id of ["git", "agents", "terminals", "status", "artifacts"]) {
-			expect(screen.getByTestId(`board-body-${id}`)).toBeTruthy();
-		}
-		expect(screen.getByTestId("board-agents-empty").textContent).toContain("暂无进行中的智能体任务");
-		expect(screen.getByTestId("board-terminals-empty").textContent).toContain("暂无后台终端");
-		expect(screen.getByTestId("board-status-empty").textContent).toContain("无关联的 GitHub PR / Issue");
+		// Git 卡：主工作区小标签、灰色工作区干净、零值 ↑0 ↓0 不显示
+		expect(screen.getByTestId("board-git-workspace-tag").textContent).toBe("主工作区");
+		expect(screen.getByTestId("board-git-stats").textContent).toContain("工作区干净");
+		expect(screen.queryByTestId("board-git-aheadbehind")).toBeNull();
+		expect(screen.getByTestId("board-git-stats").parentElement?.parentElement?.getAttribute("title")).toContain("origin/main");
+
+		// 2×2 按钮顺序：更新 / 推送 / 创建 PR / Diff
+		const actionButtons = within(screen.getByTestId("board-git-actions")).getAllByRole("button");
+		expect(actionButtons.map((btn) => btn.textContent)).toEqual(["更新", "推送", "创建 PR", "Diff"]);
+
+		// 终端卡：无活跃或失败任务时默认收起并带 inert 隔离，摘要显示真实状态
+		const termToggle = screen.getByTestId("board-toggle-terminals");
+		const termBody = screen.getByTestId("board-body-terminals");
+		expect(termToggle.getAttribute("aria-expanded")).toBe("false");
+		expect(termBody.getAttribute("data-open")).toBe("false");
+		expect(termBody.getAttribute("aria-hidden")).toBe("true");
+		expect(termBody.hasAttribute("inert")).toBe(true);
+		expect(screen.getByTestId("board-rollup-terminals").textContent).toContain("无终端");
 	});
 
-	it("collapses and expands sections from the header toggle and persists in the board store", async () => {
-		renderBoard();
+	it("toggles section collapse smoothly with inert accessibility isolation and persists in board store", async () => {
+		const now = Date.now();
+		const tools: Record<string, OverviewToolSnapshot> = {
+			run1: { name: "bash", args: { command: "npm test" }, state: "running", startedAt: now - 1000 },
+		};
+		renderBoard({ tools });
+
 		const toggle = screen.getByTestId("board-toggle-agents");
+		const body = screen.getByTestId("board-body-agents");
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(body.getAttribute("data-open")).toBe("true");
+		expect(body.getAttribute("aria-hidden")).toBe("false");
+		expect(body.hasAttribute("inert")).toBe(false);
+
 		fireEvent.click(toggle);
-		expect(screen.queryByTestId("board-body-agents")).toBeNull();
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(body.getAttribute("data-open")).toBe("false");
+		expect(body.getAttribute("aria-hidden")).toBe("true");
+		expect(body.hasAttribute("inert")).toBe(true);
 		expect(getBoardStoreState().collapsedSections.agents).toBe(true);
 
 		fireEvent.click(toggle);
-		expect(screen.getByTestId("board-body-agents")).toBeTruthy();
-		expect(getBoardStoreState().collapsedSections.agents).toBeFalsy();
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(body.getAttribute("data-open")).toBe("true");
+		expect(body.hasAttribute("inert")).toBe(false);
+		expect(getBoardStoreState().collapsedSections.agents).toBe(false);
 	});
 
-	it("reorders sections with the keyboard on the drag grip and resets order from the toolbar", async () => {
+	it("reorders visible sections with keyboard skipping hidden cards and resets order from project details", async () => {
+		// 仅 git 与 terminals 可见（agents / status / artifacts 自动隐藏）
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: { git: { ...DEFAULT_BOARD_GIT, changesCount: 0, insertions: 0, deletions: 0 }, items: [], fetchedAt: 1 },
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: "origin/main", ahead: 0, behind: 0, detached: false, files: [], commits: DEFAULT_COMMITS },
+				},
+			},
+		});
 		renderBoard();
-		expect(screen.queryByTestId("board-reset-order")).toBeNull();
+		await waitFor(() => expect(sectionIdsInDom()).toEqual(["git", "terminals"]));
+
+		// 按一次 ArrowUp 直接跳过隐藏的 agents，把 terminals 移到 git 之前
 		const grip = screen.getByTestId("board-drag-terminals");
 		grip.focus();
 		fireEvent.keyDown(grip, { key: "ArrowUp" });
-		expect(sectionIdsInDom()).toEqual(["git", "terminals", "agents", "status", "artifacts"]);
-		expect(getBoardStoreState().sectionOrder).toEqual(["git", "terminals", "agents", "status", "artifacts"]);
+		expect(sectionIdsInDom()).toEqual(["terminals", "git"]);
+		expect(getBoardStoreState().sectionOrder.indexOf("terminals")).toBeLessThan(getBoardStoreState().sectionOrder.indexOf("git"));
 
-		fireEvent.keyDown(screen.getByTestId("board-drag-terminals"), { key: "ArrowDown" });
-		expect(sectionIdsInDom()).toEqual(["git", "agents", "terminals", "status", "artifacts"]);
-
-		fireEvent.keyDown(screen.getByTestId("board-drag-git"), { key: "ArrowDown" });
-		expect(sectionIdsInDom()).toEqual(["agents", "git", "terminals", "status", "artifacts"]);
-
+		// 展开项目卡详情，可见恢复默认顺序按钮
+		fireEvent.click(screen.getByTestId("board-project-toggle"));
 		const reset = screen.getByTestId("board-reset-order");
 		fireEvent.click(reset);
-		expect(sectionIdsInDom()).toEqual(["git", "agents", "terminals", "status", "artifacts"]);
+		expect(sectionIdsInDom()).toEqual(["git", "terminals"]);
 		expect(screen.queryByTestId("board-reset-order")).toBeNull();
 	});
 
-	it("reorders sections with HTML5 drag and drop", async () => {
-		renderBoard();
+	it("reorders all five sections when all have valid content via keyboard and drag-and-drop", async () => {
+		const now = Date.now();
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: {
+						git: DEFAULT_BOARD_GIT,
+						items: [makeStatusItem({ key: "pr-12", title: "PR 12" })],
+						fetchedAt: 1,
+					},
+				},
+			},
+		});
+		renderBoard({
+			tools: { run1: { name: "bash", args: { command: "npm test" }, state: "running", startedAt: now - 1000 } },
+		});
+
+		await waitFor(() => expect(sectionIdsInDom()).toEqual(["git", "agents", "terminals", "status", "artifacts"]));
+
 		const data = new Map<string, string>();
 		const dataTransfer = {
 			effectAllowed: "",
@@ -343,17 +443,21 @@ describe("BoardPanel", () => {
 		expect(more.textContent).toContain("已结束");
 		expect(more.textContent).toContain("2");
 		expect(screen.getByTestId("board-more-dot-agents")).toBeTruthy();
-		expect(screen.queryByTestId("board-drawer-agents")).toBeNull();
+		const drawer = screen.getByTestId("board-drawer-agents");
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		expect(drawer.hasAttribute("inert")).toBe(true);
 
 		fireEvent.click(more);
-		const drawer = await screen.findByTestId("board-drawer-agents");
+		expect(drawer.getAttribute("data-open")).toBe("true");
+		expect(drawer.hasAttribute("inert")).toBe(false);
 		const ended = within(drawer).getAllByTestId("board-agent-ended-item");
 		expect(ended).toHaveLength(2);
 		expect(ended.some((row) => row.textContent?.includes("失败"))).toBe(true);
 		expect(ended[0]!.textContent).toContain("edit");
 
-		fireEvent.click(screen.getByTestId("board-more-agents"));
-		expect(screen.queryByTestId("board-drawer-agents")).toBeNull();
+		fireEvent.click(more);
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		expect(drawer.hasAttribute("inert")).toBe(true);
 	});
 
 	it("auto-peeks the more drawer for 4 seconds when a running tool finishes, then closes it", async () => {
@@ -373,40 +477,84 @@ describe("BoardPanel", () => {
 				</I18nProvider>,
 			);
 			await act(async () => {});
-			expect(screen.getByTestId("board-drawer-agents")).toBeTruthy();
+			expect(screen.getByTestId("board-drawer-agents").getAttribute("data-open")).toBe("true");
 			expect(screen.getByTestId("board-more-agents").getAttribute("aria-expanded")).toBe("true");
 
 			act(() => {
 				vi.advanceTimersByTime(4100);
 			});
-			expect(screen.queryByTestId("board-drawer-agents")).toBeNull();
+			expect(screen.getByTestId("board-drawer-agents").getAttribute("data-open")).toBe("false");
 			expect(screen.getByTestId("board-more-agents").getAttribute("aria-expanded")).toBe("false");
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 
-	it("uses single-layer fallback for agents when only ended tools exist", () => {
+	it("uses single-layer fallback for agents when only a few ended tools exist", () => {
 		const now = Date.now();
 		const tools: Record<string, OverviewToolSnapshot> = {
 			done1: { name: "read", args: { path: "src/a.ts" }, state: "done", startedAt: now - 9000, endedAt: now - 7000 },
 			done2: { name: "bash", args: { command: "ls" }, state: "done", startedAt: now - 6000, endedAt: now - 3000 },
 		};
 		renderBoard({ tools });
+		expect(screen.getByTestId("board-toggle-agents").textContent).toContain("智能体活动");
 		expect(screen.getAllByTestId("board-agent-ended-item")).toHaveLength(2);
 		expect(screen.queryByTestId("board-more-agents")).toBeNull();
 		expect(screen.queryByTestId("board-agents-empty")).toBeNull();
 	});
 
-	it("shows active terminals with live output, requires two clicks to stop, and folds ended terminals", async () => {
+	it("orders cold-session model tool activity without endedAt by most-recent-first without inventing durations", () => {
+		const tools: Record<string, OverviewToolSnapshot> = {
+			t1: { name: "read", args: { path: "src/oldest-1.ts" }, state: "done" },
+			t2: { name: "read", args: { path: "src/oldest-2.ts" }, state: "done" },
+			t3: { name: "bash", args: { command: "echo oldest-3" }, state: "done" },
+			t4: { name: "grep", args: { pattern: "middle-4" }, state: "done" },
+			t5: { name: "bash", args: { command: "npm run lint" }, state: "done" },
+			t6: { name: "edit", args: { path: "src/recent-6.ts" }, state: "done" },
+			t7: { name: "bash", args: { command: "npm test" }, state: "done", isError: true },
+		};
+		renderBoard({ tools });
+
+		expect(screen.getByTestId("board-section-agents").getAttribute("aria-label")).toBe("智能体活动");
+		const drawer = screen.getByTestId("board-drawer-agents");
+		const mainEnded = screen.getAllByTestId("board-agent-ended-item").filter((row) => !drawer.contains(row));
+		expect(mainEnded).toHaveLength(3);
+		expect(mainEnded[0]!.textContent).toContain("npm test");
+		expect(mainEnded[0]!.textContent).toContain("失败");
+		expect(mainEnded[1]!.textContent).toContain("src/recent-6.ts");
+		expect(mainEnded[2]!.textContent).toContain("npm run lint");
+		expect(mainEnded.every((row) => !row.textContent?.includes("0秒"))).toBe(true);
+
+		fireEvent.click(screen.getByTestId("board-more-agents"));
+		const folded = within(drawer).getAllByTestId("board-agent-ended-item");
+		expect(folded).toHaveLength(4);
+		expect(folded[0]!.textContent).toContain("middle-4");
+		expect(folded[3]!.textContent).toContain("src/oldest-1.ts");
+
+		// 英文模式下同样按「Agent activity」表达而非独立智能体
+		cleanup();
+		render(
+			<I18nProvider initialLang="en">
+				<BoardPanel {...baseProps({ tools: { t1: { name: "bash", args: { command: "ls" }, state: "done" } } })} />
+			</I18nProvider>,
+		);
+		expect(screen.getByTestId("board-toggle-agents").textContent).toContain("Agent activity");
+	});
+
+	it("expands terminals automatically when active or failed terminals exist, supports two-click stop, and keeps ended collapsed when idle", async () => {
 		const now = Date.now();
+		const onOpenTerminal = vi.fn();
 		terminalMock.state.byScope[SCOPE_KEY] = [
 			makeTerminal({ id: "t1", title: "dev server", processName: "npm", pid: 1234, state: "running", startedAt: now - 60_000 }),
 			makeTerminal({ id: "t2", title: "clean exit", state: "exited", exitCode: 0, startedAt: now - 120_000 }),
 			makeTerminal({ id: "t3", title: "bad exit", state: "exited", exitCode: 2, startedAt: now - 110_000 }),
 			makeTerminal({ id: "t4", title: "broken", state: "failed", error: "spawn failed", startedAt: now - 100_000 }),
 		];
-		renderBoard();
+		renderBoard({ onOpenTerminal });
+
+		// 有运行中终端时默认展开
+		expect(screen.getByTestId("board-toggle-terminals").getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("board-body-terminals").getAttribute("data-open")).toBe("true");
 
 		const activeRows = screen.getAllByTestId("board-term-active");
 		expect(activeRows).toHaveLength(1);
@@ -421,16 +569,43 @@ describe("BoardPanel", () => {
 		expect(more.textContent).toContain("已结束");
 		expect(more.textContent).toContain("3");
 		expect(screen.getByTestId("board-more-dot-terminals")).toBeTruthy();
-		expect(screen.queryByTestId("board-drawer-terminals")).toBeNull();
 
-		fireEvent.click(more);
-		const drawer = await screen.findByTestId("board-drawer-terminals");
+		// 右上「运行记录」按钮只展开当前会话已有终端记录，不直接调用 onOpenTerminal
+		const historyBtn = screen.getByTestId("board-term-history");
+		const drawer = screen.getByTestId("board-drawer-terminals");
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		expect(historyBtn.getAttribute("aria-expanded")).toBe("false");
+
+		fireEvent.click(historyBtn);
+		expect(onOpenTerminal).not.toHaveBeenCalled();
+		expect(drawer.getAttribute("data-open")).toBe("true");
+		expect(historyBtn.getAttribute("aria-expanded")).toBe("true");
 		const ended = within(drawer).getAllByTestId("board-term-ended");
 		expect(ended).toHaveLength(3);
 		expect(ended[0]!.textContent).toContain("失败");
 		expect(ended.some((row) => row.textContent?.includes("退出码 2"))).toBe(true);
 
-		// 两击确认停止：第一次只进入 armed，第二次才调用 closeTerminalTab。
+		// 明确点击其中一条终端记录才调用 onOpenTerminal(id)
+		fireEvent.click(within(drawer).getAllByTestId("board-term-ended-hit")[0]!);
+		expect(onOpenTerminal).toHaveBeenCalledTimes(1);
+		expect(onOpenTerminal).toHaveBeenCalledWith("t4");
+
+		// 再次点击「运行记录」按钮关闭抽屉，折叠分区后再点「运行记录」能同时展开分区与已结束抽屉
+		fireEvent.click(historyBtn);
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		expect(historyBtn.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(screen.getByTestId("board-toggle-terminals"));
+		expect(screen.getByTestId("board-body-terminals").getAttribute("data-open")).toBe("false");
+		fireEvent.click(historyBtn);
+		expect(screen.getByTestId("board-body-terminals").getAttribute("data-open")).toBe("true");
+		expect(drawer.getAttribute("data-open")).toBe("true");
+		expect(historyBtn.getAttribute("aria-expanded")).toBe("true");
+		fireEvent.click(more);
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		fireEvent.click(more);
+		expect(drawer.getAttribute("data-open")).toBe("true");
+
+		// 两击确认停止：第一次只进入 armed，第二次才调用 closeTerminalTab
 		const stop = screen.getByTestId("board-term-stop-t1");
 		expect(stop.textContent).toContain("停止");
 		fireEvent.click(stop);
@@ -444,22 +619,108 @@ describe("BoardPanel", () => {
 		);
 	});
 
-	it("uses single-layer fallback for terminals when all have ended and opens terminal on row click", () => {
+	it("keeps cleanly exited terminals collapsed by default with real history summary and allows expanding to open terminal", () => {
 		const onOpenTerminal = vi.fn();
 		terminalMock.state.byScope[SCOPE_KEY] = [
 			makeTerminal({ id: "t9", title: "build", state: "exited", exitCode: 0, startedAt: 1000 }),
 		];
 		renderBoard({ onOpenTerminal });
+
+		// 无活跃与错误项：默认收起，但摘要显示真实「已结束 · 1」
+		const toggle = screen.getByTestId("board-toggle-terminals");
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByTestId("board-rollup-terminals").textContent).toContain("已结束 · 1");
+
+		// 展开后单层回退并可点开对应终端
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
 		expect(screen.getAllByTestId("board-term-ended")).toHaveLength(1);
 		expect(screen.queryByTestId("board-more-terminals")).toBeNull();
 		fireEvent.click(screen.getByTestId("board-term-ended-hit"));
 		expect(onOpenTerminal).toHaveBeenCalledWith("t9");
 	});
 
-	it("opens GitHub PR / Issue rows in a new window and folds merged items into the archived drawer", async () => {
+	it("handles terminal run-history button across empty, single-layer ended, and active-only states without creating blank terminals", () => {
+		const onOpenTerminal = vi.fn();
+		const onOpenDrawerSection = vi.fn();
+
+		// 1) 空状态：无终端记录时隐藏「运行记录」按钮，不触发任何打开回调
+		renderBoard({ onOpenTerminal, onOpenDrawerSection });
+		expect(screen.queryByTestId("board-term-history")).toBeNull();
+		expect(onOpenTerminal).not.toHaveBeenCalled();
+		expect(onOpenDrawerSection).not.toHaveBeenCalled();
+
+		// 2) singleLayer（仅已结束终端，默认收起）：点「运行记录」展开查看已结束行，再点击才打开对应终端
+		cleanup();
+		terminalMock.state.byScope[SCOPE_KEY] = [
+			makeTerminal({ id: "t9", title: "build", state: "exited", exitCode: 0, startedAt: 1000 }),
+		];
+		renderBoard({ onOpenTerminal, onOpenDrawerSection });
+		const singleToggle = screen.getByTestId("board-toggle-terminals");
+		const singleHistoryBtn = screen.getByTestId("board-term-history");
+		expect(singleToggle.getAttribute("aria-expanded")).toBe("false");
+		expect(singleHistoryBtn.getAttribute("aria-expanded")).toBe("false");
+
+		fireEvent.click(singleHistoryBtn);
+		expect(onOpenTerminal).not.toHaveBeenCalled();
+		expect(onOpenDrawerSection).not.toHaveBeenCalled();
+		expect(singleToggle.getAttribute("aria-expanded")).toBe("true");
+		expect(singleHistoryBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("board-term-ended").textContent).toContain("build");
+
+		fireEvent.click(screen.getByTestId("board-term-ended-hit"));
+		expect(onOpenTerminal).toHaveBeenCalledWith("t9");
+		onOpenTerminal.mockClear();
+
+		fireEvent.click(singleHistoryBtn);
+		expect(singleToggle.getAttribute("aria-expanded")).toBe("false");
+
+		// 3) 仅运行中终端（无已结束记录）：点「运行记录」保留活跃项并展示可关闭的内嵌提示，折叠后再点先展开活跃项
+		cleanup();
+		resetBoardStore();
+		terminalMock.state.byScope[SCOPE_KEY] = [
+			makeTerminal({ id: "t1", title: "dev", processName: "vite", state: "running", startedAt: Date.now() - 5000 }),
+		];
+		renderBoard({ onOpenTerminal, onOpenDrawerSection });
+		const activeHistoryBtn = screen.getByTestId("board-term-history");
+		expect(screen.getByTestId("board-term-active").textContent).toContain("vite");
+		expect(screen.queryByTestId("board-term-history-empty")).toBeNull();
+
+		fireEvent.click(activeHistoryBtn);
+		expect(onOpenTerminal).not.toHaveBeenCalled();
+		expect(onOpenDrawerSection).not.toHaveBeenCalled();
+		expect(screen.getByTestId("board-term-active")).toBeTruthy();
+		expect(screen.getByTestId("board-term-history-empty")).toBeTruthy();
+		expect(activeHistoryBtn.getAttribute("aria-expanded")).toBe("true");
+
+		fireEvent.click(screen.getByTestId("board-term-history-close"));
+		expect(screen.queryByTestId("board-term-history-empty")).toBeNull();
+		expect(activeHistoryBtn.getAttribute("aria-expanded")).toBe("false");
+
+		fireEvent.click(screen.getByTestId("board-toggle-terminals"));
+		expect(screen.getByTestId("board-toggle-terminals").getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(activeHistoryBtn);
+		expect(screen.getByTestId("board-toggle-terminals").getAttribute("aria-expanded")).toBe("true");
+		expect(onOpenTerminal).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByTestId("board-term-active-hit"));
+		expect(onOpenTerminal).toHaveBeenCalledWith("t1");
+	});
+
+	it("auto-expands terminals when a failed terminal exists even without active terminals", () => {
+		terminalMock.state.byScope[SCOPE_KEY] = [
+			makeTerminal({ id: "t4", title: "broken", state: "failed", error: "spawn failed", startedAt: 1000 }),
+		];
+		renderBoard();
+		expect(screen.getByTestId("board-toggle-terminals").getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("board-term-ended").textContent).toContain("失败");
+	});
+
+	it("opens GitHub PR / Issue rows in a new window, prioritizes current branch PRs, and collapses stale-only issues", async () => {
 		const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+		const now = Date.now();
 		const items: BoardStatusItem[] = [
-			makeStatusItem({ key: "pr-12", kind: "pull", number: 12, title: "Fix board layout", head: "feat/board", base: "main", priority: 10 }),
+			makeStatusItem({ key: "pr-12", kind: "pull", number: 12, title: "Fix board layout", head: "feat/board", base: "main", priority: 10, updatedAt: now - 3_600_000 }),
 			makeStatusItem({
 				key: "issue-7",
 				kind: "issue",
@@ -471,8 +732,9 @@ describe("BoardPanel", () => {
 				labels: ["bug", "p1", "extra"],
 				comments: 4,
 				priority: 5,
+				updatedAt: now - 3_600_000,
 			}),
-			makeStatusItem({ key: "pr-3", number: 3, title: "Old merged PR", stateLabel: "已合并", tone: "merged", priority: 99 }),
+			makeStatusItem({ key: "pr-3", number: 3, title: "Old merged PR", stateLabel: "已合并", tone: "merged", priority: 99, updatedAt: now - 3_600_000 }),
 		];
 		stubFetch({
 			board: { ok: true, json: { success: true, data: { git: DEFAULT_BOARD_GIT, items, fetchedAt: 1 } } },
@@ -492,17 +754,45 @@ describe("BoardPanel", () => {
 		const more = screen.getByTestId("board-more-status");
 		expect(more.textContent).toContain("已归档");
 		expect(more.textContent).toContain("1");
-		expect(screen.queryByTestId("board-drawer-status")).toBeNull();
+		const drawer = screen.getByTestId("board-drawer-status");
+		expect(drawer.getAttribute("data-open")).toBe("false");
 		fireEvent.click(more);
-		const drawer = await screen.findByTestId("board-drawer-status");
+		expect(drawer.getAttribute("data-open")).toBe("true");
 		expect(within(drawer).getAllByTestId("board-status-folded-item")).toHaveLength(1);
 		expect(drawer.textContent).toContain("Old merged PR");
 
 		fireEvent.click(screen.getAllByTestId("board-status-item-hit")[0]!);
 		expect(openSpy).toHaveBeenCalledWith("https://github.com/o/r/pull/12", "_blank", "noopener,noreferrer");
+
+		// 若只有超过 14 天的旧 Issue（无 PR 或近期 Issue），状态卡保留可访问入口但默认紧凑折叠并限制预览数
+		cleanup();
+		const oldTime = now - 30 * 24 * 60 * 60 * 1000;
+		const oldIssues: BoardStatusItem[] = Array.from({ length: 6 }, (_, index) =>
+			makeStatusItem({
+				key: `issue-old-${index}`,
+				kind: "issue",
+				number: 100 + index,
+				title: `Old issue ${index}`,
+				url: `https://github.com/o/r/issues/${100 + index}`,
+				stateLabel: "打开",
+				tone: "success",
+				updatedAt: oldTime,
+				priority: 15,
+			}),
+		);
+		stubFetch({
+			board: { ok: true, json: { success: true, data: { git: DEFAULT_BOARD_GIT, items: oldIssues, fetchedAt: 1 } } },
+		});
+		renderBoard();
+		await waitFor(() => expect(screen.getByTestId("board-section-status")).toBeTruthy());
+		expect(screen.getByTestId("board-toggle-status").getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByTestId("board-rollup-status").textContent).toContain("6 打开");
+		fireEvent.click(screen.getByTestId("board-toggle-status"));
+		expect(screen.getAllByTestId("board-status-item")).toHaveLength(2);
+		expect(screen.getByTestId("board-more-status").textContent).toContain("4");
 	});
 
-	it("mounts ContextMeter in the project card and opens the inspector without crashing", async () => {
+	it("mounts ContextMeter in the project card capsule and opens the inspector without crashing", async () => {
 		renderBoard({
 			contextUsage: { tokens: 56_000, contextWindow: 200_000, percent: 28 },
 			contextModel: { provider: "deepseek", id: "deepseek-chat" },
@@ -530,9 +820,13 @@ describe("BoardPanel", () => {
 		});
 		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
 
-		expect(screen.queryByTestId("board-project-details")).toBeNull();
-		fireEvent.click(screen.getByTestId("board-project-toggle"));
 		const details = screen.getByTestId("board-project-details");
+		expect(details.getAttribute("data-open")).toBe("false");
+		expect(details.hasAttribute("inert")).toBe(true);
+
+		fireEvent.click(screen.getByTestId("board-project-toggle"));
+		expect(details.getAttribute("data-open")).toBe("true");
+		expect(details.hasAttribute("inert")).toBe(false);
 		expect(screen.getByTestId("board-project-fullpath").textContent).toBe(CWD);
 		expect(screen.getByTestId("board-project-git-detail").textContent).toContain("main");
 		expect(screen.getByTestId("board-project-git-detail").textContent).toContain("↑1 ↓2");
@@ -546,7 +840,7 @@ describe("BoardPanel", () => {
 		await waitFor(() => expect(screen.getByTestId("board-project-copy").textContent).toBe("已复制"));
 
 		fireEvent.click(screen.getByTestId("board-project-open-git"));
-		expect(onOpenGitPane).toHaveBeenCalledTimes(1);
+		expect(onOpenGitPane).toHaveBeenCalledWith("changes");
 		fireEvent.click(screen.getByTestId("board-project-open-terminal"));
 		expect(onOpenTerminal).toHaveBeenCalledTimes(1);
 		expect(onOpenDrawerSection).not.toHaveBeenCalled();
@@ -562,28 +856,59 @@ describe("BoardPanel", () => {
 		expect(fallbackDrawer).toHaveBeenCalledWith("terminal");
 	});
 
-	it("falls back to /api/git when /api/board fails and runs pull / push only on click", async () => {
+	it("wires Git card history / PR / Diff actions, enforces disable rules, and runs pull / push only on click", async () => {
 		stubFetch({
-			board: { ok: false, status: 404, json: { success: false, error: "board endpoint missing" } },
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: { git: { ...DEFAULT_BOARD_GIT, branch: "feat/ui", ahead: 1, behind: 2 }, githubRepo: "owner/repo", items: [], fetchedAt: 1 },
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: {
+						available: true,
+						isRepo: true,
+						root: CWD,
+						branch: "feat/ui",
+						upstream: "origin/feat/ui",
+						ahead: 1,
+						behind: 2,
+						detached: false,
+						defaultBranch: "main",
+						githubRepo: "owner/repo",
+						files: DEFAULT_GIT_FILES,
+						commits: DEFAULT_COMMITS,
+					},
+				},
+			},
 			gitAction: (body) => ({ ok: true, json: { success: true, data: { action: body.action } } }),
 		});
 		const onOpenGitDiff = vi.fn();
 		const onOpenGitPane = vi.fn();
 		renderBoard({ onOpenGitDiff, onOpenGitPane });
 
-		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("feat/ui"));
 		expect(screen.getByTestId("board-git-stats").textContent).toContain("2 处改动");
 		expect(screen.getByTestId("board-git-diff").textContent).toBe("Diff · 2");
-		const statusEmpty = screen.getByTestId("board-status-empty");
-		expect(statusEmpty.textContent).toContain("无关联的 GitHub PR / Issue");
-		expect(statusEmpty.getAttribute("title")).toBe("board endpoint missing");
+
+		// 提交记录按钮调用 "history"，创建 PR 调用 "pr"，分支点击调用 "changes"
+		fireEvent.click(screen.getByTestId("board-git-history"));
+		expect(onOpenGitPane).toHaveBeenLastCalledWith("history");
+
+		const createPr = screen.getByTestId("board-git-create-pr") as HTMLButtonElement;
+		expect(createPr.disabled).toBe(false);
+		fireEvent.click(createPr);
+		expect(onOpenGitPane).toHaveBeenLastCalledWith("pr");
+
+		fireEvent.click(screen.getByTestId("board-git-branch-hit"));
+		expect(onOpenGitPane).toHaveBeenLastCalledWith("changes");
 
 		fireEvent.click(screen.getByTestId("board-git-diff"));
-		expect(onOpenGitDiff).toHaveBeenCalledWith(
-			expect.objectContaining({ path: "src/a.ts", mode: "worktree" }),
-		);
-		fireEvent.click(screen.getByTestId("board-git-branch-hit"));
-		expect(onOpenGitPane).toHaveBeenCalledTimes(1);
+		expect(onOpenGitDiff).toHaveBeenCalledWith(expect.objectContaining({ path: "src/a.ts", mode: "worktree" }));
 
 		// 未点击前绝不自动发 POST /api/git
 		const postCalls = () => fetchCalls.filter((call) => call.url === "/api/git" && call.init?.method === "POST");
@@ -599,20 +924,75 @@ describe("BoardPanel", () => {
 		await waitFor(() => expect(screen.getByTestId("board-git-note").textContent).toBe("已推送"));
 	});
 
-	it("shows publish-branch label for push when there is no upstream and reports action failures", async () => {
+	it("disables Create PR on default branch or non-GitHub repo and disables Push when ahead=0", async () => {
+		const onOpenGitPane = vi.fn();
 		stubFetch({
 			board: {
 				ok: true,
 				json: {
 					success: true,
-					data: { git: { ...DEFAULT_BOARD_GIT, upstream: null, ahead: 0, behind: 0 }, items: [], fetchedAt: 1 },
+					data: { git: { ...DEFAULT_BOARD_GIT, branch: "main", ahead: 0, behind: 0, changesCount: 0, insertions: 0, deletions: 0 }, githubRepo: "owner/repo", items: [], fetchedAt: 1 },
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: "origin/main", ahead: 0, behind: 0, detached: false, defaultBranch: "main", githubRepo: "owner/repo", files: [], commits: DEFAULT_COMMITS },
+				},
+			},
+		});
+		renderBoard({ onOpenGitPane });
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+
+		expect((screen.getByTestId("board-git-push") as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByTestId("board-git-create-pr") as HTMLButtonElement).disabled).toBe(true);
+		// 有 onOpenGitPane 能力时，工作区干净的 Diff 按钮仍可点进 "changes"
+		const diff = screen.getByTestId("board-git-diff") as HTMLButtonElement;
+		expect(diff.disabled).toBe(false);
+		fireEvent.click(diff);
+		expect(onOpenGitPane).toHaveBeenCalledWith("changes");
+
+		// 非 GitHub 仓库的分支同样禁用创建 PR
+		cleanup();
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: { git: { ...DEFAULT_BOARD_GIT, branch: "feat/local", ahead: 1, behind: 0 }, githubRepo: null, items: [], fetchedAt: 1 },
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: { available: true, isRepo: true, root: CWD, branch: "feat/local", upstream: "origin/feat/local", ahead: 1, behind: 0, detached: false, defaultBranch: "main", githubRepo: null, files: DEFAULT_GIT_FILES, commits: DEFAULT_COMMITS },
+				},
+			},
+		});
+		renderBoard({ onOpenGitPane });
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("feat/local"));
+		expect((screen.getByTestId("board-git-push") as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByTestId("board-git-create-pr") as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("shows publish-branch label when there is no upstream, disables Pull, and reports action failures", async () => {
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: { git: { ...DEFAULT_BOARD_GIT, branch: "feat/new", upstream: null, ahead: 0, behind: 0 }, items: [], fetchedAt: 1 },
 				},
 			},
 			gitAction: () => ({ ok: false, json: { success: false, error: "no remote configured" } }),
 		});
 		renderBoard();
-		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
-		const push = screen.getByTestId("board-git-push");
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("feat/new"));
+		expect((screen.getByTestId("board-git-pull") as HTMLButtonElement).disabled).toBe(true);
+		const push = screen.getByTestId("board-git-push") as HTMLButtonElement;
+		expect(push.disabled).toBe(false);
 		expect(push.textContent).toBe("发布分支");
 		fireEvent.click(push);
 		await waitFor(() => expect(screen.getByTestId("board-git-note").textContent).toBe("no remote configured"));
@@ -629,27 +1009,32 @@ describe("BoardPanel", () => {
 		stubFetch({
 			git: {
 				ok: true,
-				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", files, commits: [] } },
+				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", files, commits: DEFAULT_COMMITS } },
 			},
 		});
 		const onOpenGitDiff = vi.fn();
 		const onOpenFile = vi.fn();
 		renderBoard({ onOpenGitDiff, onOpenFile });
 
-		await waitFor(() => expect(screen.getAllByTestId("board-artifact-item")).toHaveLength(5));
+		await waitFor(() => expect(screen.getByTestId("board-more-artifacts")).toBeTruthy());
+		const drawer = screen.getByTestId("board-drawer-artifacts");
+		const previewRows = screen.getAllByTestId("board-artifact-item").filter((row) => !drawer.contains(row));
+		expect(previewRows).toHaveLength(5);
 		const more = screen.getByTestId("board-more-artifacts");
 		expect(more.textContent).toContain("展开其余产物");
 		expect(more.textContent).toContain("2");
-		expect(screen.queryByTestId("board-drawer-artifacts")).toBeNull();
+		expect(drawer.getAttribute("data-open")).toBe("false");
+		expect(drawer.hasAttribute("inert")).toBe(true);
 
 		fireEvent.click(more);
-		const drawer = await screen.findByTestId("board-drawer-artifacts");
+		expect(drawer.getAttribute("data-open")).toBe("true");
+		expect(drawer.hasAttribute("inert")).toBe(false);
 		expect(within(drawer).getAllByTestId("board-artifact-item")).toHaveLength(2);
 		expect(screen.getAllByTestId("board-artifact-item")).toHaveLength(7);
 
-		fireEvent.click(screen.getAllByTestId("board-artifact-item")[0]!);
+		fireEvent.click(previewRows[0]!);
 		expect(onOpenGitDiff).toHaveBeenCalledWith(expect.objectContaining({ path: "src/file-0.ts", mode: "worktree" }));
-		fireEvent.click(screen.getAllByTestId("board-artifact-item")[1]!);
+		fireEvent.click(previewRows[1]!);
 		expect(onOpenGitDiff).toHaveBeenLastCalledWith(expect.objectContaining({ path: "src/file-1.ts", mode: "untracked" }));
 		expect(onOpenFile).not.toHaveBeenCalled();
 	});
@@ -658,7 +1043,7 @@ describe("BoardPanel", () => {
 		stubFetch({
 			git: {
 				ok: true,
-				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", files: [], commits: [] } },
+				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", files: [], commits: DEFAULT_COMMITS } },
 			},
 			sessions: {
 				messages: [
@@ -691,7 +1076,6 @@ describe("BoardPanel", () => {
 		expect(screen.getByTestId("board-project-name").textContent).toBe("无项目");
 		expect(screen.getByTestId("board-project-capsule").textContent).toBe("本机");
 		expect(screen.queryByTestId("board-project-branch")).toBeNull();
-		expect(screen.queryByTestId("board-project-stats")).toBeNull();
 		expect(screen.getByTestId("board-git-empty").textContent).toContain("未选择工作区");
 		expect(screen.getByTestId("board-rollup-git").textContent).toContain("非 Git 仓库");
 
@@ -700,11 +1084,10 @@ describe("BoardPanel", () => {
 		fetchCalls = [];
 		renderBoard({ cwd: "__no_workspace__", workspaceName: "", sessionPath: "", hasSession: false });
 		expect(screen.getByTestId("board-project-name").textContent).toBe("无项目");
-		expect(screen.queryByTestId("board-project-stats")).toBeNull();
 		expect(fetchCalls.some((call) => call.url.startsWith("/api/git") || call.url.startsWith("/api/board"))).toBe(false);
 	});
 
-	it("closes the docked drawer when switching side → floating, and keeps dock events for floating → side", () => {
+	it("closes the docked drawer when switching side → floating, and keeps dock events for floating → side via project details", () => {
 		const events: string[] = [];
 		const onDock = () => events.push("dock");
 		const onCloseRequested = () => events.push("close");
@@ -712,14 +1095,13 @@ describe("BoardPanel", () => {
 		window.addEventListener("piweb:board-close-requested", onCloseRequested);
 		try {
 			renderBoard();
-			// side → floating：打开悬浮轨的同时请求 DrawerPanel 关闭抽屉里的看板，避免两份看板并存
+			fireEvent.click(screen.getByTestId("board-project-toggle"));
 			fireEvent.click(screen.getByTestId("board-placement-toggle"));
 			expect(getBoardStoreState().boardPlacement).toBe("floating");
 			expect(getBoardStoreState().floatingBoardOpen).toBe(true);
 			expect(events).toEqual(["close"]);
 			events.length = 0;
 
-			// 停靠态的关闭按钮：请求外层关闭抽屉，并确保悬浮轨不残留
 			getBoardStoreState().setFloatingBoardOpen(true);
 			fireEvent.click(screen.getByTestId("board-close"));
 			expect(events).toEqual(["close"]);
@@ -730,14 +1112,13 @@ describe("BoardPanel", () => {
 			getBoardStoreState().setBoardPlacement("floating");
 			getBoardStoreState().setFloatingBoardOpen(true);
 			renderBoard({ placement: "floating" });
-			// floating → side：关闭悬浮轨并请求停靠到右侧面板（维持现有 dock 事件），不再发 close-requested
+			fireEvent.click(screen.getByTestId("board-project-toggle"));
 			fireEvent.click(screen.getByTestId("board-placement-toggle"));
 			expect(getBoardStoreState().boardPlacement).toBe("side");
 			expect(getBoardStoreState().floatingBoardOpen).toBe(false);
 			expect(events).toEqual(["dock"]);
 			events.length = 0;
 
-			// 悬浮态的关闭按钮：只收起悬浮轨，不派发事件
 			getBoardStoreState().setFloatingBoardOpen(true);
 			fireEvent.click(screen.getByTestId("board-close"));
 			expect(getBoardStoreState().floatingBoardOpen).toBe(false);
@@ -763,7 +1144,6 @@ describe("BoardPanel", () => {
 		await waitFor(() => expect(gitGets()).toHaveLength(2));
 		expect(gitGets().every((call) => !call.url.includes("force=1"))).toBe(true);
 
-		// pull 成功后的自动刷新不带 force=1
 		fireEvent.click(screen.getByTestId("board-git-pull"));
 		await waitFor(() => expect(screen.getByTestId("board-git-note").textContent).toBe("已更新"));
 		await waitFor(() => expect(boardUrls()).toHaveLength(3));
@@ -803,7 +1183,7 @@ describe("BoardPanel", () => {
 							files: DEFAULT_GIT_FILES,
 							insertions: 10 + revision,
 							deletions: 2,
-							commits: [],
+							commits: DEFAULT_COMMITS,
 						},
 					});
 				}
@@ -816,7 +1196,7 @@ describe("BoardPanel", () => {
 		const { view, props } = renderBoard({ gitRefreshKey: "rev-0" });
 		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main-r0"));
 		expect(screen.getByTestId("board-project-branch").textContent).toContain("main-r0");
-		expect(screen.getByTestId("board-project-stats").textContent).toContain("+10");
+		expect(screen.getByTestId("board-git-stats").textContent).toContain("+10");
 
 		revision = 1;
 		view.rerender(
@@ -826,7 +1206,7 @@ describe("BoardPanel", () => {
 		);
 		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main-r1"));
 		expect(screen.getByTestId("board-project-branch").textContent).toContain("main-r1");
-		expect(screen.getByTestId("board-project-stats").textContent).toContain("+11");
+		expect(screen.getByTestId("board-git-stats").textContent).toContain("+11");
 	});
 
 	it("never shows stale board data from the previous cwd while the new workspace is loading", async () => {
@@ -866,7 +1246,7 @@ describe("BoardPanel", () => {
 							behind: 0,
 							detached: false,
 							files: DEFAULT_GIT_FILES,
-							commits: [],
+							commits: DEFAULT_COMMITS,
 						},
 					});
 				}
@@ -882,7 +1262,6 @@ describe("BoardPanel", () => {
 				<BoardPanel {...props} cwd={newCwd} workspaceName="New" />
 			</I18nProvider>,
 		);
-		// 新 cwd 的数据尚未返回：旧项目的分支 / PR / 产物立即失效
 		expect(screen.getByTestId("board-project-name").textContent).toBe("New");
 		expect(screen.queryByTestId("board-project-branch")).toBeNull();
 		expect(screen.queryByTestId("board-status-item")).toBeNull();
@@ -919,7 +1298,7 @@ describe("BoardPanel", () => {
 						behind: 0,
 						detached: false,
 						files: DEFAULT_GIT_FILES,
-						commits: [],
+						commits: DEFAULT_COMMITS,
 					},
 				}),
 			});
@@ -947,7 +1326,7 @@ describe("BoardPanel", () => {
 				if (url.startsWith("/api/git")) {
 					return respond({
 						success: true,
-						data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: null, ahead: 0, behind: 0, detached: false, files: [], commits: [] },
+						data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: null, ahead: 0, behind: 0, detached: false, files: [], commits: DEFAULT_COMMITS },
 					});
 				}
 				if (url.startsWith("/api/terminal")) {
@@ -968,7 +1347,6 @@ describe("BoardPanel", () => {
 				<BoardPanel {...props} sessionPath={s2} />
 			</I18nProvider>,
 		);
-		// 新会话的冷读响应尚未返回：上一会话的产物立即清空
 		expect(screen.queryByTestId("board-artifact-item")).toBeNull();
 		expect(screen.queryByText(/old-session\.ts/)).toBeNull();
 
@@ -987,27 +1365,41 @@ describe("BoardPanel", () => {
 		renderBoard({ attentionDialogs: [{ id: "a1", title: "确认执行命令", message: "允许运行?" }] });
 		await waitFor(() => expect(screen.getAllByTestId("board-artifact-item")).toHaveLength(2));
 
-		// 项目卡：没有跳转回调时不渲染「打开 Git / 打开终端」，复制路径仍可用
 		fireEvent.click(screen.getByTestId("board-project-toggle"));
 		expect(screen.queryByTestId("board-project-open-git")).toBeNull();
 		expect(screen.queryByTestId("board-project-open-terminal")).toBeNull();
 		expect(screen.getByTestId("board-project-copy")).toBeTruthy();
 
-		// Git：没有 onOpenGitDiff 时不渲染 Diff 按钮；没有跳转回调时分支行不是按钮
-		expect(screen.queryByTestId("board-git-diff")).toBeNull();
+		expect(screen.queryByTestId("board-git-history")).toBeNull();
 		expect(screen.queryByTestId("board-git-branch-hit")).toBeNull();
+		expect(screen.queryByTestId("board-term-history")).toBeNull();
+		expect((screen.getByTestId("board-git-diff") as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByTestId("board-git-create-pr") as HTMLButtonElement).disabled).toBe(true);
 
-		// 智能体：没有 onFocusAttention 时待答行不是按钮
 		expect(screen.getByTestId("board-agent-attention")).toBeTruthy();
 		expect(screen.queryByTestId("board-agent-attention-hit")).toBeNull();
 
-		// 产物：既没有 onOpenGitDiff 也没有 onOpenFile 时渲染为静态行（div），不是无效按钮
 		const staticRows = screen.getAllByTestId("board-artifact-item");
 		expect(staticRows.every((row) => row.tagName === "DIV" && row.getAttribute("data-static") === "true")).toBe(true);
 
 		// 回调齐全时全部变为可交互
 		cleanup();
-		stubFetch();
+		stubFetch({
+			board: {
+				ok: true,
+				json: {
+					success: true,
+					data: { git: { ...DEFAULT_BOARD_GIT, branch: "feat/x" }, githubRepo: "owner/repo", items: [], fetchedAt: 1 },
+				},
+			},
+			git: {
+				ok: true,
+				json: {
+					success: true,
+					data: { available: true, isRepo: true, root: CWD, branch: "feat/x", upstream: "origin/feat/x", ahead: 1, behind: 0, detached: false, defaultBranch: "main", githubRepo: "owner/repo", files: DEFAULT_GIT_FILES, commits: DEFAULT_COMMITS },
+				},
+			},
+		});
 		renderBoard({
 			attentionDialogs: [{ id: "a1", title: "确认执行命令", message: "允许运行?" }],
 			onOpenFile: vi.fn(),
@@ -1020,13 +1412,27 @@ describe("BoardPanel", () => {
 		fireEvent.click(screen.getByTestId("board-project-toggle"));
 		expect(screen.getByTestId("board-project-open-git")).toBeTruthy();
 		expect(screen.getByTestId("board-project-open-terminal")).toBeTruthy();
-		expect(screen.getByTestId("board-git-diff")).toBeTruthy();
+		expect(screen.getByTestId("board-git-history")).toBeTruthy();
+		// 当前会话完全无终端记录时不展示「运行记录」按钮
+		expect(screen.queryByTestId("board-term-history")).toBeNull();
+		expect((screen.getByTestId("board-git-diff") as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByTestId("board-git-create-pr") as HTMLButtonElement).disabled).toBe(false);
 		expect(screen.getByTestId("board-git-branch-hit")).toBeTruthy();
 		expect(screen.getByTestId("board-agent-attention-hit")).toBeTruthy();
 		expect(screen.getAllByTestId("board-artifact-item").every((row) => row.tagName === "BUTTON")).toBe(true);
+
+		// 存在终端记录但无 onOpenTerminal 回调时仍可展开查看记录，行本身不渲染无效热区按钮
+		cleanup();
+		terminalMock.state.byScope[SCOPE_KEY] = [
+			makeTerminal({ id: "t-ro", title: "build", state: "exited", exitCode: 0, startedAt: 1000 }),
+		];
+		renderBoard();
+		fireEvent.click(screen.getByTestId("board-term-history"));
+		expect(screen.getByTestId("board-term-ended")).toBeTruthy();
+		expect(screen.queryByTestId("board-term-ended-hit")).toBeNull();
 	});
 
-	it("keeps the Diff button visible but disabled when a git repo has no changes", async () => {
+	it("keeps the clean Diff button disabled when neither onOpenGitPane nor files are available", async () => {
 		stubFetch({
 			board: {
 				ok: true,
@@ -1034,7 +1440,7 @@ describe("BoardPanel", () => {
 			},
 			git: {
 				ok: true,
-				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: "origin/main", ahead: 0, behind: 0, detached: false, files: [], commits: [] } },
+				json: { success: true, data: { available: true, isRepo: true, root: CWD, branch: "main", upstream: "origin/main", ahead: 0, behind: 0, detached: false, files: [], commits: DEFAULT_COMMITS } },
 			},
 		});
 		renderBoard({ onOpenGitDiff: vi.fn() });
@@ -1044,10 +1450,21 @@ describe("BoardPanel", () => {
 		expect(diff.disabled).toBe(true);
 		expect(screen.getByTestId("board-git-stats").textContent).toContain("工作区干净");
 	});
+
+	it("renders multi-card layout in floating placement without toolbar", async () => {
+		renderBoard({ placement: "floating" });
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		const panel = screen.getByTestId("board-panel");
+		expect(panel.getAttribute("data-placement")).toBe("floating");
+		expect(screen.queryByTestId("board-toolbar")).toBeNull();
+		expect(screen.getByTestId("board-project-card").getAttribute("data-card")).toBe("true");
+		expect(screen.getByTestId("board-section-git")).toBeTruthy();
+		expect(screen.getByTestId("board-section-terminals")).toBeTruthy();
+	});
 });
 
 describe("BoardFloatingRail", () => {
-	it("renders nothing unless floating placement is open, and renders BoardPanel when open", () => {
+	it("renders nothing unless floating placement is open, and renders multi-card BoardPanel when open", () => {
 		const props = baseProps();
 		const view = render(
 			<I18nProvider initialLang="zh">
@@ -1063,13 +1480,14 @@ describe("BoardFloatingRail", () => {
 		});
 		const rail = screen.getByTestId("board-floating-rail");
 		expect(rail.style.width).toBe("320px");
-		// 窄屏保护：宽度与高度都被限制在容器 / 视口内（不超出视口）
 		expect(rail.style.maxWidth).toContain("100vw");
 		expect(rail.style.maxWidth).toContain("100% - 24px");
 		expect(rail.style.maxHeight).toContain("100dvh");
 		const panel = screen.getByTestId("board-panel");
 		expect(panel.getAttribute("data-placement")).toBe("floating");
 		expect(screen.getByTestId("board-project-card").getAttribute("data-card")).toBe("true");
+		expect(screen.getByTestId("board-section-git")).toBeTruthy();
+		expect(screen.getByTestId("board-section-terminals")).toBeTruthy();
 	});
 
 	it("resizes with the left handle (keyboard + double click reset) and persists width", () => {
@@ -1095,7 +1513,7 @@ describe("BoardFloatingRail", () => {
 		expect(localStorage.getItem("piweb.boardRailWidth")).toBe("320");
 	});
 
-	it("docks to the side panel from the floating rail and notifies listeners", () => {
+	it("docks to the side panel from project card controls in the floating rail and notifies listeners", () => {
 		act(() => {
 			getBoardStoreState().setBoardPlacement("floating");
 			getBoardStoreState().setFloatingBoardOpen(true);
@@ -1108,6 +1526,7 @@ describe("BoardFloatingRail", () => {
 					<BoardFloatingRail {...baseProps()} />
 				</I18nProvider>,
 			);
+			fireEvent.click(screen.getByTestId("board-project-toggle"));
 			const toggle = screen.getByTestId("board-placement-toggle");
 			expect(toggle.getAttribute("title")).toBe("停靠到右侧面板");
 			fireEvent.click(toggle);

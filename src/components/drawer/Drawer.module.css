@@ -1,4 +1,4 @@
-/* 右侧抽屉：动态标签页 + 工具卡片首页（终端 / Git / 导入会话）+ 隐藏面板槽 + Git 工作台。 */
+/* 右侧抽屉：动态标签页、工具卡片和面板。 */
 
 .root {
 	display: flex;
@@ -184,6 +184,33 @@
 	outline-offset: 1px;
 }
 
+.tabCount {
+	flex: none;
+	justify-content: center;
+	min-width: 38px;
+	height: 27px;
+	padding: 0 6px 0 8px;
+	background: var(--dsw-hover);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.tabCount:hover, .tabCount[aria-expanded="true"] { background: var(--dsw-active); }
+.countHeading { padding: 6px 10px; color: var(--dsw-label-secondary); font-size: 13px; }
+.terminalIcon { position: relative; display: inline-flex; }
+.terminalIcon::after {
+	content: "";
+	position: absolute;
+	top: -1px;
+	right: -2px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--dsw-label-tertiary);
+	box-shadow: 0 0 0 1.5px var(--dsw-layer-2);
+}
+.terminalIcon[data-state="running"]::after { background: var(--dsw-success); }
+.terminalIcon:is([data-state="starting"], [data-state="failed"], [data-error="true"])::after { background: var(--dsw-warning, #eb9346); }
+
 .stripAction {
 	flex: none;
 	display: inline-flex;
@@ -244,6 +271,28 @@
 	}
 }
 
+@media (max-width: 840px), (pointer: coarse) {
+	.strip {
+		gap: 1px;
+		padding: max(5px, env(safe-area-inset-top)) 5px 4px;
+	}
+	.stripAction, .tabCount, .backBtn, .tabClose { min-width: 44px; min-height: 44px; }
+	.tabItem { height: 46px; }
+	.tabMain { min-width: 44px; font-size: 13px; }
+	.tabClose { opacity: .8; }
+	.tabClose svg { width: 13px; height: 13px; }
+	.stripAction svg { width: 17px; height: 17px; }
+	@container drawerStrip (max-width: 430px) {
+		/* ＋ 与左箭头都返回工具首页，窄屏只保留 ＋。 */
+		.backBtn { display: none; }
+		.tabItem { max-width: min(168px, 100%); }
+	}
+	@container drawerStrip (max-width: 310px) {
+		.tabIcon { display: none; }
+		.tabMain { justify-content: center; padding-inline: 4px; }
+	}
+}
+
 /* ---------- 内容区与面板槽 ---------- */
 
 .panels {
@@ -288,7 +337,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	display: flex;
-	align-items: center;
+	align-items: safe center;
 	justify-content: center;
 	padding: 20px 16px 28px;
 	container-type: inline-size;
@@ -296,11 +345,10 @@
 
 .homeGrid {
 	width: 100%;
-	max-width: 500px;
+	max-width: 620px;
 	margin: 0 auto;
 	display: grid;
-	/* 宽度够时 3 列（终端 / Git / 导入会话）；常规约 2 列，第三张保持与同列卡片等宽，不拉伸变形 */
-	grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 10px;
 	align-content: center;
 }
@@ -810,9 +858,46 @@
 	width: 64%;
 }
 
-@container (min-width: 392px) {
+.artifactsPreview {
+	display: grid;
+	place-items: center;
+	background: radial-gradient(ellipse at 24% 12%, #a1eeee80, transparent 75%), linear-gradient(140deg, #529dac, #365d82);
+}
+
+.artifactsPaper {
+	display: grid;
+	place-items: center;
+	width: 52px;
+	height: 60px;
+	color: #286681;
+	background: linear-gradient(145deg, #fff, #d6f8fc);
+	border-radius: 9px;
+	box-shadow: 0 4px 16px #143e5260, 0 0 0 1px #ffffff60 inset;
+}
+
+.artifactsPreview::before,
+.artifactsPreview::after {
+	content: "";
+	position: absolute;
+	width: 48px;
+	height: 54px;
+	border: 1px solid #ffffff75;
+	border-radius: 8px;
+	background: #eaffff63;
+	transform: translateX(-13px) rotate(-13deg);
+}
+
+.artifactsPreview::after {
+	transform: translateX(13px) rotate(13deg);
+}
+
+.artifactsPaper {
+	z-index: 1;
+}
+
+@container (min-width: 530px) {
 	.homeGrid {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 	}
 }
 

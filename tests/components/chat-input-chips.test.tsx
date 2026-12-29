@@ -9,7 +9,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ChatInput, type ChatDraft } from "@/components/ChatInput";
-import { deckLayout, fanLayout } from "@/components/composer/ComposerImages";
 
 afterEach(cleanup);
 
@@ -112,104 +111,34 @@ describe("图片 chip", () => {
 	});
 
 	const many = (count: number) => Array.from({ length: count }, (_, i) => ({ type: "image" as const, data: `IMG${i}`, mimeType: "image/png" }));
-	const poseOf = (card: HTMLElement) => {
-		const match = /translate\(([-\d.]+)px, ([-\d.]+)px\) rotate\(([-\d.]+)deg\)/.exec(card.style.transform);
-		return match ? { x: Number(match[1]), y: Number(match[2]), angle: Number(match[3]) } : null;
-	};
 
-	it("超过 4 张折叠成牌堆：正面在最上、后面最多露 4 层边、只有正面能点能删", () => {
-		renderInput({ images: many(7) });
-		const fan = screen.getByTestId("image-fan");
-		const cards = [...fan.children] as HTMLElement[];
-		expect(screen.getByTestId("images-toggle").textContent).toBe("展开 6");
-		expect(screen.getByTestId("images-toggle").getAttribute("aria-expanded")).toBe("false");
-		expect(fan.style.height).toBe("96px");
-		expect(fan.style.width).toBe("112px"); // 96 + 4 层 × 4px
-		// 只横向错位、不旋转；第 5 张起叠在第 4 层下面不显示
-		expect(cards.map(poseOf)).toEqual([0, 4, 8, 12, 16, 16, 16].map((x) => ({ x, y: 0, angle: 0 })));
-		expect(cards.map((card) => card.dataset.hidden ?? "")).toEqual(["", "", "", "", "", "true", "true"]);
-		// 层级是正数、正面那张最高（负 z-index 会掉到输入卡背景后面）
-		expect(cards.map((card) => Number(card.style.zIndex))).toEqual([7, 6, 5, 4, 3, 2, 1]);
-		// 后面几张只露个边：不进 Tab 顺序，也没有删除按钮
-		expect(screen.getByLabelText("删除 1")).toBeTruthy();
-		expect(screen.queryByLabelText("删除 2")).toBeNull();
-		expect(cards.map((card) => card.querySelector("button")!.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1]);
-	});
-
-	it("展开沿向上拱的弧线扇开：同一批卡片换 transform、左右对称、中间最高，每张都能删", () => {
-		renderInput({ images: many(7) });
-		const fan = screen.getByTestId("image-fan");
-		const before = [...fan.children];
-		fireEvent.click(screen.getByTestId("images-toggle"));
-		expect(screen.getByTestId("images-toggle").textContent).toBe("收起");
-		expect(screen.getByTestId("images-toggle").getAttribute("aria-expanded")).toBe("true");
-		const cards = [...fan.children] as HTMLElement[];
-		// 同一批 DOM 节点：transform 才能过渡出扇开的动画
-		expect(cards).toEqual(before);
-		const poses = cards.map((card) => poseOf(card)!);
-		// 竖直向上逐级延伸：每张卡片垂直往上抬升（y 越来越小，在容器中越来越高）
-		for (let i = 0; i < 6; i += 1) {
-			expect(poses[i].y).toBeGreaterThan(poses[i + 1].y);
-		}
-		// 弧度展开：x 轴存在轻微弧度位移
-		expect(poses.some((p) => p.x !== poses[0].x)).toBe(true);
-		expect(Number(fan.style.height.replace("px", ""))).toBeGreaterThan(96);
-		expect(cards.every((card) => !card.dataset.hidden)).toBe(true);
-		// 层级顺序不变（左压右），每张露出来的右侧条带里都有自己的删除按钮
-		expect(cards.map((card) => Number(card.style.zIndex))).toEqual([7, 6, 5, 4, 3, 2, 1]);
-		expect(Array.from({ length: 7 }, (_, i) => screen.queryByLabelText(`删除 ${i + 1}`))).not.toContain(null);
-
-		// 悬停那张抬起来、放到最上层
-		fireEvent.mouseEnter(cards[3]);
-		expect(cards[3].style.zIndex).toBe("8");
-		expect(poseOf(cards[3])!.y).toBeLessThan(poses[3].y);
-		fireEvent.mouseLeave(cards[3]);
-		expect(cards[3].style.zIndex).toBe("4");
-
-		fireEvent.click(screen.getByTestId("images-toggle"));
-		expect(fan.style.height).toBe("96px");
+	it("任意数量的图片都能直接预览和移除，不需要先展开", () => {
+		renderInput({ images: many(16) });
+		const images = screen.getByTestId("composer-images");
+		const previews = within(images).getAllByLabelText("点击放大预览");
+		expect(previews).toHaveLength(16);
+		expect(within(images).getAllByLabelText(/^删除 /)).toHaveLength(16);
+		expect(previews.every((button) => button.tabIndex === 0)).toBe(true);
+		previews[14].focus();
+		fireEvent.click(previews[14]);
+		expect(screen.getByRole("dialog").querySelector("img")?.getAttribute("src")).toContain("IMG14");
+		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+		expect(document.activeElement).toBe(previews[14]);
 	});
 
 	it("预览里删除后接着看下一张；删的是哪张，其余卡片的 DOM 原样保留", () => {
 		renderInput({ images: many(6) });
-		const fan = screen.getByTestId("image-fan");
-		const second = fan.querySelector('img[src*="IMG1"]');
-		fireEvent.click(screen.getByTestId("images-toggle"));
+		const rail = screen.getByTestId("composer-images");
+		const second = rail.querySelector('img[src*="IMG1"]');
 		fireEvent.click(screen.getAllByLabelText("点击放大预览")[2]);
 		const dialog = screen.getByRole("dialog");
 		expect(dialog.querySelector("img")?.getAttribute("src")).toContain("IMG2");
 		fireEvent.click(within(dialog).getByText("删除"));
 		expect(screen.getByRole("dialog").querySelector("img")?.getAttribute("src")).toContain("IMG3");
 		expect(screen.getByRole("dialog").textContent).toContain("3 / 5");
-		expect(fan.children).toHaveLength(5);
+		expect(rail.children).toHaveLength(5);
 		// key 不再是「base64 前 12 位 + 下标」：删掉中间一张，后面的卡片不会被复用成别的图
-		expect(fan.querySelector('img[src*="IMG1"]')).toBe(second);
-	});
-
-	it("扇形按容器宽度铺开：宽时间距有上限，窄时挤一挤但不出界", () => {
-		const wide = fanLayout(5, 800);
-		expect(wide.cards[1].x - wide.cards[0].x).toBeLessThanOrEqual(76);
-		expect(wide.width).toBeLessThan(500);
-		const narrow = fanLayout(16, 340);
-		expect(narrow.width).toBeLessThanOrEqual(340);
-		expect(narrow.cards[15].x).toBeGreaterThan(narrow.cards[0].x);
-		expect(deckLayout(2)).toMatchObject({ width: 100, height: 96 });
-	});
-
-	it("张数多、条带太窄时标成拥挤：删除按钮只在悬停 / 聚焦那张上出现（不挤成一排）", () => {
-		renderInput({ images: many(16) });
-		const fan = screen.getByTestId("image-fan");
-		fireEvent.click(screen.getByTestId("images-toggle"));
-		expect(fan.dataset.crowded).toBe("true");
-		cleanup();
-		renderInput({ images: many(6) });
-		fireEvent.click(screen.getByTestId("images-toggle"));
-		expect(screen.getByTestId("image-fan").dataset.crowded).toBeUndefined();
-	});
-	it("不超过 4 张不折叠", () => {
-		renderInput({ images: [png, jpeg, { ...png, data: "CCCC" }, { ...png, data: "DDDD" }] });
-		expect(screen.getAllByLabelText("点击放大预览")).toHaveLength(4);
-		expect(screen.queryByTestId("images-toggle")).toBeNull();
+		expect(rail.querySelector('img[src*="IMG1"]')).toBe(second);
 	});
 
 	it("删除按钮按序号标识，删掉的是对应那张", () => {
@@ -220,50 +149,46 @@ describe("图片 chip", () => {
 		expect(left[0].querySelector("img")?.getAttribute("src")).toContain("BBBB");
 	});
 });
-/** 附件轨整体浮在输入卡上方：不占布局高度、不把输入框顶上去，多的直接盖住聊天记录 */
-describe("附件轨的浮层与上传文件折叠", () => {
-	it("上传文件超过 4 个先折叠，点「展开 N」全出，再点收回", () => {
-		const uploads = [1, 2, 3, 4, 5, 6].map((i) => ({ name: `file-${i}.txt`, path: `/uploads/file-${i}.txt`, size: i * 1000 }));
+
+describe("输入框内的图片、文件和路径引用", () => {
+	const uploads = Array.from({ length: 6 }, (_, i) => ({ name: `file-${i}.txt`, path: `/uploads/file-${i}.txt`, size: i * 1000 }));
+	const images = ["AAAA", "BBBB"].map(data => ({ type: "image" as const, data, mimeType: "image/png" }));
+
+	it("所有文件在横向列表中展示图标、名称和大小，可以直接移除中间的文件", () => {
 		renderInput({ uploads });
 		const rail = screen.getByTestId("composer-uploads");
-		// title 就是文件路径：用它数当前显示了几张
-		expect(rail.querySelectorAll("[title]")).toHaveLength(4);
-		expect(screen.getByTestId("uploads-toggle").textContent).toBe("展开 2");
-		fireEvent.click(screen.getByTestId("uploads-toggle"));
-		expect(rail.querySelectorAll("[title]")).toHaveLength(6);
-		expect(screen.getByTestId("uploads-toggle").textContent).toBe("收起");
-		fireEvent.click(screen.getByTestId("uploads-toggle"));
-		expect(rail.querySelectorAll("[title]")).toHaveLength(4);
+		expect(rail.querySelectorAll(".pw-file-card")).toHaveLength(6);
+		expect(rail.querySelector(".pw-file-symbol")).toBeTruthy();
+		expect(rail.textContent).toContain("TXT · 0 B");
+		fireEvent.click(screen.getByRole("button", { name: "删除 file-3.txt" }));
+		expect(rail.textContent).not.toContain("file-3.txt");
+		expect(rail.textContent).toContain("file-4.txt");
+		expect(rail.querySelectorAll(".pw-file-card")).toHaveLength(5);
 	});
 
-	it("三条轨道都在浮层里，浮层与全宽轨道保持穿透，只让具体附件和按钮接点击", () => {
-		const png = { type: "image" as const, data: "AAAA", mimeType: "image/png" };
-		renderInput({
-			images: [png],
-			uploads: [{ name: "note.txt", path: "/uploads/note.txt", size: 4 }],
-			references: ["src/lib/format.ts"],
-		});
-		const overlay = screen.getByTestId("composer-attachments");
-		expect(overlay.className).toContain("absolute");
-		expect(overlay.className).toContain("bottom-full");
-		// 浮层和全宽轨道本身都保持 pointer-events-none，避免右侧透明空白盖住“回到底部”按钮
-		expect(overlay.className).toContain("pointer-events-none");
-		for (const railId of ["composer-images", "composer-uploads", "composer-references"] as const) {
-			const rail = screen.getByTestId(railId);
-			expect(overlay.contains(rail)).toBe(true);
-			expect(rail.className).toContain("pointer-events-none");
-			expect(rail.className).not.toContain("pointer-events-auto");
-		}
-		expect(screen.getByTestId("composer-images").querySelector(".pw-image-thumb")?.className).toContain("pointer-events-auto");
-		expect(screen.getByTestId("composer-uploads").querySelector(".pw-file-card")?.className).toContain("pointer-events-auto");
-		expect(screen.getByTestId("composer-references").querySelector(".pw-ref-chip")?.className).toContain("pointer-events-auto");
+	it("预览和路径引用都在输入卡中，位于正文上方，不遮挡消息", () => {
+		renderInput({ images, uploads, references: ["src/lib/format.ts"] });
+		const tray = screen.getByTestId("composer-attachments");
+		const textbox = screen.getByRole("textbox");
+		expect(tray.closest(".isx-composer")).toBe(textbox.closest(".isx-composer"));
+		expect(tray.compareDocumentPosition(textbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(tray.classList.contains("absolute")).toBe(false);
+		const media = within(tray).getByTestId("composer-media");
+		expect(within(media).getByTestId("composer-images")).toBeTruthy();
+		expect(within(media).getByTestId("composer-uploads")).toBeTruthy();
+		expect(within(tray).getByTestId("composer-references").textContent).toContain("lib/format.ts");
 	});
 
-	it("上传文件用与引用一致的降噪样式，删除按钮带文件名的无障碍标签", () => {
-		renderInput({ uploads: [{ name: "note.txt", path: "/uploads/note.txt", size: 4 }] });
-		const chip = screen.getByTestId("composer-uploads").querySelector(".pw-ref-chip") as HTMLElement;
-		expect(chip).toBeTruthy();
-		expect(screen.getByRole("button", { name: "删除 note.txt" })).toBeTruthy();
+	it("加号菜单只清空选中的一类附件，清空后收回空间并保留正文", () => {
+		renderInput({ images, uploads, text: "草稿" });
+		const plus = screen.getByRole("button", { name: "添加文件或文件夹" });
+		fireEvent.click(plus);
+		fireEvent.click(screen.getByRole("menuitem", { name: "清空图片" }));
+		expect(screen.queryByTestId("composer-images")).toBeNull();
+		expect(screen.getByTestId("composer-uploads")).toBeTruthy();
+		fireEvent.click(plus);
+		fireEvent.click(screen.getByRole("menuitem", { name: "清空文件" }));
+		expect(screen.queryByTestId("composer-attachments")).toBeNull();
+		expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("草稿");
 	});
 });
-

@@ -13,6 +13,9 @@ import {
 	IconTerminalOutline16,
 } from "@/components/icons";
 import { useBoardT } from "@/i18n-board";
+import { terminalTabLabel, type TerminalInfo } from "@/lib/terminal-types";
+import { ToolbarMenu, type ToolbarGroup } from "@/components/ToolbarMenu";
+import { IconArtifacts } from "./IconArtifacts";
 import { nextSectionAfterClosingTab, type DrawerSectionValue, type DrawerTabId, type TerminalTabMeta } from "./drawer-tabs";
 import css from "./Drawer.module.css";
 
@@ -46,6 +49,10 @@ export interface DrawerTabsProps {
 	section: DrawerSectionValue;
 	/** 终端标签的真实标题与运行圆点。 */
 	terminalMeta: TerminalTabMeta;
+	terminals?: readonly TerminalInfo[];
+	onSelectTerminal?: (id: string) => void;
+	maximized?: boolean;
+	onToggleMaximize?: () => void;
 	onSelect: (id: DrawerTabId) => void;
 	onCloseTab: (id: DrawerTabId) => void;
 	/** 回到工具卡片首页（不清空已有标签）。 */
@@ -56,7 +63,7 @@ export interface DrawerTabsProps {
 
 /**
  * 右侧面板顶部动态标签条：
- * - 只在打开过工具后出现对应标签（project 文件 / board 看板 / import 导入会话 / terminal 终端 / git Git）；
+ * - 只在打开过工具后出现对应标签。
  * - 终端标签优先显示真实终端标题，运行中时带绿色小圆点；
  * - 每项带 ×（未选中悬浮/聚焦显现，选中常显），末尾 ＋ 回工具卡片首页，最右为收起面板；
  * - 键盘：←/→/Home/End 切换并聚焦，Delete/Backspace 关闭当前标签；标签过多或标题过长时横向滚动 + 省略。
@@ -66,6 +73,10 @@ export const DrawerTabs = memo(function DrawerTabs({
 	tabs,
 	section,
 	terminalMeta,
+	terminals = [],
+	onSelectTerminal,
+	maximized = false,
+	onToggleMaximize,
 	onSelect,
 	onCloseTab,
 	onGoHome,
@@ -106,6 +117,8 @@ export const DrawerTabs = memo(function DrawerTabs({
 				return terminalMeta.label || t("drawerTabTerminal");
 			case "git":
 				return t("drawerTabGit");
+			case "artifacts":
+				return t("sectionArtifacts");
 		}
 	};
 
@@ -121,8 +134,36 @@ export const DrawerTabs = memo(function DrawerTabs({
 				return <IconTerminalOutline16 size={13} />;
 			case "git":
 				return <IconGitOutline16 size={13} />;
+			case "artifacts":
+				return <IconArtifacts size={14} />;
 		}
 	};
+
+	// 一个终端工具标签可能承载多个终端，展开成可直接切换的独立条目，不能再把容器算一次。
+	const terminalGroup: ToolbarGroup = { label: t("sectionTerminals"), items: [] };
+	const toolGroup: ToolbarGroup = { label: t("drawerTools"), items: [] };
+	for (const id of tabs) {
+		if (id === "terminal" && terminals.length && onSelectTerminal) {
+			terminalGroup.items = terminals.map((term, index) => ({
+				id: `terminal-${term.id}`,
+				label: terminalTabLabel(terminals, index, t("drawerTabTerminal")),
+				icon: (
+					<span className={css.terminalIcon} data-state={term.state} data-error={Boolean(term.exitCode)}>
+						<IconTerminalOutline16 />
+					</span>
+				),
+				checked: activeId === id && terminalMeta.terminalId === term.id,
+				onSelect: () => onSelectTerminal(term.id),
+			}));
+		} else {
+			toolGroup.items.push({
+				id, label: labelOf(id), icon: iconOf(id), checked: activeId === id, onSelect: () => onSelect(id),
+			});
+		}
+	}
+	const count = terminalGroup.items.length + toolGroup.items.length;
+	const countLabel = t("drawerTabCount", { n: count });
+	const sizeLabel = t(maximized ? "drawerRestore" : "drawerMaximize");
 
 	const handleTabKeyDown = (id: DrawerTabId, index: number, event: KeyboardEvent<HTMLButtonElement>) => {
 		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -235,6 +276,36 @@ export const DrawerTabs = memo(function DrawerTabs({
 			>
 				<IconPlusOutline16 size={14} aria-hidden="true" />
 			</button>
+			{count > 0 && (
+				<ToolbarMenu
+					key={panelId}
+					testId="drawer-tabs-menu"
+					className={css.tabCount}
+					label={countLabel}
+					trigger={count}
+					heading={<div className={css.countHeading}>{countLabel}</div>}
+					align="end"
+					width={284}
+					groups={[terminalGroup, toolGroup]}
+				/>
+			)}
+			{onToggleMaximize && (
+				<button
+					type="button"
+					className={css.stripAction}
+					data-testid="drawer-maximize"
+					aria-label={sizeLabel}
+					aria-pressed={maximized}
+					title={sizeLabel}
+					onClick={onToggleMaximize}
+				>
+					<svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+						<path d={maximized
+							? "M10.5 3v4.5H15m-4.5 0L15.5 2.5M7.5 15v-4.5H3m4.5 0L2.5 15.5"
+							: "M11 2.5h4.5V7m0-4.5-5 5M7 15.5H2.5V11m0 4.5 5-5"} />
+					</svg>
+				</button>
+			)}
 			<button
 				type="button"
 				className={css.stripAction}

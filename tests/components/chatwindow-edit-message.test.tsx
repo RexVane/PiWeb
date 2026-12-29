@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChatWindow } from "@/components/ChatWindow";
+import { MessageEditor } from "@/components/chat/MessageEditor";
 import type { WebMessage } from "@/lib/types";
 
 afterEach(cleanup);
@@ -29,6 +30,52 @@ function renderWindow(onEditMessage?: (entryId: string, text: string) => void) {
 }
 
 describe("user message edit affordance", () => {
+	it("takes a message back to the composer without submitting an edit or losing its image", () => {
+		const image = { type: "image", mimeType: "image/png", data: "AA==" } as const;
+		const message = { ...userMessage, content: [...userMessage.content, image], timestamp: Date.now() };
+		const resend = vi.fn();
+		const takeBack = vi.fn();
+		const { container } = render(<ChatWindow messages={[message]} tools={{}} onReedit={takeBack} onEditMessage={resend} />);
+		const actions = container.querySelector('[data-role="user"] .msg-actions')!;
+		expect(actions.querySelector(".msg-clock")?.textContent).toBe("刚刚");
+		expect(Array.from(actions.querySelectorAll("button"), node => node.getAttribute("aria-label"))).toEqual(["从这里重新编辑", "复制", "编辑这条消息"]);
+		fireEvent.click(screen.getByRole("button", { name: "从这里重新编辑" }));
+		expect(takeBack).toHaveBeenCalledWith({ entryId: "entry-1", text: "hello world", images: [image] });
+		expect(resend).not.toHaveBeenCalled();
+		expect(screen.queryByRole("textbox")).toBeNull();
+	});
+
+	it("keeps changes on failure, retries once and closes only after Pi accepts the prompt", async () => {
+		const resend = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+		const close = vi.fn();
+		render(<MessageEditor source={{ text: "before", entryId: "u", images: [] }} docked onResend={resend} onClose={close} />);
+		const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+		const send = screen.getByRole("button", { name: "重新发送" });
+		fireEvent.change(input, { target: { value: "after" } });
+		fireEvent.click(send);
+		fireEvent.click(send);
+		await screen.findByRole("alert");
+		expect(input.value).toBe("after");
+		expect(resend).toHaveBeenCalledTimes(1);
+		expect(close).not.toHaveBeenCalled();
+		fireEvent.click(send);
+		await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+		expect(resend).toHaveBeenLastCalledWith("u", "after");
+	});
+
+	it("cancels a docked edit on Escape and ignores IME confirmation", () => {
+		const resend = vi.fn();
+		const close = vi.fn();
+		render(<MessageEditor source={{ text: "before", entryId: "u", images: [] }} docked onResend={resend} onClose={close} />);
+		const input = screen.getByRole("textbox");
+		fireEvent.compositionStart(input);
+		fireEvent.keyDown(input, { key: "Enter" });
+		fireEvent.compositionEnd(input);
+		fireEvent.keyDown(input, { key: "Escape" });
+		expect(close).toHaveBeenCalledTimes(1);
+		expect(resend).not.toHaveBeenCalled();
+	});
+
 	it("offers edit next to copy and resends the edited text", () => {
 		const onEdit = vi.fn();
 		renderWindow(onEdit);

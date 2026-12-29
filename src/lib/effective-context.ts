@@ -520,6 +520,7 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 	}
 
 	let turn = 0;
+	let compactionTimestamp: number | undefined;
 	const usageState = createUsageAccumulator();
 	for (let i = 0; i < messages.length; i += 1) {
 		const message = messages[i];
@@ -530,6 +531,7 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 		if (role === "system") continue;
 
 		if (role === "compactionSummary" || role === "branchSummary") {
+			if (role === "compactionSummary") compactionTimestamp = timestamp;
 			const summary = typeof message.summary === "string" ? message.summary : "";
 			if (summary.length > 0) {
 				categories.compacted.push(makeItem({
@@ -601,7 +603,9 @@ export function buildEffectiveContext(input: BuildEffectiveContextInput): Effect
 
 		if (role === "assistant") {
 			if (message.stopReason === "error" || message.stopReason === "aborted") continue;
-			if (message.stopReason !== "pending") {
+			// 压缩保留区里的旧消息仍进入上下文，但旧 usage 不算当前用量（与客户端 >= 边界一致）。
+			const beforeCompaction = compactionTimestamp !== undefined && (timestamp ?? 0) < compactionTimestamp;
+			if (message.stopReason !== "pending" && !beforeCompaction) {
 				recordAssistantUsage(usageState, message.usage, turn, timestamp);
 			}
 			const sameModel = isSameEffectiveModel(message, input.currentModel);

@@ -1981,64 +1981,10 @@ span.fileLink {
 }
 
 .baseSelectWrap {
-	position: relative;
 	flex: 1;
 	min-width: 0;
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	height: 31px;
-	padding: 0 8px;
-	border: 0.5px solid var(--dsw-border-l2);
-	border-radius: 9px;
-	background: color-mix(in srgb, var(--dsw-label-tertiary) 7%, transparent);
-	transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-
-.baseSelectWrap:focus-within {
-	border-color: color-mix(in srgb, var(--dsw-accent) 55%, var(--dsw-border-l2));
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-accent) 11%, transparent);
-}
-
-.baseSelectIcon {
-	flex: none;
-	color: var(--dsw-label-tertiary);
-}
-
-.baseSelect {
-	flex: 1;
-	min-width: 0;
-	min-height: 0 !important;
-	height: 100%;
-	padding: 0;
-	border: 0;
-	outline: none;
-	background: transparent;
-	color: var(--dsw-label-primary);
-	font-family: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	cursor: pointer;
-	appearance: none;
-	-webkit-appearance: none;
-	text-overflow: ellipsis;
-}
-
-.baseSelect:disabled {
-	opacity: 0.55;
-	cursor: not-allowed;
-}
-
-.baseSelect option {
-	background: var(--dsw-bg-elevated);
-	color: var(--dsw-label-primary);
-	font-weight: 400;
-}
-
-.baseSelectChevron {
-	flex: none;
-	color: var(--dsw-label-caption);
-	pointer-events: none;
 }
 
 .prTitle {

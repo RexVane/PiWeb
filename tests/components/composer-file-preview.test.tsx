@@ -28,12 +28,13 @@ describe("输入框附件卡预览", () => {
 		expect(onOpen).toHaveBeenCalledWith(file);
 	});
 
-	it("Enter 和空格也能打开（键盘可达）", () => {
-		const { onOpen, card } = setup();
-		expect(card.getAttribute("role")).toBe("button");
-		fireEvent.keyDown(card, { key: "Enter" });
-		fireEvent.keyDown(card, { key: " " });
-		expect(onOpen).toHaveBeenCalledTimes(2);
+	it("文件预览和移除是两个独立可聚焦的原生按钮", () => {
+		const { card } = setup();
+		const remove = screen.getByRole("button", { name: "删除 notes.md" });
+		expect(card.tagName).toBe("BUTTON");
+		expect(card.tabIndex).toBe(0);
+		expect(card.contains(remove)).toBe(false);
+		expect(remove.tabIndex).toBe(0);
 	});
 
 	it("删除按钮只移除附件，不触发预览", () => {

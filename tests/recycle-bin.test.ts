@@ -80,9 +80,16 @@ describe("system Trash boundary and native protocol", () => {
 		await expect(moveToTrash(file, { managedRoot: native.trash })).rejects.toThrow("outside");
 		await expect(moveToTrash(root, { managedRoot: root })).rejects.toThrow("outside");
 		await expect(moveToTrash(file, { managedRoot: root, expectedKind: "directory" })).rejects.toThrow("type changed");
-		const stat = await fs.lstat(file);
-		await expect(moveToTrash(file, { managedRoot: root, expectedIdentity: { dev: stat.dev, ino: stat.ino + 1 } })).rejects.toThrow("changed");
+		const stat = await fs.lstat(file, { bigint: true });
+		await expect(moveToTrash(file, { managedRoot: root, expectedIdentity: { dev: stat.dev, ino: stat.ino + 1n } })).rejects.toThrow("changed");
 		expect(native.calls).toEqual([]); expect(await fs.readFile(file, "utf8")).toBe("original template");
+	});
+
+	it.each([true, false])("accepts a matching source identity (bigint: %s)", async (bigint) => {
+		setPlatform("win32");
+		const stat = await fs.lstat(file, { bigint });
+		await expect(moveToTrash(file, { managedRoot: root, expectedIdentity: stat })).resolves.toEqual({ removed: file });
+		expect(native.calls).toHaveLength(1);
 	});
 
 	it("rejects a file replaced by a symbolic link after planning", async () => {

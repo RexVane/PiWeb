@@ -36,7 +36,7 @@ export const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as
 export type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
 
 export type CompactLang = "zh" | "zh-Hant" | "en" | "ja" | "ru";
-export type UsageGranularity = "hour" | "day" | "week" | "month";
+export type UsageGranularity = NonNullable<UsageStatsPayload["granularity"]>;
 
 /** 从 Pi 会话 JSONL 中提取出的一条紧凑用量记录。 */
 export interface UsageRecord {
@@ -205,10 +205,6 @@ export function localHour(ts: number): number {
 	return new Date(ts).getHours();
 }
 
-export function localHourKey(ts: number): string {
-	return `${localDateKey(ts)}-${pad2(localHour(ts))}`;
-}
-
 /** 校验并解析 `YYYY-MM-DD` 为本地时区的当日 00:00 或 23:59:59.999；无效日期（如 2/30）返回 null。 */
 export function makeLocalDayTs(dateKey: string, endOfDay = false): number | null {
 	if (typeof dateKey !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
@@ -357,7 +353,7 @@ function makeMonthSlots(firstMonthTs: number, lastMonthTs: number): UsageBucketS
 	while (year < endYear || (year === endYear && month <= endMonth)) {
 		const start = new Date(year, month, 1, 0, 0, 0, 0).getTime();
 		const end = new Date(year, month + 1, 1, 0, 0, 0, 0).getTime() - 1;
-		const key = `${year}-${pad2(month + 1)}`;
+		const key = localMonthKey(start);
 		slots.push({ key, label: monthKeyToLabel(key), start, end });
 		month += 1;
 		if (month > 11) {
@@ -499,17 +495,20 @@ export function computeTotalsFromWindow(sortedWindowRecords: readonly UsageRecor
 	return totals;
 }
 
-export function filterRecordsInWindow(records: readonly UsageRecord[], from: number, to: number): UsageRecord[] {
-	const out: UsageRecord[] = [];
-	for (const rec of records) {
-		if (rec.ts >= from && rec.ts <= to) out.push(rec);
+/** 日志扫描已按时间排序。二分寻找闭区间边界，同一毫秒的多条记录都保留。 */
+export function recordsInSortedWindow(records: readonly UsageRecord[], from: number, to: number): UsageRecord[] {
+	function bound(timestamp: number, upper: boolean) {
+		let lo = 0;
+		let hi = records.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			const ts = records[mid]!.ts;
+			if (ts < timestamp || (upper && ts === timestamp)) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
 	}
-	out.sort((a, b) => a.ts - b.ts);
-	return out;
-}
-
-export function computeTotals(records: readonly UsageRecord[], from: number, to: number): UsageTotals {
-	return computeTotalsFromWindow(filterRecordsInWindow(records, from, to));
+	return records.slice(bound(from, false), bound(to, true));
 }
 
 /** 在 [from, to] 内累加总 token（不做排序，只求合计）。 */
@@ -539,9 +538,15 @@ function emptyBucket(slot: UsageBucketSlot): UsageBucket {
 }
 
 /** 把 [from, to] 内的记录累加到预先生成的桶里（桶外的记录忽略）。 */
-export function buildUsageBuckets(records: readonly UsageRecord[], from: number, to: number, slots: readonly UsageBucketSlot[]): UsageBucket[] {
+export function buildUsageBuckets(
+	records: readonly UsageRecord[], from: number, to: number, slots: readonly UsageBucketSlot[],
+	rankedModels: readonly UsageBreakdownRow[] = [],
+): UsageBucket[] {
 	const buckets = slots.map(emptyBucket);
 	if (slots.length === 0) return buckets;
+	// 只为主趋势图保留最常用的三种模型，避免响应大小随模型数无限增长。
+	const series = rankedModels.length > 1 ? rankedModels.slice(0, 3) : [];
+	const indices = new Map(series.map((model, index) => [model.key, index]));
 	for (const rec of records) {
 		if (rec.ts < from || rec.ts > to) continue;
 		const index = findSlotIndex(rec.ts, slots);
@@ -550,15 +555,22 @@ export function buildUsageBuckets(records: readonly UsageRecord[], from: number,
 		bucket.tokens += rec.tokens;
 		bucket.requests += 1;
 		if (rec.hasCost) bucket.cost += rec.cost;
+		else bucket.unpricedTokens = (bucket.unpricedTokens ?? 0) + rec.tokens;
 		bucket.cacheRead += rec.cacheRead;
+		if (rec.cacheWrite) bucket.cacheWrite = (bucket.cacheWrite ?? 0) + rec.cacheWrite;
 		bucket.input += rec.input;
 		bucket.output += rec.output;
+		if (series.length) {
+			const values = bucket.modelTokens ??= series.map(() => 0);
+			const model = indices.get(rec.model.trim() || "-");
+			if (model !== undefined) values[model] = values[model]! + rec.tokens;
+		}
 	}
 	return buckets;
 }
 
 export function buildBreakdownByModel(windowRecords: readonly UsageRecord[], totalTokens: number): UsageBreakdownRow[] {
-	const groups = new Map<string, { key: string; label: string; tokens: number; requests: number; cost: number }>();
+	const groups = new Map<string, Omit<UsageBreakdownRow, "share">>();
 	for (const rec of windowRecords) {
 		const key = rec.model.trim() || "-";
 		let row = groups.get(key);
@@ -569,11 +581,27 @@ export function buildBreakdownByModel(windowRecords: readonly UsageRecord[], tot
 		row.tokens += rec.tokens;
 		row.requests += 1;
 		if (rec.hasCost) row.cost += rec.cost;
+		else row.unpricedTokens = (row.unpricedTokens ?? 0) + rec.tokens;
 	}
 	const denom = totalTokens > 0 ? totalTokens : 0;
 	return [...groups.values()]
 		.map((row) => ({ ...row, share: denom > 0 ? row.tokens / denom : 0 }))
 		.sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key));
+}
+
+/** 图例和明细共用短名。不同来源的同名模型保留前缀，统计键和导出原文不变。 */
+export function usageModelLabels(rows: readonly UsageBreakdownRow[]): Map<string, string> {
+	const labels = new Map<string, string>();
+	const counts = new Map<string, number>();
+	for (const row of rows) {
+		const tail = row.label.slice(row.label.lastIndexOf("/") + 1).trim() || row.label;
+		labels.set(row.key, tail);
+		counts.set(tail, (counts.get(tail) ?? 0) + 1);
+	}
+	for (const row of rows) {
+		if (counts.get(labels.get(row.key)!) !== 1) labels.set(row.key, row.label);
+	}
+	return labels;
 }
 
 /** 取路径最后一段；同时兼容 Windows 反斜杠与 POSIX 斜杠。 */
@@ -588,7 +616,7 @@ export function pathBasename(cwd: string): string {
 }
 
 export function buildBreakdownByProject(windowRecords: readonly UsageRecord[], totalTokens: number): UsageBreakdownRow[] {
-	const groups = new Map<string, { key: string; label: string; tokens: number; requests: number; cost: number }>();
+	const groups = new Map<string, Omit<UsageBreakdownRow, "share">>();
 	for (const rec of windowRecords) {
 		const key = rec.cwd ?? "";
 		let row = groups.get(key);
@@ -599,6 +627,7 @@ export function buildBreakdownByProject(windowRecords: readonly UsageRecord[], t
 		row.tokens += rec.tokens;
 		row.requests += 1;
 		if (rec.hasCost) row.cost += rec.cost;
+		else row.unpricedTokens = (row.unpricedTokens ?? 0) + rec.tokens;
 	}
 	const denom = totalTokens > 0 ? totalTokens : 0;
 	return [...groups.values()]

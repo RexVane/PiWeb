@@ -7,10 +7,10 @@ import type { BoardStatusItem } from "@/lib/contracts/kettu-refresh";
 import {
 	buildStatusRollup,
 	formatRelativeAgo,
-	partitionStatusItems,
 	statusItemIconTone,
 	statusItemLabelTone,
 } from "@/lib/kettu-board-client";
+import type { CompactStatusPartitionResult } from "./board-helpers";
 import { BoardSection, type BoardSectionShellProps } from "./BoardSection";
 import { BranchPair, DotSep, StatusRow, TagPill } from "./StatusRow";
 import css from "./BoardPanel.module.css";
@@ -18,24 +18,24 @@ import css from "./BoardPanel.module.css";
 export interface StatusSectionProps {
 	shell: BoardSectionShellProps;
 	items: BoardStatusItem[];
-	/** 后端返回的错误信息（仅放在空态 title 提示里，不显示报错红字）。 */
+	partition: CompactStatusPartitionResult;
+	/** 后端返回的错误信息（仅放在 title 提示里，不显示报错红字）。 */
 	error?: string;
 	now: number;
 }
 
 /**
- * 状态分区（GitHub PR / Issue）：
- * - 主区最多展示 5 条非结束项（priority 降序、updatedAt 降序）；
- * - 已合并 / 已关闭项与超出上限的项收进底部「已归档 · N」抽屉；
- * - 点击整行在系统浏览器新窗口打开（window.open noopener,noreferrer）。
+ * 状态分区（GitHub PR / Issue，无内容时由 BoardPanel 自动隐藏）：
+ * - 当前分支 PR 与活跃 PR / 近期 Issue 优先展示在主区（最多 3 条）；
+ * - 久未更新且无活跃 PR 的旧 Issue 自动收起整张卡片并紧凑限制预览数，避免撑满看板；
+ * - 溢出项与已归档项收进次级折叠抽屉。
  */
-export const StatusSection = memo(function StatusSection({ shell, items, error, now }: StatusSectionProps) {
+export const StatusSection = memo(function StatusSection({ shell, items, partition, error, now }: StatusSectionProps) {
 	const { t } = useBoardT();
-	const partition = useMemo(() => partitionStatusItems(items), [items]);
-	const { active, folded, singleLayer, hasMore } = partition;
+	const { active, folded, singleLayer, hasMore, hasOpenFolded } = partition;
 
 	const rollup = buildStatusRollup(items, { none: t("rollupStatusNone"), open: t("rollupStatusOpen"), settled: t("rollupStatusSettled") });
-	const rollupDot = items.length === 0 ? null : active.length > 0 ? "live" : "green";
+	const rollupDot = items.length === 0 ? "muted" : active.length > 0 ? "live" : "green";
 
 	const agoLabels = useMemo(
 		() => ({ justNow: t("justNow"), minutesAgo: t("minutesAgo"), hoursAgo: t("hoursAgo"), daysAgo: t("daysAgo") }),
@@ -103,7 +103,7 @@ export const StatusSection = memo(function StatusSection({ shell, items, error, 
 			rollup={rollup}
 			rollupDot={rollupDot}
 			remainingCount={hasMore ? folded.length : 0}
-			moreLabel={t("moreArchived")}
+			moreLabel={hasOpenFolded ? t("moreStatusItems") : t("moreArchived")}
 			drawerOpen={shell.drawerOpen}
 			onToggleDrawer={shell.onToggleDrawer}
 			drawerContent={hasMore ? folded.map(renderItem) : undefined}

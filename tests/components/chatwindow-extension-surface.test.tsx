@@ -134,10 +134,6 @@ describe("模型主动读取 SKILL.md 的 [skill] 步骤渲染", () => {
 				tools={tools}
 			/>,
 		);
-		const turnToggle = container.querySelector(".pw-turn-toggle")!;
-		expect(turnToggle.getAttribute("aria-expanded")).toBe("false");
-		fireEvent.click(turnToggle);
-
 		const skillStep = container.querySelector('.pw-step[data-kind="skill"]');
 		expect(skillStep).toBeTruthy();
 		expect(skillStep?.querySelector(".pw-badge")?.textContent).toBe("skill");
@@ -146,16 +142,14 @@ describe("模型主动读取 SKILL.md 的 [skill] 步骤渲染", () => {
 		expect(skillName?.getAttribute("title")).toBe("C:/Users/demo/.agents/skills/plan-review/SKILL.md");
 
 		// 普通 read 紧跟在 skill 步骤后面：单独一条不包折叠，直接成行。
-		// 回合标题是活动统计，只算这一次普通读取（读 SKILL.md 不计）。
-		expect(turnToggle.textContent).toContain("已查阅 1 项");
 		expect(container.querySelector(".pw-summary")).toBeNull();
-		const readStep = container.querySelector('.pw-turn-body-inner > .pw-step[data-kind="read"]');
+		const readStep = container.querySelector('.pw-turn > .pw-step[data-kind="read"]');
 		expect(readStep?.textContent).toContain("已读取");
 		expect(readStep?.textContent).toContain("app.ts");
 		expect(readStep?.querySelector(".pw-arg-file")?.getAttribute("title")).toBe("src/app.ts");
 
 		// 点击可展开 SKILL.md 原始内容
-		const btn = skillStep!.querySelector(".pw-line-interactive")!;
+		const btn = skillStep!.querySelector("button.pw-line-main")!;
 		expect(btn.getAttribute("aria-expanded")).toBe("false");
 		fireEvent.click(btn);
 		expect(btn.getAttribute("aria-expanded")).toBe("true");

@@ -16,7 +16,8 @@ vi.mock("@/lib/models-service", () => ({
 }));
 import { GET, POST } from "@/app/api/models/route";
 import { GET as defaultsGET } from "@/app/api/models/defaults/route";
-import { loginState, setApiKey } from "@/lib/models-service";
+import { ModelDiscoveryError, modelDiscoveryFailure } from "@/lib/model-discovery-error";
+import { discoverModels, loginState, setApiKey } from "@/lib/models-service";
 
 const privateMessage = "C:\\private-server\\auth.json secret-token npm --config=private-server";
 function post(body: unknown) { return POST(new Request("http://localhost/api/models", { method: "POST", body: JSON.stringify(body) })); }
@@ -103,5 +104,87 @@ describe("model API error boundaries", () => {
 		expect(await safeFailure(await defaultsGET(new Request("http://localhost/api/models/defaults?cwd=/workspace")), 500)).toMatchObject({ error: expect.stringContaining("重试") });
 		mocks.resolveWorkspace.mockRejectedValueOnce(new mocks.BoundaryError("workspace not found C:\\private-server\\workspace"));
 		expect(await safeFailure(await defaultsGET(new Request("http://localhost/api/models/defaults?cwd=/workspace")), 400)).toMatchObject({ errorCode: "VALIDATION_ERROR" });
+	});
+	it("returns discovered models with no-store caching", async () => {
+		vi.mocked(discoverModels).mockResolvedValueOnce([{ id: "sample" }]);
+		const response = await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1", apiKey: "test-key", allowPrivate: true });
+		expect(response.status).toBe(200);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toEqual({ success: true, data: { models: [{ id: "sample" }] } });
+		expect(discoverModels).toHaveBeenCalledWith({
+			baseUrl: "https://api.example.test/v1", api: undefined, apiKey: "test-key", providerId: undefined, allowPrivate: true, headers: undefined,
+		});
+	});
+	it("rejects missing, blank, or non-string base URLs before calling discovery", async () => {
+		expect(await safeFailure(await post({ action: "discoverModels" }), 400)).toMatchObject({ errorCode: "MODEL_API_URL_MISSING" });
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: "   " }), 400)).toMatchObject({ errorCode: "MODEL_API_URL_MISSING" });
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: 123 }), 400)).toMatchObject({ errorCode: "MODEL_API_URL_INVALID" });
+		expect(discoverModels).not.toHaveBeenCalled();
+	});
+	it.each([
+		["MODEL_API_URL_CREDENTIALS", 400],
+		["MODEL_DISCOVERY_PRIVATE_NETWORK", 400],
+		["MODEL_DISCOVERY_CREDENTIAL_ENDPOINT_MISMATCH", 400],
+		["MODEL_DISCOVERY_UNAUTHORIZED", 401],
+		["MODEL_DISCOVERY_FORBIDDEN", 403],
+		["MODEL_DISCOVERY_NOT_FOUND", 404],
+		["MODEL_DISCOVERY_RATE_LIMITED", 429],
+		["MODEL_DISCOVERY_REQUEST_REJECTED", 400],
+		["MODEL_DISCOVERY_UPSTREAM_UNAVAILABLE", 502],
+		["MODEL_DISCOVERY_TIMEOUT", 504],
+		["MODEL_DISCOVERY_NETWORK_ERROR", 502],
+		["MODEL_DISCOVERY_INVALID_JSON", 502],
+		["MODEL_DISCOVERY_EMPTY", 400],
+		["MODEL_DISCOVERY_REDIRECT_BLOCKED", 400],
+		["MODEL_DISCOVERY_RESPONSE_TOO_LARGE", 502],
+	] as const)("maps %s discovery errors to fixed safe responses", async (errorCode, status) => {
+		const error = new ModelDiscoveryError(errorCode);
+		error.message = privateMessage;
+		vi.mocked(discoverModels).mockRejectedValueOnce(error);
+		const result = await safeFailure(await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1" }), status);
+		const expected = modelDiscoveryFailure(errorCode);
+		expect(result).toEqual({ success: false, error: expected.error, errorCode: expected.errorCode });
+	});
+	it("does not trust forged discovery codes or mislabel upstream SyntaxError as invalid request JSON", async () => {
+		vi.mocked(discoverModels).mockRejectedValueOnce(Object.assign(new Error(privateMessage), { code: "MODEL_DISCOVERY_UNAUTHORIZED" }));
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1" }), 500)).toEqual({
+			success: false, error: "模型操作失败，请检查配置、凭据和网络后重试。", errorCode: "REQUEST_FAILED",
+		});
+		vi.mocked(discoverModels).mockRejectedValueOnce(new SyntaxError(privateMessage));
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1" }), 500)).toEqual({
+			success: false, error: "模型操作失败，请检查配置、凭据和网络后重试。", errorCode: "REQUEST_FAILED",
+		});
+		vi.mocked(discoverModels).mockRejectedValueOnce(new Error(privateMessage));
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1" }), 500)).toMatchObject({
+			errorCode: "REQUEST_FAILED", error: expect.stringContaining("重试"),
+		});
+	});
+	it("redacts unknown discovery failures even when they carry an OS error code", async () => {
+		vi.mocked(discoverModels).mockRejectedValueOnce(Object.assign(new Error(privateMessage), { code: "ENOENT" }));
+		expect(await safeFailure(await post({ action: "discoverModels", baseUrl: "https://api.example.test/v1" }), 500)).toEqual({
+			success: false, error: "模型操作失败，请检查配置、凭据和网络后重试。", errorCode: "REQUEST_FAILED",
+		});
+	});
+	it("reports malformed request JSON separately from upstream response parsing", async () => {
+		const response = await POST(new Request("http://localhost/api/models", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }));
+		expect(await safeFailure(response, 400)).toEqual({ success: false, error: "请求内容不是有效的 JSON。", errorCode: "INVALID_JSON" });
+		expect(discoverModels).not.toHaveBeenCalled();
+	});
+	it("rejects invalid discovery headers without echoing names or values", async () => {
+		const nameResponse = await post({
+			action: "discoverModels", baseUrl: "https://api.example.test/v1",
+			headers: { "bad header private-server": "secret-token\r\nx" },
+		});
+		expect(await safeFailure(nameResponse, 400)).toEqual({
+			success: false, error: "请求头名称无效，请使用合法的 HTTP 头名称。", errorCode: "VALIDATION_ERROR",
+		});
+		const valueResponse = await post({
+			action: "discoverModels", baseUrl: "https://api.example.test/v1",
+			headers: { "X-Test": "private-server\r\nsecret-token" },
+		});
+		expect(await safeFailure(valueResponse, 400)).toEqual({
+			success: false, error: "请求头值无效，请检查是否包含换行或超过 4096 个字符。", errorCode: "VALIDATION_ERROR",
+		});
+		expect(discoverModels).not.toHaveBeenCalled();
 	});
 });

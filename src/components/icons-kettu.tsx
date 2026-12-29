@@ -52,8 +52,8 @@ export const IconIssueGit16 = ({ size = 16, ...rest }: P) => (
 );
 
 export const IconFolderDashed16 = ({ size = 16, ...rest }: P) => (
-	<svg width={size} height={size} viewBox="0 0 16 16" {...S16} strokeDasharray="1.75 3.708" strokeDashoffset={2} {...rest}>
-		<path d="M2.25 4.6A1.35 1.35 0 0 1 3.6 3.25h3.05l1.45 1.55h4.3a1.35 1.35 0 0 1 1.35 1.35v5.5a1.35 1.35 0 0 1-1.35 1.35H3.6a1.35 1.35 0 0 1-1.35-1.35V4.6Z" />
+	<svg width={size} height={size} viewBox="0 0 16 16" {...S16} strokeWidth={1.2} strokeDasharray="1.5 2.5" {...rest}>
+		<path pathLength={48} d="M1.6 4.3c0-1 .8-1.8 1.8-1.8h2.8c.45 0 .87.2 1.16.55L8.5 4.4h4.1c1 0 1.8.8 1.8 1.8v5.5c0 1-.8 1.8-1.8 1.8H3.4c-1 0-1.8-.8-1.8-1.8Z" />
 	</svg>
 );
 

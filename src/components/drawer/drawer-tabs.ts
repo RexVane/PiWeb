@@ -1,6 +1,6 @@
 /**
  * 右侧抽屉动态标签页的纯逻辑（零 React DOM 依赖，便于单测）：
- * - 标签集合只含五个工具：project（文件）/ board（看板）/ import（导入会话）/ terminal（终端）/ git（Git）；
+ * - 文件与停靠看板从顶栏进入，其他工具从抽屉首页进入。
  * - 标签按打开顺序追加、不重复，关闭活动页自动选邻居，关最后一页回到 home；
  * - 按 sessionPath（无会话时退回 cwd）隔离持久化，限制单作用域标签数与作用域总数；
  * - 终端标签的标题与绿色运行圆点来自真实终端 store 数据。
@@ -8,14 +8,15 @@
 import { isTerminalOngoing } from "@/lib/session-island";
 import type { TerminalInfo } from "@/lib/terminal-types";
 
-export const DRAWER_TAB_IDS = ["project", "board", "import", "terminal", "git"] as const;
+export const DRAWER_TAB_IDS = ["project", "board", "import", "terminal", "git", "artifacts"] as const;
 export type DrawerTabId = (typeof DRAWER_TAB_IDS)[number];
+export type DrawerHomeTool = Exclude<DrawerTabId, "project" | "board">;
 
-/** 右栏视图：home 是工具卡片首页，其余五个是工具标签。 */
+/** home 是工具卡片首页，其余视图是工具标签。 */
 export type DrawerSectionValue = "home" | DrawerTabId;
 
 export const DRAWER_TABS_STORAGE_KEY = "piweb.drawerTabs.v1";
-/** 单个作用域最多保留的标签数（五个工具各一个标签）。 */
+/** 每个工具在同一作用域内最多打开一次。 */
 export const MAX_DRAWER_TABS = DRAWER_TAB_IDS.length;
 /** 持久化里最多保留的作用域数量（超出时淘汰最久未写入的作用域）。 */
 export const MAX_DRAWER_TAB_SCOPES = 20;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { IconCheckOutline14, IconChevronDown14, IconFolderOpenOutline16, IconSearchOutline16 } from "@/components/icons";
 import { useI18n } from "@/i18n";
 import styles from "./ImportProjectPicker.module.css";
@@ -46,7 +46,7 @@ export function ImportProjectPicker({ value, onChange, projects, disabled = fals
 	}, [options, deferredQuery]);
 	const active = filtered.find((option) => option.value === highlighted) ?? filtered[0];
 	const activeIndex = active ? filtered.indexOf(active) : -1;
-	const optionId = (index: number) => `${id}-option-${index}`;
+	const optionId = useCallback((index: number) => `${id}-option-${index}`, [id]);
 	const countLabel = (count: number) => t.importSourceCount.replace("{n}", String(count));
 	const close = (restoreFocus = false) => {
 		setOpen(false);
@@ -88,7 +88,7 @@ export function ImportProjectPicker({ value, onChange, projects, disabled = fals
 		const rect = option.getBoundingClientRect();
 		if (rect.top < top) list.scrollTop += rect.top - top;
 		else if (rect.bottom > bottom) list.scrollTop += rect.bottom - bottom;
-	}, [expanded, active?.value, query]);
+	}, [expanded, activeIndex, active?.value, optionId, query]);
 
 	return (
 		<div ref={rootRef} className={styles.root} onBlurCapture={(event) => {

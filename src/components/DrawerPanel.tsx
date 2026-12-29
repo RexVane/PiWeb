@@ -1,11 +1,11 @@
 "use client";
 
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 /**
  * 右侧抽屉：顶部动态标签条 + 工具卡片首页（home）+ 各工具面板。
  *
- * - home 展示三张工具卡片，顺序固定为 终端 T / Git G / 导入会话 I；首次打开（没有已打开标签）只显示卡片，绝不自动挂载终端；
+ * - home 展示终端 T / Git G / 产物 A / 导入会话 I，首次打开不挂载终端。
  * - 点卡片或顶栏直达按钮（文件 project / 看板 board）会把对应工具插入动态标签（不重复），
  *   已有标签点击切回；× 可关当前或非活动标签，关最后一页回到 home；＋ 回 home 且不清空已有标签；
  * - 文件（project）、导入（import）与 Git（git）面板一旦打开就保持挂载、隐藏时用 visibility + inert 隔离：
@@ -17,6 +17,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Re
  * - AppShell 可传入 gitCommand（来自 piweb:open-drawer-section 的切页 / 定位指令）直达 Git 子页。
  */
 import { BoardPanel } from "@/components/board/BoardPanel";
+import { ArtifactsPanel } from "@/components/drawer/ArtifactsPanel";
 import { DrawerHome } from "@/components/drawer/DrawerHome";
 import { DrawerTabs } from "@/components/drawer/DrawerTabs";
 import {
@@ -52,13 +53,14 @@ import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 import type { WebMessage, WebSnapshot } from "@/lib/types";
 import css from "@/components/drawer/Drawer.module.css";
 
-/** 右侧抽屉视图：home 为工具卡片首页；其余五个为工具标签（project 文件 / board 看板 / import 导入会话 / terminal 终端 / git Git）。 */
+/** 右侧抽屉视图包括工具卡片首页和各工具标签。 */
 export type DrawerSection = DrawerSectionValue;
 
 const EMPTY_BOARD_MESSAGES: WebMessage[] = [];
 const EMPTY_BOARD_TOOLS: Record<string, OverviewToolSnapshot> = {};
 const EMPTY_TABS: DrawerTabId[] = [];
-const EMPTY_MOUNTED: Record<DrawerTabId, boolean> = { project: false, board: false, import: false, terminal: false, git: false };
+const EMPTY_MOUNTED: Partial<Record<DrawerTabId, boolean>> = {};
+const EMPTY_WORKSPACES: string[] = [];
 /** 终端标签绿色圆点的低频刷新间隔（仅 home / 文件 / 导入视图下运行）。 */
 const TERMINAL_TAB_POLL_MS = 3000;
 
@@ -88,6 +90,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	section,
 	onSectionChange,
 	onClose,
+	maximized,
+	onToggleMaximize,
 	growth,
 	workspaceName,
 	hasSession,
@@ -109,6 +113,9 @@ export const DrawerPanel = memo(function DrawerPanel({
 	onFocusAttention,
 	onOpenTerminal,
 	onOpenGitPane,
+	knownCwds = EMPTY_WORKSPACES,
+	onOpenArtifact,
+	boardPlacement,
 	gitCommand = null,
 }: {
 	cwd: string;
@@ -118,6 +125,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	section: DrawerSection;
 	onSectionChange: (section: DrawerSection) => void;
 	onClose: () => void;
+	maximized?: boolean;
+	onToggleMaximize?: () => void;
 	/** 项目入口用的生长视图状态(AppShell 里 useGrowth 不随抽屉卸载) */
 	growth: GrowthApi;
 	workspaceName: string;
@@ -150,6 +159,9 @@ export const DrawerPanel = memo(function DrawerPanel({
 	onOpenTerminal?: BoardPanelProps["onOpenTerminal"];
 	/** 看板项目 / Git 跳转；不传时回落为切到抽屉的 Git 标签 */
 	onOpenGitPane?: BoardPanelProps["onOpenGitPane"];
+	knownCwds?: readonly string[];
+	onOpenArtifact?: (cwd: string, path: string, tree?: string) => void;
+	boardPlacement?: BoardPanelProps["placement"];
 	/** 来自 AppShell（piweb:open-drawer-section）的 Git 切页 / 定位指令 */
 	gitCommand?: GitWorkbenchCommand | null;
 }) {
@@ -163,7 +175,11 @@ export const DrawerPanel = memo(function DrawerPanel({
 
 	// ---------- 动态标签页（按作用域隔离 + 持久化） ----------
 	const [tabState, setTabState] = useState<{ scopeKey: string; tabs: DrawerTabId[] }>({ scopeKey: "", tabs: [] });
-	const tabs = useMemo(() => (tabState.scopeKey === scopeKey ? tabState.tabs : EMPTY_TABS), [tabState, scopeKey]);
+	const tabs = useMemo(() => {
+		if (tabState.scopeKey !== scopeKey) return EMPTY_TABS;
+		// 看板回到聊天区后，旧的停靠标签不应再抢占工具栏位置。
+		return boardPlacement === "floating" ? removeDrawerTab(tabState.tabs, "board") : tabState.tabs;
+	}, [tabState, scopeKey, boardPlacement]);
 
 	// 挂载 / 作用域切换：从持久化恢复该作用域的已打开标签。
 	// 首屏（含 SSR 与首次 hydration）保持空列表，挂载后再加载，避免服务端与客户端首屏不一致。
@@ -207,13 +223,6 @@ export const DrawerPanel = memo(function DrawerPanel({
 	const handleGoHome = useCallback(() => {
 		onSectionChange("home");
 	}, [onSectionChange]);
-
-	const handleHomeSelect = useCallback(
-		(target: "terminal" | "git" | "import") => {
-			onSectionChange(target);
-		},
-		[onSectionChange],
-	);
 
 	const handleCloseTab = useCallback(
 		(id: DrawerTabId) => {
@@ -267,7 +276,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 		return () => clearInterval(timer);
 	}, [terminalScopeKey, sessionPath, cwd, hasOngoingTerminal, safeSection]);
 
-	// ---------- home 视图的 T / G / I 快捷键（避开输入框 / IME / 修饰键） ----------
+	// ---------- home 视图的工具快捷键（避开输入框 / IME / 修饰键） ----------
 	useEffect(() => {
 		if (safeSection !== "home" || typeof document === "undefined") return;
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -276,7 +285,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 			const target = event.target;
 			if (target instanceof HTMLElement) {
 				const tag = target.tagName;
-				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
+				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable || target.closest('[role="menu"]')) return;
 			}
 			const key = event.key.toLowerCase();
 			if (key === "t") {
@@ -285,6 +294,9 @@ export const DrawerPanel = memo(function DrawerPanel({
 			} else if (key === "g") {
 				event.preventDefault();
 				onSectionChange("git");
+			} else if (key === "a") {
+				event.preventDefault();
+				onSectionChange("artifacts");
 			} else if (key === "i") {
 				event.preventDefault();
 				onSectionChange("import");
@@ -297,7 +309,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 	// ---------- 面板挂载策略 ----------
 	// 文件 / 导入 / Git：首次打开后保持挂载（隐藏槽用 visibility + inert），保留滚动位置、导入状态与草稿；
 	// 看板 / 终端：只在激活时挂载（终端 PTY 由 terminal-client 持有，切走不 kill）。
-	const [mountedState, setMountedState] = useState<{ scopeKey: string; map: Record<DrawerTabId, boolean> }>({
+	const [mountedState, setMountedState] = useState<{ scopeKey: string; map: Partial<Record<DrawerTabId, boolean>> }>({
 		scopeKey: "",
 		map: EMPTY_MOUNTED,
 	});
@@ -313,7 +325,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 
 	const shouldRenderPanel = (id: DrawerTabId): boolean => {
 		if (activeTool === id) return true;
-		if (id === "project" || id === "import" || id === "git") return mounted[id];
+		if (id === "project" || id === "import" || id === "git") return Boolean(mounted[id]);
 		return false;
 	};
 
@@ -341,6 +353,10 @@ export const DrawerPanel = memo(function DrawerPanel({
 				tabs={tabs}
 				section={safeSection}
 				terminalMeta={terminalMeta}
+				terminals={scopeTerminals}
+				onSelectTerminal={onOpenTerminal}
+				maximized={maximized}
+				onToggleMaximize={onToggleMaximize}
 				onSelect={handleSelectTab}
 				onCloseTab={handleCloseTab}
 				onGoHome={handleGoHome}
@@ -349,7 +365,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 
 			<div id={`${panelId}-content`} className={css.panels} data-testid="drawer-content">
 				{safeSection === "home" && (
-					<DrawerHome cwd={cwd} workspaceName={workspaceName} gitRefreshKey={gitRefreshKey} onSelect={handleHomeSelect} />
+					<DrawerHome cwd={cwd} workspaceName={workspaceName} gitRefreshKey={gitRefreshKey} onSelect={onSectionChange} />
 				)}
 
 				{renderSlot(
@@ -423,6 +439,21 @@ export const DrawerPanel = memo(function DrawerPanel({
 							onOpenGitDiff={onOpenGitDiff}
 						/>
 					</div>,
+				)}
+
+				{activeTool === "artifacts" && renderSlot("artifacts",
+					<ArtifactsPanel
+						cwd={cwd}
+						sessionPath={sessionPath}
+						knownCwds={knownCwds}
+						rounds={growth.rounds ?? []}
+						messages={messages ?? EMPTY_BOARD_MESSAGES}
+						tools={tools ?? EMPTY_BOARD_TOOLS}
+						refreshKey={gitRefreshKey}
+						onOpenArtifact={onOpenArtifact ?? ((directory, path) => {
+							if (directory === cwd) onOpenFile?.(path);
+						})}
+					/>,
 				)}
 
 				{activeTool === "terminal" && (

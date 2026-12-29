@@ -7,31 +7,33 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  * AppShell：三栏网格（对齐 dsh ui-layout 几何）+ 拖拽调宽 + 侧栏窄条 +
  * 头部（对话/轨迹标签 + Session log）+ Hero 新会话页 + 设置弹窗。
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import shellStyles from "./AppShell.module.css";
 import { PiMark } from "@/components/PiMark";
+import { ProjectPicker } from "@/components/chat-input/ProjectPicker";
 import { ChatInput, EMPTY_CHAT_DRAFT, type ChatDraft, type ChatDraftUpdate, type DraftStore } from "@/components/ChatInput";
 import { ErrorToast } from "@/components/ErrorToast";
 import { ExtensionDialogHost, ExtensionNotices, ExtensionWidgets } from "@/components/ExtensionUI";
 import { UpdateNotice } from "@/components/update/UpdateNotice";
 import dynamic from "next/dynamic";
 import { SessionSidebar, type WorkspaceView } from "@/components/SessionSidebar";
+import { SessionTitleMenu } from "@/components/SessionTitleMenu";
 import { SessionIslandToggle } from "@/components/SessionIslandToggle";
-import type { OverviewAttentionDialog } from "@/components/OverviewPanel";
 import type { DrawerSection } from "@/components/DrawerPanel";
 import type { GitWorkbenchCommand, GitWorkbenchTab } from "@/components/git-workbench/types";
+import { MessageEditor, type EditablePrompt } from "@/components/chat/MessageEditor";
 import { preserveChatReadingPosition } from "@/components/chat/reading-anchor";
 import { canonicalDraftPath, knownWorkspaceCwds, sameWorkspacePath } from "@/lib/workspace-path";
 import { setActiveTerminalId } from "@/lib/terminal-client";
 import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
-import { useBoardStore } from "@/lib/board-store";
-import type { BoardExtraContextData } from "@/lib/contracts/board-context";
-import type { BoardPanelProps } from "@/lib/contracts/kettu-refresh";
+import { getBoardStoreState, useBoardStore } from "@/lib/board-store";
+import { isDrawerTabId } from "@/components/drawer/drawer-tabs";
+import type { BoardExtraContextData, BoardPanelProps } from "@/lib/contracts/kettu-refresh";
 import { useShellKettuT } from "@/i18n-shell-kettu";
+import { useExitTransition } from "@/hooks/useExitTransition";
 
-/** 抽屉入口校验：home 首页卡片 + 项目文件树 + 看板 + 导入 + 终端 + Git，统一使用 DrawerPanel 导出的 DrawerSection。 */
 function isDrawerSectionValue(value: unknown): value is DrawerSection {
-	return value === "home" || value === "project" || value === "board" || value === "import" || value === "terminal" || value === "git";
+	return value === "home" || isDrawerTabId(value);
 }
 
 // 首屏不需要的重组件按需加载（设置面板含供应商配置与代码高亮，轨迹/文件只在打开时才用）
@@ -63,14 +65,9 @@ const DrawerPanel = dynamic(() => import("@/components/DrawerPanel").then((m) =>
 const FileViewer = dynamic(() => import("@/components/FileViewer").then((m) => m.FileViewer), { ssr: false });
 // Git 面板不再由 AppShell 直接渲染:它现在是抽屉里的一个入口(DrawerPanel 内部按需加载)
 import {
-	IconCheckOutline14,
-	IconChevronDown14,
-	IconCloseOutline14,
 	IconFolderClose16,
 	IconFolderOpenOutline16,
 	IconPanelLeftOutline16,
-	IconPlusOutline16,
-	IconSearchOutline16,
 } from "@/components/icons";
 import { IconSidebarSplit16 } from "@/components/icons-kettu";
 import { IconRightPane16 } from "@/components/workspace-menu/shell-header-icons";
@@ -116,7 +113,7 @@ const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steeri
 const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
 const EMPTY_OVERVIEW_MESSAGES: WebMessage[] = [];
 const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
-const EMPTY_OVERVIEW_ATTENTION: OverviewAttentionDialog[] = [];
+const EMPTY_OVERVIEW_ATTENTION: NonNullable<BoardPanelProps["attentionDialogs"]> = [];
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 
@@ -357,6 +354,8 @@ export function AppShell() {
 	}, [boardPlacement, setBoardPlacement]);
 	/** 右侧抽屉(最右一列):入口列表 + 内容 */
 	const [drawerOpen, setDrawerOpen] = useState(false);
+	const [drawerMaximized, setDrawerMaximized] = useState(false);
+	const toggleDrawerMaximize = useCallback(() => setDrawerMaximized(value => !value), []);
 	/** useGrowth 的"落到最新轮":它在 AppShell 里、不随抽屉卸载,所以必须显式调用 */
 	const growthSelectLatest = useRef<() => void>(() => {});
 	const [heroCwd, setHeroCwd] = useState("");
@@ -374,9 +373,17 @@ export function AppShell() {
 		setSidebarWidth(restore("piweb.sidebarW", SIDEBAR_DEFAULT));
 		setRightWidth(restoreRightWidth());
 		setSidebarCollapsed(safeLocalStorage.getItem("piweb.sidebarCollapsed") === "1");
-		setDrawerOpen(safeLocalStorage.getItem("piweb.drawerOpen") === "1");
+		const wasOpen = safeLocalStorage.getItem("piweb.drawerOpen") === "1";
 		safeLocalStorage.removeItem("piweb.overviewOpen");
 		const section = safeLocalStorage.getItem("piweb.drawerSection");
+		// 升级时旧的“看板”标签跟着迁到聊天区内。手动停靠后的布局仍原样恢复。
+		if ((section === "board" || section === "overview") && getBoardStoreState().boardPlacement === "floating") {
+			if (wasOpen) getBoardStoreState().setFloatingBoardOpen(true);
+			safeLocalStorage.setItem("piweb.drawerOpen", "0");
+			safeLocalStorage.setItem("piweb.drawerSection", "home");
+			return;
+		}
+		setDrawerOpen(wasOpen);
 		if (isDrawerSectionValue(section)) setDrawerSection(section);
 		else if (section === "overview") {
 			setDrawerSection("board");
@@ -472,13 +479,11 @@ export function AppShell() {
 		};
 	}, [currentId, effectiveResourceCwd, settingsOpen, resourcesVersion, workspaceRefreshNonce, setError]);
 	/** 右侧抽屉开关(项目栏降级成抽屉入口后,它是"最右一列是否打开"唯一的开关) */
-	const toggleDrawer = useCallback((next?: boolean) => {
+	const toggleDrawer = useCallback((next: boolean) => {
 		preserveChatReadingPosition();
-		setDrawerOpen((cur) => {
-			const v = next ?? !cur;
-			safeLocalStorage.setItem("piweb.drawerOpen", v ? "1" : "0");
-			return v;
-		});
+		if (!next) setDrawerMaximized(false);
+		safeLocalStorage.setItem("piweb.drawerOpen", next ? "1" : "0");
+		setDrawerOpen(next);
 	}, []);
 	/** 切到某个抽屉入口并打开抽屉(顶栏图标 / 点 badge / 看板跳转都用这条) */
 	const openDrawerSection = useCallback(
@@ -489,6 +494,15 @@ export function AppShell() {
 		},
 		[toggleDrawer, chooseDrawerSection],
 	);
+	const openGitWorkbench = useCallback((tab?: GitWorkbenchTab, focusCommit = false, hash?: string) => {
+		setGitCommand({
+			id: ++gitCommandSeqRef.current,
+			...(tab ? { tab } : {}),
+			...(focusCommit ? { focusCommit: true } : {}),
+			...(hash ? { hash } : {}),
+		});
+		openDrawerSection("git");
+	}, [openDrawerSection]);
 	// 侧栏「导入会话…」/看板内的窗口事件：切换并打开右侧抽屉对应入口；
 	// 输入框分支浮窗发出的 { section: "git", tab?, focusCommit?, hash? } 还会转成 Git 面板指令（每次递增 id）。
 	useEffect(() => {
@@ -499,15 +513,7 @@ export function AppShell() {
 				const tab: GitWorkbenchTab | undefined =
 					detail?.tab === "changes" || detail?.tab === "history" || detail?.tab === "pr" ? detail.tab : undefined;
 				const hash = typeof detail?.hash === "string" && detail.hash.trim() ? detail.hash.trim() : undefined;
-				const focusCommit = detail?.focusCommit === true;
-				gitCommandSeqRef.current += 1;
-				setGitCommand({
-					id: gitCommandSeqRef.current,
-					...(tab ? { tab } : {}),
-					...(focusCommit ? { focusCommit: true } : {}),
-					...(hash ? { hash } : {}),
-				});
-				openDrawerSection("git");
+				openGitWorkbench(tab, detail?.focusCommit === true, hash);
 				return;
 			}
 			if (isDrawerSectionValue(section)) {
@@ -525,7 +531,7 @@ export function AppShell() {
 			window.removeEventListener("piweb:board-dock-requested", onDockRequested);
 			window.removeEventListener("piweb:board-close-requested", onCloseRequested);
 		};
-	}, [openDrawerSection, toggleDrawer]);
+	}, [openDrawerSection, openGitWorkbench, toggleDrawer]);
 	// 项目更换文件夹后：Hero 里选中的若是旧路径，跟着换成新路径（当前会话由 usePiWeb 负责重载）
 	useEffect(() => {
 		const onFolderChanged = (event: Event) => {
@@ -598,7 +604,7 @@ export function AppShell() {
 	// 已知工作区列表（给 Hero 建议）；启动不预选任何工作区，
 	// 未选择时输入框仍可用，发送会提示先选择工作区。
 	// 已删除工作区要过滤（与会话栏分组同口径）：否则它下面残留的会话 cwd
-	// 会把刚删掉的工作区重新喂回顶部下拉。
+	// 会把刚删掉的工作区重新加入项目菜单。
 	const knownCwds = useMemo(
 		() => knownWorkspaceCwds(addedWorkspaces, removedWorkspaces, sessions.map((s) => s.cwd)),
 		[addedWorkspaces, sessions, removedWorkspaces],
@@ -794,21 +800,25 @@ export function AppShell() {
 		[currentPath, currentId, sendCommand, openSession, resync],
 	);
 
-	/**
-	 * 原地编辑用户消息后重新发送：服务端先停在跑的回合（用户改口即表示不要这一轮），
-	 * 再在同一会话文件内回到该消息之前（navigateTree），用新文本重新提问——
-	 * 被编辑消息之后的分支作废，模型从这里重新回答。旧的插话（steering）撤回/编辑/发送不变。
-	 */
+	// 取回的消息独立编辑，离开会话即销毁该临时编辑器。正常输入框草稿仍由 draftStore 保管。
+	const [reedit, setReedit] = useState<{ session: string; source: EditablePrompt } | null>(null);
+	const activeEdit = reedit && reedit.session === currentId ? reedit : null;
+	useEffect(() => { setReedit(null); }, [currentId]);
+	const startReedit = useCallback((source: EditablePrompt) => {
+		if (currentId) setReedit({ session: currentId, source });
+	}, [currentId]);
+
+	// 只有确认重发后才通过 Pi 的会话树切换分支。原消息图片由服务端携带，不回滚磁盘文件。
 	const doEditMessage = useCallback(
 		async (entryId: string, text: string) => {
-			if (!currentId) return;
+			if (!currentId) return false;
 			const done = await sendCommand({ cmd: "editAndResend", entryId, text });
 			if (!done?.success) {
 				setError(done?.error ?? t.editMessageFailed);
-				return;
+				return false;
 			}
-			// 被编辑消息之后的尾部要从视图里消失（服务端已切断该分支）
 			resync();
+			return true;
 		},
 		[currentId, resync, sendCommand, setError, t.editMessageFailed],
 	);
@@ -1084,7 +1094,11 @@ export function AppShell() {
 	);
 
 	// 当前会话名 / 工作区标题
-	const currentSession = currentPath ? sessions.find((s) => samePath(s.path, currentPath)) : undefined;
+	const currentSession = activeSessionRecord;
+	const { pinned, archived } = useMemo(() => ({
+		pinned: !!currentPath && !!pinnedSessionPaths?.some(path => samePath(path, currentPath)),
+		archived: !!currentPath && !!archivedSessionPaths?.some(path => samePath(path, currentPath)),
+	}), [currentPath, pinnedSessionPaths, archivedSessionPaths]);
 	const firstUserText = (
 		state.messages
 			.find((m) => m.role === "user")
@@ -1158,6 +1172,7 @@ export function AppShell() {
 		// 存的是"裸路径"(不带 @):发送时统一拼 @路径,避免调用方已经带了 @ 就变成 @@
 		const path = text.trim().replace(/^@+/, "");
 		if (!path) return;
+		setDrawerMaximized(false);
 		updateDraft(draftKey, (previous) => {
 			const references = previous.references ?? [];
 			// 目录在 @ 选择器里存成 `src/lib/`：去重按去掉尾斜杠比较，避免同一目录两条
@@ -1199,6 +1214,11 @@ export function AppShell() {
 	const openFileNode = useCallback((node: TreeNode) => viewerOpen(node.path, { from: node.from, lazy: node.lazy, kind: node.kind }), [viewerOpen]);
 	// 正文行内代码里的路径走页内查看器；工具行上那个按钮仍然是本机编辑器（openInEditor）
 	const openPathInViewer = useCallback((filePath: string) => viewerOpen(filePath), [viewerOpen]);
+	const openArtifact = useCallback((project: string, path: string, tree?: string) => {
+		if (!project || (!samePath(project, panelCwd) && !knownCwds.some((cwd) => samePath(cwd, project)))) return;
+		if (!tree && samePath(project, viewerCwd)) viewerOpen(path, { lazy: true });
+		else viewerOpen(path, { artifact: { cwd: project, tree } });
+	}, [panelCwd, knownCwds, viewerCwd, viewerOpen]);
 	const growthChangesRef = useRef(growth.changes);
 	growthChangesRef.current = growth.changes;
 	const openOverviewFile = useCallback((filePath: string) => {
@@ -1266,6 +1286,7 @@ export function AppShell() {
 		growthSelectLatest.current();
 	}, [drawerOpen, drawerSection, panelCwd]);
 	const jumpToChat = useCallback((messageId: string) => {
+		setDrawerMaximized(false);
 		requestAnimationFrame(() => {
 			const node = document.querySelector<HTMLElement>(`[data-role="user"][data-message-id="${CSS.escape(messageId)}"]`);
 			if (!node) return;
@@ -1305,6 +1326,7 @@ export function AppShell() {
 	}, [currentPath, openDrawerSection, panelCwd]);
 
 	const focusAttentionDialog = useCallback(() => {
+		setDrawerMaximized(false);
 		requestAnimationFrame(() => {
 			const target = document.querySelector<HTMLElement>(".pw-extension-card button, .pw-extension-card input, .pw-extension-card textarea");
 			target?.focus();
@@ -1315,12 +1337,45 @@ export function AppShell() {
 	const overviewTools = currentId ? state.tools : EMPTY_OVERVIEW_TOOLS;
 	const overviewAttentionDialogs = currentId ? state.extensionDialogs : EMPTY_OVERVIEW_ATTENTION;
 	const rightColumnVisible = activeView === "chat" && (Boolean(selected) || drawerOpen);
+	const maximized = drawerMaximized && rightColumnVisible && !selected;
+	useEffect(() => {
+		if (!maximized || settingsOpen || viewer.state.open) return;
+		const restoreDrawer = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+			if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], .xterm')) return;
+			if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]:not([hidden])')) return;
+			event.preventDefault();
+			setDrawerMaximized(false);
+		};
+		window.addEventListener("keydown", restoreDrawer);
+		return () => window.removeEventListener("keydown", restoreDrawer);
+	}, [maximized, settingsOpen, viewer.state.open]);
+	const drawerPresent = useExitTransition(rightColumnVisible && !selected, 220);
+	const showRightColumn = rightColumnVisible || (activeView === "chat" && drawerPresent);
 	const filesDockedOpen = drawerOpen && !selected && drawerSection === "project";
+	const workspaceRef = useRef<HTMLDivElement>(null);
+	// 右栏打开或拖宽到看板只能浮在正文上时，让出正文，避免两层遮罩和焦点叠在一起。
+	useEffect(() => {
+		const surface = workspaceRef.current;
+		if (!rightColumnVisible || !surface || boardPlacement !== "floating" || !floatingBoardOpen) return;
+		const fit = () => {
+			if (isNarrow || (surface.clientWidth > 0 && surface.clientWidth < 720)) setFloatingBoardOpen(false);
+		};
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(surface);
+		return () => observer.disconnect();
+	}, [rightColumnVisible, isNarrow, boardPlacement, floatingBoardOpen, setFloatingBoardOpen]);
 	const boardDockedOpen = drawerOpen && !selected && drawerSection === "board";
 	const boardOpen = activeView === "chat" && (boardPlacement === "floating" ? floatingBoardOpen : boardDockedOpen);
 	const toggleBoardFromHeader = useCallback(() => {
-		// 悬浮放置：右上角按钮切换悬浮看板轨；停靠放置：打开/收起右侧抽屉的看板入口。
 		if (boardPlacement === "floating") {
+			preserveChatReadingPosition();
+			if (!floatingBoardOpen && rightColumnVisible && (isNarrow || (workspaceRef.current?.clientWidth ?? 0) < 720)) {
+				setSelected(null);
+				toggleDrawer(false);
+			}
 			setFloatingBoardOpen(!floatingBoardOpen);
 			return;
 		}
@@ -1330,6 +1385,8 @@ export function AppShell() {
 		boardPlacement,
 		floatingBoardOpen,
 		setFloatingBoardOpen,
+		isNarrow,
+		rightColumnVisible,
 		drawerOpen,
 		selected,
 		drawerSection,
@@ -1349,7 +1406,7 @@ export function AppShell() {
 			toggleDrawer(true);
 			return;
 		}
-		if (drawerOpen && (drawerSection === "home" || drawerSection === "terminal" || drawerSection === "import" || drawerSection === "git")) {
+		if (drawerOpen && drawerSection !== "board" && drawerSection !== "project") {
 			toggleDrawer(false);
 			return;
 		}
@@ -1367,23 +1424,14 @@ export function AppShell() {
 		attentionDialogs: overviewAttentionDialogs,
 		gitRefreshKey: panelRefreshKey,
 	}), [currentId, state.messages, overviewTools, snapshot?.contextUsage, snapshot?.model, heroChoice, composerContextSource, overviewAttentionDialogs, panelRefreshKey]);
-	const openBoardDrawerSection = useCallback((section: "project" | "import" | "terminal") => {
-		chooseDrawerSection(section);
-		setSelected(null);
-		toggleDrawer(true);
-	}, [chooseDrawerSection, toggleDrawer]);
 	const boardCallbacks = useMemo<Pick<BoardPanelProps, "onOpenFile" | "onOpenGitDiff" | "onOpenTerminal" | "onOpenDrawerSection" | "onFocusAttention" | "onOpenGitPane">>(() => ({
 		onOpenFile: openOverviewFile,
 		onOpenGitDiff: openOverviewDiffInViewer,
 		onOpenTerminal: openOverviewTerminal,
-		onOpenDrawerSection: openBoardDrawerSection,
+		onOpenDrawerSection: openDrawerSection,
 		onFocusAttention: focusAttentionDialog,
-		onOpenGitPane: () => {
-			chooseDrawerSection("git");
-			setSelected(null);
-			toggleDrawer(true);
-		},
-	}), [openOverviewFile, openOverviewDiffInViewer, openOverviewTerminal, openBoardDrawerSection, focusAttentionDialog, chooseDrawerSection, toggleDrawer]);
+		onOpenGitPane: (tab) => tab ? openGitWorkbench(tab) : openDrawerSection("git"),
+	}), [openOverviewFile, openOverviewDiffInViewer, openOverviewTerminal, openDrawerSection, focusAttentionDialog, openGitWorkbench]);
 	const boardPanelBaseProps = useMemo<BoardPanelProps>(() => ({
 		cwd: panelCwd,
 		workspaceName: panelCwd ? getWorkspaceName(panelCwd) : "",
@@ -1397,6 +1445,7 @@ export function AppShell() {
 	const overviewToggle = (
 		<SessionIslandToggle
 			open={boardOpen}
+			controlsId={boardPlacement === "floating" ? "piweb-board-rail" : undefined}
 			sessionKey={currentPath ?? ""}
 			cwd={panelCwd}
 			tools={overviewTools}
@@ -1461,6 +1510,10 @@ export function AppShell() {
 	const rightColumn = (
 		<div
 			className={`${shellStyles.rightColumn} flex min-h-0 flex-col overflow-hidden`}
+			data-open={rightColumnVisible}
+			data-maximized={maximized}
+			inert={!rightColumnVisible || undefined}
+			aria-hidden={!rightColumnVisible || undefined}
 		>
 			{selected ? (
 				<TrajInspector entry={selected} onClose={closeSelected} contextLookup={contextLookup} />
@@ -1470,6 +1523,8 @@ export function AppShell() {
 					sessionPath={currentPath ?? ""}
 					section={drawerSection}
 					onSectionChange={chooseDrawerSection}
+					maximized={maximized}
+					onToggleMaximize={toggleDrawerMaximize}
 					onClose={closeDrawer}
 					growth={growth}
 					workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
@@ -1493,6 +1548,9 @@ export function AppShell() {
 					onOpenTerminal={openOverviewTerminal}
 					onOpenGitPane={boardCallbacks.onOpenGitPane}
 					gitCommand={gitCommand}
+					knownCwds={knownCwds}
+					boardPlacement={boardPlacement}
+					onOpenArtifact={openArtifact}
 				/>
 			)}
 		</div>
@@ -1504,6 +1562,7 @@ export function AppShell() {
 			style={{
 				"--pw-sidebar-width": `${sidebarCollapsed ? SIDEBAR_COLLAPSED : sidebarWidth}px`,
 				"--pw-right-width": rightColumnVisible ? `${rightWidth}px` : "0px",
+				"--pw-drawer-width": `${rightWidth}px`,
 				// 收起/展开不做过渡：grid-template-columns 是布局属性，动画它会让浏览器逐帧
 				// 重排整棵布局树，而聊天列 minmax(0,1fr) 的宽度逐帧变化，正文/代码块每帧
 				// 重新折行，长对话必然掉帧。瞬时切换只付一次重排；拖动改宽原本也是 none。
@@ -1515,8 +1574,8 @@ export function AppShell() {
 				className={`${shellStyles.sidebar} min-h-0 overflow-hidden`}
 				data-mobile-open={mobileSidebarOpen}
 				data-desktop-collapsed={!isNarrow && sidebarCollapsed ? "true" : undefined}
-				inert={isNarrow ? !mobileSidebarOpen : sidebarCollapsed}
-				aria-hidden={(isNarrow ? !mobileSidebarOpen : sidebarCollapsed) ? true : undefined}
+				inert={maximized || (isNarrow ? !mobileSidebarOpen : sidebarCollapsed)}
+				aria-hidden={maximized || (isNarrow ? !mobileSidebarOpen : sidebarCollapsed) || undefined}
 			>
 				<SessionSidebar
 					sessions={sessions}
@@ -1565,244 +1624,269 @@ export function AppShell() {
 				/>
 			</div>
 
-			{/* 三列网格:侧栏 | 会话区 | 最右一列(项目栏已进抽屉,不再有独立的项目列) */}
-
-			{/* 会话区 / 顶部工作区页面（技能 / 扩展 / 提示词模板 / 用量） */}
-			<div className={`pi-main ${shellStyles.mainCard} flex min-h-0 min-w-0 flex-col`}>
-				{activeView !== "chat" && sidebarExpandBtn && (
-					<div className="flex shrink-0 items-center px-5 pt-3">{sidebarExpandBtn}</div>
-				)}
-				{activeView === "skills" ? (
-					<SkillsWorkspaceView
-						knownCwds={knownCwds}
-						defaultCwd={panelCwd}
-						getWorkspaceName={getWorkspaceName}
-						onOpenFileContent={viewer.openStatic}
-					/>
-				) : activeView === "plugins" ? (
-					<PluginsWorkspaceView
-						knownCwds={knownCwds}
-						defaultCwd={panelCwd}
-						getWorkspaceName={getWorkspaceName}
-					/>
-				) : activeView === "prompts" ? (
-					<PromptTemplatesWorkspaceView
-						knownCwds={knownCwds}
-						defaultCwd={panelCwd}
-						getWorkspaceName={getWorkspaceName}
-						externalReloadSeq={promptsReloadSeq}
-						onOpenFileContent={openTemplateInViewer}
-					/>
-				) : activeView === "usage" ? (
-					<UsageWorkspaceView />
-				 ) : !currentId ? (
-					<div className="flex min-h-0 flex-1 flex-col">
-						<div className="flex shrink-0 items-center justify-between px-5 pt-3">
-							<div className="flex items-center">{sidebarExpandBtn}</div>
-							{rightHeaderActions}
-						</div>
-						<Hero
-							draftStore={draftStore}
-							draftKey={heroDraftKey}
-							onDraftChange={saveHeroDraft}
-							onUploadError={(message) => failUpload(heroDraftKey, message)}
-							onClearUploadError={clearHeroUploadError}
-							onUploadProgress={(delta) => trackUpload(heroDraftKey, delta)}
-							uploadFailure={uploadFailures[heroDraftKey]}
-							pendingUploadCount={uploadCounts[heroDraftKey] ?? 0}
-							pendingSend={pendingSends[heroDraftKey] ?? false}
-							onSendPendingChange={(pending) => trackSend(heroDraftKey, pending)}
-							onPreviewFile={previewUploadInViewer}
-							commands={slashCommands}
-							onCommand={runSlashCommand}
-							cwd={heroCwd}
-							setCwd={setHeroCwd}
-							knownCwds={knownCwds}
-							missingWorkspaces={missingWorkspaces}
-							getWorkspaceName={getWorkspaceName}
-							onSend={heroSend}
-							models={modelChoices}
-							providerNames={providerNames}
-							authByProvider={authByProvider}
-							onOpenCreateWorkspace={openCreateWorkspaceFromHero}
-							onOpenWorkspaceFile={openOverviewFile}
-							heroChoice={heroChoice}
-							onSelectHeroModel={(provider, id) => {
-								const choice = { provider, id };
-								setHeroModel(choice);
-								// 只记在当前工作区名下
-								if (heroCwd) writeRememberedHeroModel(safeLocalStorage, heroCwd, choice);
-								const levels = modelChoices.find((model) => model.provider === provider && model.id === id)?.thinkingLevels ?? [];
-								if (heroThinking && !levels.includes(heroThinking)) setHeroThinking("");
-							}}
-							heroModelLevels={heroModelLevels}
-							heroEffectiveThinking={heroEffectiveThinking}
-							onSelectHeroThinking={setHeroThinking}
-							gitRefreshKey={panelRefreshKey}
-							onBranchChanged={bumpGitRefresh}
+			{/* 标题在工作区外，聊天与看板共用一块背景。 */}
+			{activeView === "chat" && (
+				<header className={shellStyles.chatHeader} data-testid="chat-header" inert={maximized || undefined}>
+					{sidebarExpandBtn}
+					{currentId && (
+						<SessionTitleMenu
+							key={currentId}
+							title={title}
+							path={currentPath ?? ""}
+							cwd={panelCwd}
+							project={panelCwd ? getWorkspaceName(panelCwd) : ""}
+							model={snapshot?.model}
+							providerName={snapshot?.model && providerNames[snapshot.model.provider]}
+							pinned={pinned}
+							archived={archived}
+							running={isStreaming}
+							onRename={doRename}
+							onTogglePin={pinned ? unpinSession : pinSession}
+							onToggleArchive={archived ? doUnarchiveSession : doArchiveSession}
+							onFork={doForkSession}
+							onTerminal={openOverviewTerminal}
+							onExport={exportSessionFile}
+							onLeave={startNewSessionInCurrentWorkspace}
+							onStop={abortPrompt}
+							onDelete={doDeleteSession}
 						/>
-						{/* 草稿阶段的错误行内显示 */}
-						{state.error && (
-							<div className="flex justify-center px-4 pb-3">
-								<ErrorToast message={state.error} onDismiss={clearError} className="max-w-md" />
-							</div>
-						)}
-					</div>
-				) : (
-					<>
-							{/* 头部：标题行 + 页签行（dsh 两行式） */}
-							<div className="hairline-b px-5 pb-0 pt-3">
-								<div className="flex items-center gap-2.5">
-									{sidebarExpandBtn}
-									<span className="min-w-0 flex-1 truncate" style={{ fontSize: "calc(14.5px + var(--dsh-content-font-delta))", fontWeight: 600 }}>
-										{title}
-									</span>
-									{/* 右侧抽屉的入口与开关 */}
-									{rightHeaderActions}
-								</div>
-							{projectTrust?.required && !projectTrust.trusted && (
-								<div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" style={{ fontSize: "var(--dsh-ui-font-125)", background: "var(--dsw-hover)", border: "0.5px solid var(--dsw-border-l2)" }} role="status">
-									<span style={{ color: "var(--dsw-warn)", fontWeight: 600 }}>⚠</span>
-									<span className="min-w-0 flex-1">{projectTrust.source === "default-never" || projectTrust.source === "remembered" ? t.projectTrustBannerNever : t.projectTrustBanner}</span>
-									<button className="btn-primary-white" style={{ height: "max(26px, calc(26px + var(--dsh-content-font-delta)))", padding: "0 10px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => void setProjectTrust(true)}>{t.projectTrustAllow}</button>
-									{projectTrust.source === "undecided" && (
-										<button className="btn-outline" style={{ height: "max(26px, calc(26px + var(--dsh-content-font-delta)))", padding: "0 10px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => void setProjectTrust(false)}>{t.projectTrustDeny}</button>
-									)}
+					)}
+					{rightHeaderActions}
+				</header>
+			)}
+			<div ref={workspaceRef} className={shellStyles.mainCard} data-view={activeView} data-split={boardOpen || rightColumnVisible || undefined} inert={maximized || undefined}>
+				<div className="pi-main flex min-h-0 min-w-0 flex-1 flex-col">
+					{activeView !== "chat" && sidebarExpandBtn && (
+						<div className="flex shrink-0 items-center px-5 pt-3">{sidebarExpandBtn}</div>
+					)}
+					{activeView === "skills" ? (
+						<SkillsWorkspaceView
+							knownCwds={knownCwds}
+							defaultCwd={panelCwd}
+							getWorkspaceName={getWorkspaceName}
+							onOpenFileContent={viewer.openStatic}
+						/>
+					) : activeView === "plugins" ? (
+						<PluginsWorkspaceView
+							knownCwds={knownCwds}
+							defaultCwd={panelCwd}
+							getWorkspaceName={getWorkspaceName}
+						/>
+					) : activeView === "prompts" ? (
+						<PromptTemplatesWorkspaceView
+							knownCwds={knownCwds}
+							defaultCwd={panelCwd}
+							getWorkspaceName={getWorkspaceName}
+							externalReloadSeq={promptsReloadSeq}
+							onOpenFileContent={openTemplateInViewer}
+						/>
+					) : activeView === "usage" ? (
+						<UsageWorkspaceView />
+					) : !currentId ? (
+						<div className="flex min-h-0 flex-1 flex-col">
+							<Hero
+								draftStore={draftStore}
+								draftKey={heroDraftKey}
+								onDraftChange={saveHeroDraft}
+								onUploadError={(message) => failUpload(heroDraftKey, message)}
+								onClearUploadError={clearHeroUploadError}
+								onUploadProgress={(delta) => trackUpload(heroDraftKey, delta)}
+								uploadFailure={uploadFailures[heroDraftKey]}
+								pendingUploadCount={uploadCounts[heroDraftKey] ?? 0}
+								pendingSend={pendingSends[heroDraftKey] ?? false}
+								onSendPendingChange={(pending) => trackSend(heroDraftKey, pending)}
+								onPreviewFile={previewUploadInViewer}
+								commands={slashCommands}
+								onCommand={runSlashCommand}
+								cwd={heroCwd}
+								setCwd={setHeroCwd}
+								knownCwds={knownCwds}
+								missingWorkspaces={missingWorkspaces}
+								getWorkspaceName={getWorkspaceName}
+								onSend={heroSend}
+								models={modelChoices}
+								providerNames={providerNames}
+								authByProvider={authByProvider}
+								onOpenCreateWorkspace={openCreateWorkspaceFromHero}
+								onOpenWorkspaceFile={openOverviewFile}
+								heroChoice={heroChoice}
+								onSelectHeroModel={(provider, id) => {
+									const choice = { provider, id };
+									setHeroModel(choice);
+									// 只记在当前工作区名下
+									if (heroCwd) writeRememberedHeroModel(safeLocalStorage, heroCwd, choice);
+									const levels = modelChoices.find((model) => model.provider === provider && model.id === id)?.thinkingLevels ?? [];
+									if (heroThinking && !levels.includes(heroThinking)) setHeroThinking("");
+								}}
+								heroModelLevels={heroModelLevels}
+								heroEffectiveThinking={heroEffectiveThinking}
+								onSelectHeroThinking={setHeroThinking}
+								gitRefreshKey={panelRefreshKey}
+								onBranchChanged={bumpGitRefresh}
+							/>
+							{/* 草稿阶段的错误行内显示 */}
+							{state.error && (
+								<div className="flex justify-center px-4 pb-3">
+									<ErrorToast message={state.error} onDismiss={clearError} className="max-w-md" />
 								</div>
 							)}
-							{/* 轨迹页签已移除：轨迹按需查看（对话里的工具行 → 轨迹详情），不再占用主区域 */}
 						</div>
-
-						{/* 内容：只有对话区，轨迹按需在详情栏查看 */}
-						{!snapshot ? (
-							// 切换会话时快照未到：居中加载指示，避免空白/占位符闪现
-							<div className="flex min-h-0 flex-1 flex-col gap-3 items-center justify-center" role="status">
-									<span
-										className="piweb-spin"
-										style={{
-											width: 18,
-											height: 18,
-											borderRadius: "50%",
-											border: "2px solid var(--dsw-border-l3)",
-											borderTopColor: "var(--dsw-accent)",
-											display: "inline-block",
-										}}
-										aria-label="loading"
-									/>
-									{!state.connected ? <><span style={{ color: "var(--dsw-label-secondary)", fontSize: "var(--dsh-ui-font-sm)" }}>{t.connectionLost}</span><button className="btn-outline" onClick={resync}>{t.retry}</button></> : null}
-								</div>
-							) : (
-							<div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-
-								<ChatWindow
-									key={currentId ?? "none"}
-									messages={state.messages}
-									tools={state.tools}
-									contextFiles={snapshot?.contextResources ?? snapshot?.contextFiles ?? EMPTY_CONTEXT_FILES}
-									isStreaming={isStreaming}
-									error={state.error}
-									connected={state.connected}
-									onClearError={clearError}
-									retryNotice={state.retryNotice}
-									compaction={state.compaction}
-									onClearCompaction={clearCompaction}
-									workingMessage={state.workingMessage}
-									stats={snapshot?.stats ?? null}
-									cwd={panelCwd}
-									onOpenTrajectory={openToolTrajectory}
-									onOpenFile={openInEditor}
-									onOpenPath={openPathInViewer}
-									onFork={handleFork}
-									onEditMessage={doEditMessage}
-									hasEarlier={hasEarlier}
-									loadingEarlier={loadingEarlier}
-									onLoadEarlier={loadEarlierMessages}
-								/>
-								<div className="px-4 pb-3 pt-1">
-									<div className="mx-auto w-full" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
-										{/* 运行状态指示由 ChatWindow 内的 WorkingIndicator 承担（含工具/输出 token 信息） */}
-										<ExtensionWidgets widgets={state.extensionWidgets} placement="aboveEditor" className="mb-2" />
-										<ExtensionDialogHost
-											embedded
-											dialog={state.extensionDialogs[0] ?? null}
-											queueCount={state.extensionDialogs.length}
-											onAnswer={(id, response) => void answerExtensionDialog(id, response)}
-										/>
-										<DraftChatInput
-											key={draftKey}
-											{...{ stats: snapshot?.stats ?? null, onOpenWorkspaceFile: openOverviewFile }}
-												draftStore={draftStore}
-												draftKey={draftKey}
-												onDraftChange={saveSessionDraft}
-												onUploadError={sessionUploadError}
-												onClearUploadError={clearSessionUploadError}
-												onUploadProgress={sessionUploadProgress}
-												uploadFailure={uploadFailures[draftKey]}
-												pendingUploadCount={uploadCounts[draftKey] ?? 0}
-												pendingSend={pendingSends[draftKey] ?? false}
-												onSendPendingChange={sessionSendPending}
-												onPreviewFile={previewUploadInViewer}
-											isStreaming={isStreaming}
-											contextPercent={snapshot?.contextUsage?.percent ?? null}
-											contextTokens={snapshot?.contextUsage?.tokens ?? null}
-											contextWindow={sessionContextWindow}
-											contextSource={composerContextSource}
-											// 首条消息由增量事件写入 state.messages，初次快照可能一直为空。
-											contextVisible={state.messages.length > 0}
-											model={snapshot?.model}
-											routedModel={snapshot?.routedModel}
-											thinkingLevel={snapshot?.thinkingLevel}
-											thinkingLevels={snapshot?.thinkingLevels ?? DEFAULT_THINKING_LEVELS}
-											models={modelChoices}
-											providerNames={providerNames}
-											authByProvider={authByProvider}
-											queue={snapshot?.queue ?? EMPTY_SESSION_QUEUE}
-											commands={slashCommands}
-											cwd={panelCwd}
-											onCommand={runSlashCommand}
-											onSend={sendPrompt}
-											onSteer={steerPrompt}
-											onFollowUp={followUpPrompt}
-											onAbort={abortPrompt}
-											onSelectModel={selectSessionModel}
-											onSelectLevel={selectSessionLevel}
-											onClearQueue={clearQueuePrompt}
-											onEditQueue={editQueuePrompt}
-											onSendQueueNow={sendQueueNowPrompt}
-											gitRefreshKey={panelRefreshKey}
-											onBranchChanged={bumpGitRefresh}
-										/>
-										<ExtensionWidgets widgets={state.extensionWidgets} placement="belowEditor" className="mt-1" />
-										{Object.keys(state.extensionStatuses).length > 0 && (
-											<div className="mx-auto mt-0.5 flex w-full flex-wrap justify-center gap-x-3 px-4" style={{ fontSize: 12, color: "var(--dsw-label-caption)" }} title={t.extensionStatus}>
-												{Object.entries(state.extensionStatuses).map(([k, v]) => <span key={k}>{v}</span>)}
-											</div>
+					) : (
+						<>
+								{projectTrust?.required && !projectTrust.trusted && (
+									<div className="mx-5 mt-2 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" style={{ fontSize: "var(--dsh-ui-font-125)", background: "var(--dsw-hover)", border: "0.5px solid var(--dsw-border-l2)" }} role="status">
+										<span style={{ color: "var(--dsw-warn)", fontWeight: 600 }}>⚠</span>
+										<span className="min-w-0 flex-1">{projectTrust.source === "default-never" || projectTrust.source === "remembered" ? t.projectTrustBannerNever : t.projectTrustBanner}</span>
+										<button className="btn-primary-white" style={{ height: "max(26px, calc(26px + var(--dsh-content-font-delta)))", padding: "0 10px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => void setProjectTrust(true)}>{t.projectTrustAllow}</button>
+										{projectTrust.source === "undecided" && (
+											<button className="btn-outline" style={{ height: "max(26px, calc(26px + var(--dsh-content-font-delta)))", padding: "0 10px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => void setProjectTrust(false)}>{t.projectTrustDeny}</button>
 										)}
-										</div>
-								</div>
-								</div>
-								)
-						}
-					</>
-				)}
-				{/* 悬浮看板轨：只在对话视图挂载，与右侧抽屉看板共用同一份数据与回调 */}
-				{activeView === "chat" && (
-					<BoardFloatingRail {...boardPanelBaseProps} />
+									</div>
+								)}
+
+							{/* 内容：只有对话区，轨迹按需在详情栏查看 */}
+							{!snapshot ? (
+								// 切换会话时快照未到：居中加载指示，避免空白/占位符闪现
+								<div className="flex min-h-0 flex-1 flex-col gap-3 items-center justify-center" role="status">
+										<span
+											className="piweb-spin"
+											style={{
+												width: 18,
+												height: 18,
+												borderRadius: "50%",
+												border: "2px solid var(--dsw-border-l3)",
+												borderTopColor: "var(--dsw-accent)",
+												display: "inline-block",
+											}}
+											aria-label="loading"
+										/>
+										{!state.connected ? <><span style={{ color: "var(--dsw-label-secondary)", fontSize: "var(--dsh-ui-font-sm)" }}>{t.connectionLost}</span><button className="btn-outline" onClick={resync}>{t.retry}</button></> : null}
+									</div>
+								) : (
+								<div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end">
+
+									<ChatWindow
+										key={currentId ?? "none"}
+										messages={state.messages}
+										tools={state.tools}
+										contextFiles={snapshot?.contextResources ?? snapshot?.contextFiles ?? EMPTY_CONTEXT_FILES}
+										isStreaming={isStreaming}
+										error={state.error}
+										connected={state.connected}
+										onClearError={clearError}
+										retryNotice={state.retryNotice}
+										compaction={state.compaction}
+										onClearCompaction={clearCompaction}
+										workingMessage={state.workingMessage}
+										stats={snapshot?.stats ?? null}
+										cwd={panelCwd}
+										onOpenTrajectory={openToolTrajectory}
+										onOpenFile={openInEditor}
+										onOpenPath={openPathInViewer}
+										onFork={handleFork}
+										onEditMessage={activeEdit ? undefined : doEditMessage}
+										onReedit={activeEdit ? undefined : startReedit}
+										hasEarlier={hasEarlier}
+										loadingEarlier={loadingEarlier}
+										onLoadEarlier={loadEarlierMessages}
+									/>
+									<div className="px-4 pb-3 pt-1">
+										<div className="mx-auto w-full" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
+											{/* 运行状态指示由 ChatWindow 内的 WorkingIndicator 承担（含工具/输出 token 信息） */}
+											<ExtensionWidgets widgets={state.extensionWidgets} placement="aboveEditor" className="mb-2" />
+											<ExtensionDialogHost
+												embedded
+												dialog={state.extensionDialogs[0] ?? null}
+												queueCount={state.extensionDialogs.length}
+												onAnswer={(id, response) => void answerExtensionDialog(id, response)}
+											/>
+											{activeEdit ? (
+												<MessageEditor
+													key={activeEdit.source.entryId}
+													docked
+													source={activeEdit.source}
+													onResend={doEditMessage}
+													onClose={() => setReedit(prev => prev === activeEdit ? null : prev)}
+												/>
+											) : (
+												<DraftChatInput
+													key={draftKey}
+													stats={snapshot.stats}
+													trajectory={snapshot.trajectory}
+													onOpenWorkspaceFile={openOverviewFile}
+													draftStore={draftStore}
+													draftKey={draftKey}
+													onDraftChange={saveSessionDraft}
+													onUploadError={sessionUploadError}
+													onClearUploadError={clearSessionUploadError}
+													onUploadProgress={sessionUploadProgress}
+													uploadFailure={uploadFailures[draftKey]}
+													pendingUploadCount={uploadCounts[draftKey] ?? 0}
+													pendingSend={pendingSends[draftKey] ?? false}
+													onSendPendingChange={sessionSendPending}
+													onPreviewFile={previewUploadInViewer}
+													isStreaming={isStreaming}
+													contextPercent={snapshot?.contextUsage?.percent ?? null}
+													contextTokens={snapshot?.contextUsage?.tokens ?? null}
+													contextWindow={sessionContextWindow}
+													contextSource={composerContextSource}
+													// 首条消息由增量事件写入 state.messages，初次快照可能一直为空。
+													contextVisible={state.messages.length > 0}
+													model={snapshot?.model}
+													routedModel={snapshot?.routedModel}
+													thinkingLevel={snapshot?.thinkingLevel}
+													thinkingLevels={snapshot?.thinkingLevels ?? DEFAULT_THINKING_LEVELS}
+													models={modelChoices}
+													providerNames={providerNames}
+													authByProvider={authByProvider}
+													queue={snapshot?.queue ?? EMPTY_SESSION_QUEUE}
+													commands={slashCommands}
+													cwd={panelCwd}
+													onCommand={runSlashCommand}
+													onSend={sendPrompt}
+													onSteer={steerPrompt}
+													onFollowUp={followUpPrompt}
+													onAbort={abortPrompt}
+													onSelectModel={selectSessionModel}
+													onSelectLevel={selectSessionLevel}
+													onClearQueue={clearQueuePrompt}
+													onEditQueue={editQueuePrompt}
+													onSendQueueNow={sendQueueNowPrompt}
+													gitRefreshKey={panelRefreshKey}
+													onBranchChanged={bumpGitRefresh}
+												/>
+											)}
+											<ExtensionWidgets widgets={state.extensionWidgets} placement="belowEditor" className="mt-1" />
+											{Object.keys(state.extensionStatuses).length > 0 && (
+												<div className="mx-auto mt-0.5 flex w-full flex-wrap justify-center gap-x-3 px-4" style={{ fontSize: 12, color: "var(--dsw-label-caption)" }} title={t.extensionStatus}>
+													{Object.entries(state.extensionStatuses).map(([k, v]) => <span key={k}>{v}</span>)}
+												</div>
+											)}
+											</div>
+									</div>
+									</div>
+									)
+							}
+						</>
+					)}
+				</div>
+				{activeView === "chat" && boardPlacement === "floating" && (
+					<BoardFloatingRail {...boardPanelBaseProps} open={floatingBoardOpen} />
 				)}
 			</div>
 
 			{/* 同一个抽屉在宽屏占列、窄屏覆盖；改变屏宽不会卸载其中的表单。 */}
-			{rightColumnVisible ? rightColumn : <div className={shellStyles.rightPlaceholder} aria-hidden="true" />}
+			{showRightColumn ? rightColumn : <div className={shellStyles.rightPlaceholder} aria-hidden="true" />}
 
-			{/* 拖拽手柄：对齐两张卡片之间的 10px 缝隙 */}
-			{!sidebarCollapsed && (
+			{/* 手柄跨在区域交界线上，不单独留槽。 */}
+			{!maximized && !sidebarCollapsed && (
 				<div
 					className={`${shellStyles.desktopResizeHandle} fixed w-2 cursor-col-resize`}
-					style={{ left: sidebarWidth + 1, top: 10, height: "calc(100% - 20px)", zIndex: 40 }}
+					style={{ left: sidebarWidth - 4, top: 44, bottom: 4, zIndex: 40 }}
 					onPointerDown={onDrag("sidebar")}
 				/>
 			)}
-			{rightColumnVisible && (
+			{!maximized && rightColumnVisible && (
 				<div
 					className={`${shellStyles.desktopResizeHandle} fixed w-2 cursor-col-resize`}
 					style={{ left: `calc(100vw - ${rightWidth}px - 4px)`, top: 10, height: "calc(100% - 20px)", zIndex: 40 }}
@@ -1810,8 +1894,10 @@ export function AppShell() {
 				/>
 			)}
 			{/* 窄屏最右一列:贴右边滑出(轨迹详情与抽屉共用,遮罩关闭回到对话) */}
-			{rightColumnVisible && (
-				<button className={`${shellStyles.mobileBackdrop} fixed inset-0 z-[85]`} style={{ background: "var(--dsw-mask)" }} onClick={() => (selected ? setSelected(null) : toggleDrawer(false))} aria-label={t.close} />
+			{!maximized && showRightColumn && (
+				<button className={`${shellStyles.mobileBackdrop} fixed inset-0 z-[85]`} data-open={rightColumnVisible}
+					inert={!rightColumnVisible || undefined} aria-hidden={!rightColumnVisible || undefined}
+					style={{ background: "var(--dsw-mask)" }} onClick={() => (selected ? setSelected(null) : toggleDrawer(false))} aria-label={t.close} />
 			)}
 			{viewer.state.open && (!currentPath || Boolean(viewerCwd)) && (
 				<FileViewer
@@ -1857,6 +1943,7 @@ export function AppShell() {
 			)}
 			<button
 				className={`${shellStyles.mobileMenu} pi-mobile-menu icon-btn fixed z-[70]`}
+				inert={maximized || undefined}
 				style={{
 					width: 30,
 					height: 30,
@@ -1890,11 +1977,6 @@ function b64url(path: string): string {
 	let bin = "";
 	for (const b of bytes) bin += String.fromCharCode(b);
 	return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function basename(p: string): string {
-	const norm = p.replace(/\\/g, "/");
-	return norm.split("/").filter(Boolean).pop() ?? norm;
 }
 
 function Hero({
@@ -1964,255 +2046,13 @@ function Hero({
 	gitRefreshKey?: number;
 	onBranchChanged?: () => void;
 }) {
-	const { t } = useI18n();
-	const [wsMenu, setWsMenu] = useState(false);
-	const [wsQuery, setWsQuery] = useState("");
-	const [wsMenuMaxHeight, setWsMenuMaxHeight] = useState(340);
-	const heroRef = useRef<HTMLDivElement>(null);
-	const menuRef = useRef<HTMLDivElement>(null);
-	const triggerRef = useRef<HTMLButtonElement>(null);
-	const wsListRef = useRef<HTMLDivElement>(null);
-	const wsSearchRef = useRef<HTMLInputElement>(null);
-
-	// 向上展开的菜单不能只按视口高度限高：芯片上方才是实际可用空间。
-	// 附件会改变芯片的位置，因此同时观察 Hero 和输入卡容器的尺寸。
-	useLayoutEffect(() => {
-		if (!wsMenu) return;
-		const measure = () => {
-			const trigger = triggerRef.current;
-			const hero = heroRef.current;
-			if (!trigger || !hero) return;
-			const top = Math.max(hero.getBoundingClientRect().top, window.visualViewport?.offsetTop ?? 0);
-			setWsMenuMaxHeight(Math.max(0, Math.min(340, trigger.getBoundingClientRect().top - top - 6 - 8)));
-		};
-		measure();
-		const observer = new ResizeObserver(measure);
-		if (heroRef.current) observer.observe(heroRef.current);
-		if (menuRef.current?.parentElement) observer.observe(menuRef.current.parentElement);
-		window.addEventListener("resize", measure);
-		window.visualViewport?.addEventListener("resize", measure);
-		window.visualViewport?.addEventListener("scroll", measure);
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", measure);
-			window.visualViewport?.removeEventListener("resize", measure);
-			window.visualViewport?.removeEventListener("scroll", measure);
-		};
-	}, [wsMenu]);
-
-	useLayoutEffect(() => {
-		if (!wsMenu) return;
-		const list = wsListRef.current;
-		const selected = list?.querySelector<HTMLButtonElement>('[aria-current="true"]');
-		// 只滚动列表，不能用 scrollIntoView 连带移动整页或输入卡。
-		if (list && selected && list.clientHeight > 0) {
-			list.scrollTop = Math.max(0, selected.offsetTop - (list.clientHeight - selected.offsetHeight) / 2);
-		}
-	}, [wsMenu, wsMenuMaxHeight, cwd, knownCwds.length]);
-
-	useEffect(() => {
-		if (!wsMenu) {
-			setWsQuery("");
-			return;
-		}
-		const h = (e: MouseEvent) => {
-			if (!menuRef.current?.contains(e.target as Node)) {
-				setWsMenu(false);
-			}
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				setWsMenu(false);
-				triggerRef.current?.focus();
-			}
-		};
-		document.addEventListener("mousedown", h);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("mousedown", h);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [wsMenu]);
-
 	const noFolderActive = isNoWorkspaceSentinel(cwd);
-	const isMissingCwd = useCallback(
-		(target: string) => Boolean(target) && missingWorkspaces.some((m) => samePath(m, target)),
-		[missingWorkspaces],
-	);
-	const currentLabel = noFolderActive
-		? t.workWithoutFolder
-		: cwd
-			? (getWorkspaceName ? getWorkspaceName(cwd) : basename(cwd))
-			: t.startWith;
-
-	const filteredCwds = useMemo(() => {
-		const q = wsQuery.trim().toLowerCase();
-		if (!q) return knownCwds;
-		return knownCwds.filter((c) => {
-			const label = (getWorkspaceName ? getWorkspaceName(c) : basename(c)).toLowerCase();
-			return label.includes(q) || c.toLowerCase().includes(q);
-		});
-	}, [knownCwds, wsQuery, getWorkspaceName]);
-
-	const parentDirName = (p: string): string => {
-		const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
-		return parts.length >= 2 ? parts[parts.length - 2]! : "";
-	};
-	const duplicateNames = useMemo(() => {
-		const counts = new Map<string, number>();
-		for (const c of knownCwds) {
-			const label = getWorkspaceName ? getWorkspaceName(c) : basename(c);
-			counts.set(label, (counts.get(label) ?? 0) + 1);
-		}
-		return counts;
-	}, [knownCwds, getWorkspaceName]);
-
 	return (
-		<div ref={heroRef} className="flex min-h-0 flex-1 flex-col items-center justify-center px-6">
-			{/* 品牌行：仅 π 标 */}
-			<div className="mb-5 flex items-center justify-center gap-3">
+		<div data-hero className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 sm:px-6">
+			<div className="mb-5 flex items-center justify-center">
 				<PiMark size={40} />
 			</div>
-
-			{/* 工作区芯片行 + 输入卡 同宽容器（芯片行与卡片左对齐） */}
-			<div className="w-full flex flex-col items-stretch mx-auto" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
-				<div ref={menuRef} className="mb-3 flex items-center gap-3" style={{ paddingLeft: 7 }}>
-					<div className="relative">
-						<button
-							ref={triggerRef}
-							className="hero-chip"
-							data-open={wsMenu}
-							data-workspace-missing={!noFolderActive && isMissingCwd(cwd) ? "true" : undefined}
-							aria-expanded={wsMenu}
-							title={!noFolderActive && isMissingCwd(cwd) ? `${cwd} · ${t.workspaceMissing}` : undefined}
-							style={!noFolderActive && isMissingCwd(cwd) ? { opacity: 0.48, color: "var(--dsw-label-caption)" } : undefined}
-							onClick={() => setWsMenu((v) => !v)}
-						>
-							{noFolderActive
-								? <IconCloseOutline14 className="hero-chip-icon" size={14} />
-								: <IconFolderClose16 className="hero-chip-icon" size={16} />}
-							<span className="max-w-[220px] truncate" suppressHydrationWarning>{currentLabel}</span>
-							<span className="chevron">
-								<IconChevronDown14 size={14} />
-							</span>
-						</button>
-						{wsMenu && (
-							<div
-								data-testid="workspace-menu"
-								className="popover absolute bottom-full left-0 z-[75] mb-1.5 flex w-64 max-w-[calc(100vw-48px)] flex-col"
-								style={{ maxHeight: wsMenuMaxHeight, borderRadius: 16, padding: "6px 0" }}
-							>
-								{/* 顶部搜索框 */}
-								<div className="shrink-0 px-3 pb-2 pt-1" style={{ borderBottom: "0.5px solid var(--dsw-border-l1)" }}>
-									<div className="flex items-center gap-2">
-										<IconSearchOutline16 size={14} style={{ flex: "none", color: "var(--dsw-label-caption)" }} />
-										<input
-											ref={wsSearchRef}
-											type="text"
-											value={wsQuery}
-											onChange={(e) => setWsQuery(e.target.value)}
-											placeholder={t.searchWorkspaces}
-											aria-label={t.searchWorkspaces}
-											className="min-w-0 flex-1 bg-transparent outline-none"
-											style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}
-										/>
-									</div>
-								</div>
-								{/* 滚动放在内层，避免 .popover 的 overflow:hidden 覆盖滚动样式。 */}
-								<div ref={wsListRef} data-testid="workspace-menu-list" className="relative min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-1.5 py-1">
-									{filteredCwds.map((c) => {
-										const itemLabel = getWorkspaceName ? getWorkspaceName(c) : basename(c);
-										const active = Boolean(cwd) && !noFolderActive && samePath(cwd, c);
-										const missing = isMissingCwd(c);
-										const parentHint = (duplicateNames.get(itemLabel) ?? 0) > 1 ? parentDirName(c) : "";
-										return (
-											<button
-												key={c}
-												type="button"
-												disabled={missing}
-												title={missing ? `${c} · ${t.workspaceMissing}` : c}
-												data-workspace-missing={missing ? "true" : undefined}
-												aria-current={active ? "true" : undefined}
-												className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed"
-												style={{
-													fontSize: "var(--dsh-ui-font-sm)",
-													background: active ? "var(--dsw-active)" : "transparent",
-													color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-primary)",
-													opacity: missing ? 0.45 : undefined,
-												}}
-												onMouseEnter={(e) => {
-													if (!active && !missing) e.currentTarget.style.background = "var(--dsw-hover)";
-												}}
-												onMouseLeave={(e) => {
-													if (!active && !missing) e.currentTarget.style.background = "transparent";
-												}}
-												onClick={() => {
-													if (missing) return;
-													setCwd(c);
-													setWsMenu(false);
-												}}
-											>
-												<IconFolderClose16 size={14} style={{ flex: "none", color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-tertiary)" }} />
-												<span className="min-w-0 flex-1 truncate">
-													{itemLabel}
-													{parentHint && (
-														<span className="ml-1.5" style={{ color: "var(--dsw-label-caption)", fontWeight: 400 }}>
-															{parentHint}
-														</span>
-													)}
-												</span>
-												{active && <IconCheckOutline14 size={13} style={{ flex: "none", color: missing ? "var(--dsw-label-caption)" : "var(--dsw-label-primary)" }} />}
-											</button>
-										);
-									})}
-								</div>
-								<div className="shrink-0 px-1.5 pt-1" style={{ borderTop: "0.5px solid var(--dsw-border-l1)" }}>
-									<button
-										type="button"
-										className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
-										style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-primary)" }}
-										onMouseEnter={(e) => { e.currentTarget.style.background = "var(--dsw-hover)"; }}
-										onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-										onClick={() => {
-											setWsMenu(false);
-											onOpenCreateWorkspace();
-										}}
-									>
-										<IconPlusOutline16 size={14} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
-										<span className="min-w-0 flex-1 truncate">{t.addWorkspace}</span>
-									</button>
-									<button
-										type="button"
-										data-testid="workspace-none-option"
-										aria-current={noFolderActive ? "true" : undefined}
-										className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors"
-										style={{
-											fontSize: "var(--dsh-ui-font-sm)",
-											background: noFolderActive ? "var(--dsw-active)" : "transparent",
-											color: "var(--dsw-label-primary)",
-										}}
-										onMouseEnter={(e) => {
-											if (!noFolderActive) e.currentTarget.style.background = "var(--dsw-hover)";
-										}}
-										onMouseLeave={(e) => {
-											if (!noFolderActive) e.currentTarget.style.background = "transparent";
-										}}
-										onClick={() => {
-											setCwd(NO_WORKSPACE_CWD);
-											setWsMenu(false);
-										}}
-									>
-										<IconCloseOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-tertiary)" }} />
-										<span className="min-w-0 flex-1 truncate">{t.workWithoutFolder}</span>
-										{noFolderActive && <IconCheckOutline14 size={13} style={{ flex: "none", color: "var(--dsw-label-primary)" }} />}
-									</button>
-								</div>
-							</div>
-						)}
-					</div>
-				</div>
-
-				{/* 输入卡 */}
+			<div data-hero-composer className="mx-auto flex w-full flex-col" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
 				<DraftChatInput
 					{...{ stats: null, onOpenWorkspaceFile }}
 					draftStore={draftStore}
@@ -2226,9 +2066,17 @@ function Hero({
 					pendingSend={pendingSend}
 					onSendPendingChange={onSendPendingChange}
 					onPreviewFile={onPreviewFile}
-					// Hero 的附件占位，避免 @ 引用和图片盖住上方工作区选择器
-					attachmentLayout="flow"
-					// 新会话也能 @ 引用：候选来自上面选中的工作区（无文件夹模式不列目录）
+					projectPicker={
+						<ProjectPicker
+							cwd={cwd}
+							knownCwds={knownCwds}
+							missingWorkspaces={missingWorkspaces}
+							getWorkspaceName={getWorkspaceName}
+							setCwd={setCwd}
+							onOpenCreateWorkspace={onOpenCreateWorkspace}
+						/>
+					}
+					// @ 引用来自托盘选中的工作区，无项目时不列目录。
 					cwd={noFolderActive ? "" : cwd}
 					commands={commands}
 					onCommand={onCommand}

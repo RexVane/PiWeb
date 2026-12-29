@@ -34,6 +34,13 @@ export interface TerminalInfo {
 	windowsPty?: TerminalWindowsPty;
 }
 
+/** 同名终端在终端条和右栏总览中始终使用相同的序号。 */
+export function terminalTabLabel(terminals: readonly TerminalInfo[], index: number, fallback: string): string {
+	const title = terminals[index]!.title.trim() || fallback;
+	const repeated = terminals.some((term, i) => i !== index && (term.title.trim() || fallback) === title);
+	return repeated ? `${title} · ${index + 1}` : title;
+}
+
 export interface TerminalEnvironment {
 	cwd: string;
 	maxCols: number;

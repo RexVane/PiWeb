@@ -102,6 +102,7 @@ describe("web search & fetch steps in ChatWindow", () => {
 		};
 		const { container } = render(<ChatWindow messages={[userMsg("u1", "查代码"), call]} tools={tools} isStreaming />);
 
+		fireEvent.click(screen.getByRole("button", { name: "使用了 2 个工具" }));
 		expect(container.querySelector('.pw-step[data-kind="web_search"]')).toBeNull();
 		expect(container.querySelector('.pw-step[data-kind="search"]')?.textContent).toContain("已搜索");
 		expect(screen.queryByRole("button", { name: /个来源/ })).toBeNull();
@@ -143,19 +144,20 @@ describe("web search & fetch steps in ChatWindow", () => {
 			<ChatWindow messages={[userMsg("u1", "搜搜 piweb"), calls, finalMsg("a2", "帮你搜到了三个结果。")]} tools={tools} isStreaming={false} />,
 		);
 
-		// 回合已折叠时，顶部栏依然可见联网标志与去重总数「3 个来源」，点击即可打开外链
-		expect(container.querySelector(".pw-turn")?.getAttribute("data-collapsed")).toBe("true");
+		// 分组折叠时，组头依然可见联网标志与去重总数「3 个来源」，点击即可打开外链
+		expect(container.querySelector(".pw-summary")?.getAttribute("aria-expanded")).toBe("false");
 		const collapsedTrigger = screen.getByRole("button", { name: /3 个来源/ });
 		fireEvent.click(collapsedTrigger);
 		expect(screen.getByRole("link", { name: /Repo One/ }).getAttribute("href")).toBe("https://github.com/a/piweb");
 		expect(screen.getByRole("link", { name: /Brave Blog/ }).getAttribute("href")).toBe("https://brave.com/piweb");
 
-		// 点开过程详情直接是各行（整轮只有一组，回合标题就是组头，不再套第二层汇总）：两次搜索各占一行
-		fireEvent.click(screen.getByRole("button", { name: "已查阅 2 项" }));
-		expect(container.querySelectorAll(".pw-summary")).toHaveLength(0);
+		// 组头与去重来源保持独立，展开直接看到两次搜索。
+		fireEvent.click(screen.getByRole("button", { name: "已搜索网络" }));
+		expect(container.querySelectorAll(".pw-summary")).toHaveLength(1);
+		expect(container.querySelectorAll('.pw-phase-body [data-kind="web_search"]')).toHaveLength(2);
 		expect(container.textContent).toContain("“piweb”");
 		expect(container.textContent).toContain("“pi-web agent”");
-		// 去重后的「3 个来源」挂在回合标题旁，展开后依然可用
+		// 去重后的「3 个来源」挂在组头旁，展开后依然可用
 		expect(screen.getByRole("button", { name: /3 个来源/ })).toBeTruthy();
 	});
 

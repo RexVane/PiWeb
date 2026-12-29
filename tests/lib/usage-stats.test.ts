@@ -10,7 +10,6 @@ import {
 	clearUsageScanCache,
 	extractUsageRecord,
 	getUsageReport,
-	getUsageStats,
 	parseRecordTimestamp,
 	scanSessionFile,
 	scanUsageRecords,
@@ -53,7 +52,7 @@ function assistantLine(spec: AssistantSpec): string {
 	return JSON.stringify(entry);
 }
 
-function writeFixtures(agentDir: string, sessionsDir: string): void {
+function writeFixtures(sessionsDir: string): void {
 	const projectA = path.join(sessionsDir, "project-a");
 	const projectB = path.join(sessionsDir, "project-b");
 	fs.mkdirSync(projectA, { recursive: true });
@@ -264,12 +263,13 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		const made = makeAgentDir();
 		dir = made.agentDir;
 		sessionsDir = made.sessionsDir;
-		writeFixtures(dir, sessionsDir);
+		writeFixtures(sessionsDir);
 	});
 
 	it("range=1（今天）：totals、小时桶、上期（昨天同一时刻）、breakdown 与 stats", async () => {
 		const { payload, records } = await getUsageReport({ range: "1", now: NOW, agentDir: dir });
 		expect(payload.range).toBe("1");
+		expect(payload.granularity).toBe("hour");
 		expect(payload.generatedAt).toBe(NOW);
 		expect(payload.filesScanned).toBe(2);
 		expect(payload.messageCount).toBe(4);
@@ -292,11 +292,17 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(payload.heroTodayTokens).toBe(10602);
 		expect(payload.last30DaysTokens).toBe(28302);
 		expect(payload.last30DaysCost).toBeCloseTo(0.0996, 10);
+		expect(payload.last30DaysUnpricedTokens).toBe(2618);
 		expect(payload.averageLinePerBucket).toBeCloseTo(28302 / 720, 10);
 
 		expect(payload.buckets).toHaveLength(17);
 		expect(payload.buckets[9]).toMatchObject({ key: `${localDateKey(NOW)}-09`, label: "9时", tokens: 7984, requests: 2, cacheRead: 1152, input: 5669, output: 963 });
 		expect(payload.buckets[9]!.cost).toBeCloseTo(0.0176, 10);
+		expect(payload.buckets[9]!.modelTokens).toEqual([6284, 1700]);
+		expect(payload.buckets[10]).toMatchObject({ unpricedTokens: 2600, modelTokens: [0, 2600] });
+		for (const [index, model] of payload.breakdownByModel.entries()) {
+			expect(payload.buckets.reduce((sum, bucket) => sum + (bucket.modelTokens?.[index] ?? 0), 0)).toBe(model.tokens);
+		}
 		expect(payload.buckets[10]).toMatchObject({ tokens: 2600, requests: 1, cacheRead: 500, input: 2000, output: 100 });
 		expect(payload.buckets[11]).toMatchObject({ tokens: 18, requests: 1 });
 		expect(payload.buckets[8]).toMatchObject({ tokens: 0, requests: 0 });
@@ -314,7 +320,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(payload.breakdownByModel[0]!.share).toBeCloseTo(6302 / 10602, 10);
 		expect(payload.breakdownByModel[0]!.cost).toBeCloseTo(0.0126, 10);
 		expect(payload.breakdownByProject).toEqual([
-			{ key: "D:\\workspace\\demo-app", label: "demo-app", tokens: 10602, requests: 4, cost: payload.breakdownByProject[0]!.cost, share: 1 },
+			{ key: "D:\\workspace\\demo-app", label: "demo-app", tokens: 10602, requests: 4, cost: payload.breakdownByProject[0]!.cost, unpricedTokens: 2618, share: 1 },
 		]);
 		expect(payload.breakdownByProject[0]!.cost).toBeCloseTo(0.0176, 10);
 		expect(payload.breakdownByType.map((row) => [row.key, row.label, row.tokens])).toEqual([
@@ -357,7 +363,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 	});
 
 	it("range=7：上期为再往前 7 天；range=30/90/365 与上期窗口", async () => {
-		const week = await getUsageStats({ range: "7", now: NOW, agentDir: dir });
+		const { payload: week } = await getUsageReport({ range: "7", now: NOW, agentDir: dir });
 		expect(week.buckets).toHaveLength(7);
 		expect(week.totals.tokens).toBe(12602); // 今天 10602 + 昨天 2000；10/10 落在上期
 		expect(week.totals.requests).toBe(6);
@@ -371,7 +377,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(week.stats.activeDays).toBe(2);
 		expect(week.stats.dailyAverageActiveTokens).toBe(Math.round(12602 / 2));
 
-		const month = await getUsageStats({ range: "30", now: NOW, agentDir: dir });
+		const { payload: month } = await getUsageReport({ range: "30", now: NOW, agentDir: dir });
 		expect(month.buckets).toHaveLength(30);
 		expect(month.totals).toMatchObject({ tokens: 28302, requests: 8, unpricedTokens: 2618 });
 		expect(month.totals.cost).toBeCloseTo(0.0996, 10);
@@ -395,13 +401,13 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(month.stats.mostActiveWeekdayShare).toBeCloseTo(15700 / 28302, 10);
 		expect(month.stats.topHoursShare).toBeCloseTo(15700 / 28302, 10);
 
-		const quarter = await getUsageStats({ range: "90", now: NOW, agentDir: dir });
+		const { payload: quarter } = await getUsageReport({ range: "90", now: NOW, agentDir: dir });
 		expect(quarter.buckets).toHaveLength(90);
 		expect(quarter.totals).toMatchObject({ tokens: 31302, requests: 9 });
 		expect(quarter.averageLinePerBucket).toBeCloseTo(28302 / 30, 10); // N 天范围始终按近 30 天日均
 		expect(quarter.previousTotals).toMatchObject({ tokens: 0, requests: 0 });
 
-		const year = await getUsageStats({ range: "365", now: NOW, agentDir: dir });
+		const { payload: year } = await getUsageReport({ range: "365", now: NOW, agentDir: dir });
 		expect(year.buckets).toHaveLength(365);
 		expect(year.totals).toMatchObject({ tokens: 31302, requests: 9 });
 		expect(year.previousTotals).toMatchObject({ tokens: 4000, requests: 1 }); // 上一年窗口里的 2025-01-01
@@ -409,7 +415,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 	});
 
 	it("range=all：最早记录起按月分桶，无上期，activityDaily 只覆盖近 366 天", async () => {
-		const all = await getUsageStats({ range: "all", now: NOW, agentDir: dir });
+		const { payload: all } = await getUsageReport({ range: "all", now: NOW, agentDir: dir });
 		expect(all.range).toBe("all");
 		expect(all.customFrom).toBeUndefined();
 		expect(all.buckets).toHaveLength(22);
@@ -458,8 +464,9 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 	});
 
 	it("自定义日期 >92 天用周桶（7 天一桶，label 为起始 M/D）", async () => {
-		const weekly = await getUsageStats({ range: "30", from: "2026-01-01", to: "2026-06-30", now: NOW, agentDir: dir });
+		const { payload: weekly } = await getUsageReport({ range: "30", from: "2026-01-01", to: "2026-06-30", now: NOW, agentDir: dir });
 		expect(weekly.range).toBe("all");
+		expect(weekly.granularity).toBe("week");
 		expect(weekly.isCustomRange).toBe(true);
 		expect(weekly.customFrom).toBe("2026-01-01");
 		expect(weekly.customTo).toBe("2026-06-30");
@@ -474,7 +481,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(weekly.averageLinePerBucket).toBe(0);
 		expect(weekly.buckets.every((bucket) => bucket.tokens === 0 && bucket.requests === 0)).toBe(true);
 		// 8 月至 10 月的记录都在窗口外
-		const withOctober = await getUsageStats({ range: "30", from: "2026-01-01", to: "2026-10-20", now: NOW, agentDir: dir });
+		const { payload: withOctober } = await getUsageReport({ range: "30", from: "2026-01-01", to: "2026-10-20", now: NOW, agentDir: dir });
 		expect(withOctober.buckets).toHaveLength(Math.ceil(293 / 7));
 		expect(withOctober.totals.tokens).toBe(31302); // 不含 2025-01-01 的 4000
 		expect(withOctober.totals.requests).toBe(9);
@@ -502,14 +509,14 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 	});
 
 	it("非法 from/to 与非法 range 归一化", async () => {
-		const invalidDates = await getUsageStats({ range: "7", from: "2026-02-30", to: "2026-03-05", now: NOW, agentDir: dir });
+		const { payload: invalidDates } = await getUsageReport({ range: "7", from: "2026-02-30", to: "2026-03-05", now: NOW, agentDir: dir });
 		expect(invalidDates.range).toBe("7");
 		expect(invalidDates.customFrom).toBeUndefined();
 		expect(invalidDates.buckets).toHaveLength(7);
-		const bogusRange = await getUsageStats({ range: "bogus", now: NOW, agentDir: dir });
+		const { payload: bogusRange } = await getUsageReport({ range: "bogus", now: NOW, agentDir: dir });
 		expect(bogusRange.range).toBe("30");
 		expect(bogusRange.buckets).toHaveLength(30);
-		const reversed = await getUsageStats({ range: "7", from: "2026-10-19", to: "2026-10-10", now: NOW, agentDir: dir });
+		const { payload: reversed } = await getUsageReport({ range: "7", from: "2026-10-19", to: "2026-10-10", now: NOW, agentDir: dir });
 		expect(reversed.range).toBe("7");
 		expect(reversed.buckets).toHaveLength(7);
 	});
@@ -528,7 +535,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 	});
 
 	it("按文件 (mtimeMs, size) 缓存：文件追加新记录后 force 能读到新数据", async () => {
-		const before = await getUsageStats({ range: "1", now: NOW, agentDir: dir });
+		const { payload: before } = await getUsageReport({ range: "1", now: NOW, agentDir: dir });
 		expect(before.heroTodayTokens).toBe(10602);
 		expect(before.messageCount).toBe(4);
 
@@ -541,7 +548,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		});
 		fs.appendFileSync(fileA, `${extra}\n`, "utf8");
 
-		const after = await getUsageStats({ range: "1", now: NOW, agentDir: dir, force: true });
+		const { payload: after } = await getUsageReport({ range: "1", now: NOW, agentDir: dir, force: true });
 		expect(after.heroTodayTokens).toBe(11602);
 		expect(after.messageCount).toBe(5);
 		expect(after.totals.requests).toBe(5);
@@ -557,7 +564,7 @@ describe("getUsageReport 聚合（临时 PI 会话夹具）", () => {
 		expect(scan.filesScanned).toBe(2);
 		expect(scan.records).toHaveLength(10);
 		expect(scan.records[0]!.ts).toBe(new Date(2025, 0, 1, 10, 0).getTime());
-		const stats = await getUsageStats({ range: "30", now: NOW });
+		const { payload: stats } = await getUsageReport({ range: "30", now: NOW });
 		expect(stats.totals.tokens).toBe(28302);
 		expect(stats.heroTodayTokens).toBe(10602);
 	});
@@ -607,7 +614,7 @@ describe("会话目录遍历与流式扫描边界", () => {
 		];
 		fs.writeFileSync(path.join(folder, "old.jsonl"), `${lines.join("\n")}\n`, "utf8");
 		clearUsageScanCache();
-		const all = await getUsageStats({ range: "all", now: NOW, agentDir });
+		const { payload: all } = await getUsageReport({ range: "all", now: NOW, agentDir });
 		const expectedFrom = shiftLocalDays(localDayStart(NOW), -(MAX_USAGE_RANGE_DAYS - 1));
 		expect(all.stats.totalDaysWindow).toBe(MAX_USAGE_RANGE_DAYS);
 		expect(all.buckets.length).toBeGreaterThan(100);
@@ -625,7 +632,7 @@ describe("会话目录遍历与流式扫描边界", () => {
 
 	it("sessions 目录不存在时返回空数据且所有字段安全为 0", async () => {
 		const { agentDir } = makeAgentDir();
-		const empty = await getUsageStats({ range: "30", now: NOW, agentDir });
+		const { payload: empty } = await getUsageReport({ range: "30", now: NOW, agentDir });
 		expect(empty.filesScanned).toBe(0);
 		expect(empty.messageCount).toBe(0);
 		expect(empty.totals.tokens).toBe(0);
@@ -654,7 +661,7 @@ describe("会话目录遍历与流式扫描边界", () => {
 		const serialized = JSON.stringify(empty);
 		expect(serialized).not.toContain("NaN");
 		expect(serialized).not.toContain("Infinity");
-		const all = await getUsageStats({ range: "all", now: NOW, agentDir });
+		const { payload: all } = await getUsageReport({ range: "all", now: NOW, agentDir });
 		expect(all.buckets).toHaveLength(30);
 		expect(all.previousTotals).toBeNull();
 	});

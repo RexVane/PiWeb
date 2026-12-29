@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppShell } from "@/components/AppShell";
 import { getBoardStoreState } from "@/lib/board-store";
-import type { TrajEntry, WebMessage } from "@/lib/types";
+import type { TrajEntry } from "@/lib/types";
 
 const scenario = vi.hoisted(() => ({
 	drawerProps: null as Record<string, unknown> | null,
@@ -18,10 +18,6 @@ const scenario = vi.hoisted(() => ({
 }));
 const noop = () => {};
 const model = { id: "test-model", name: "Test", provider: "test", reasoning: false, contextWindow: 1000, thinkingLevels: ["off", "low"] };
-const messages = [
-	{ role: "user", id: "u1", content: [{ type: "text", text: "改一下" }], timestamp: 1 },
-	{ role: "assistant", id: "a1", content: [{ type: "toolCall", id: "t1", name: "edit", arguments: { path: "src/a.ts" } }], stopReason: "toolUse", timestamp: 2 },
-] as unknown as WebMessage[];
 const trajectory = [{ seq: 1, kind: "tool", ts: 2, title: "edit", toolName: "edit", toolCallId: "t1", detail: "edited" }] as unknown as TrajEntry[];
 
 vi.mock("@/lib/theme", () => ({ syncPebrelTheme: () => {} }));

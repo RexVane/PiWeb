@@ -1,0 +1,425 @@
+/* ============================================================
+   输入框托盘「输出速度」浮窗（SpeedPopover）
+   - 约 354px 宽 × ~420px 高的柔和圆角面板，紧贴小速度按钮向上弹出；
+   - 深浅主题与全站外观令牌（--dsw-*）自适应；
+   - 窄屏缩窄至 calc(100vw - 16px) 防止裁切；尊重 prefers-reduced-motion。
+   ============================================================ */
+
+.card {
+	--sp-blue: #2575f5;
+	--sp-blue-muted: rgba(37, 117, 245, 0.28);
+	--sp-amber: #d98a12;
+	--sp-avg-line: rgba(15, 23, 42, 0.32);
+
+	position: fixed;
+	z-index: 96;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 354px;
+	max-width: calc(100vw - 16px);
+	padding: 16px 18px;
+	border: 1px solid var(--dsw-border-l2);
+	border-radius: 18px;
+	background: var(--dsw-glass-popover, var(--dsw-layer-2));
+	backdrop-filter: blur(20px) saturate(1.18);
+	-webkit-backdrop-filter: blur(20px) saturate(1.18);
+	box-shadow:
+		inset 0 1px 0 var(--pw-specular-rim, rgba(255, 255, 255, 0.65)),
+		0 1px 2px rgba(0, 0, 0, 0.05),
+		0 18px 44px -10px rgba(0, 0, 0, 0.2),
+		0 6px 16px -8px rgba(0, 0, 0, 0.12);
+	color: var(--dsw-label-primary);
+	font-family: var(--font-ui);
+	font-size: 13px;
+	line-height: 1.4;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	user-select: none;
+}
+
+:global(html[data-ds-dark-theme]) .card,
+:global(body[data-ds-dark-theme]) .card {
+	--sp-blue: #5b9dff;
+	--sp-blue-muted: rgba(91, 157, 255, 0.38);
+	--sp-amber: #f2aa2b;
+	--sp-avg-line: rgba(255, 255, 255, 0.36);
+
+	background: color-mix(in srgb, var(--dsw-layer-2, #1e1f24) 94%, var(--dsw-glass-popover));
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.07),
+		0 1px 2px rgba(0, 0, 0, 0.4),
+		0 20px 48px -10px rgba(0, 0, 0, 0.64),
+		0 6px 18px -8px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .card,
+	:global(body:not([data-ds-light-theme])) .card {
+		--sp-blue: #5b9dff;
+		--sp-blue-muted: rgba(91, 157, 255, 0.38);
+		--sp-amber: #f2aa2b;
+		--sp-avg-line: rgba(255, 255, 255, 0.36);
+
+		background: color-mix(in srgb, var(--dsw-layer-2, #1e1f24) 94%, var(--dsw-glass-popover));
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.07),
+			0 1px 2px rgba(0, 0, 0, 0.4),
+			0 20px 48px -10px rgba(0, 0, 0, 0.64),
+			0 6px 18px -8px rgba(0, 0, 0, 0.45);
+	}
+}
+
+/* ---------- 顶部标题与 Info ---------- */
+
+.header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.title {
+	margin: 0;
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+	letter-spacing: -0.01em;
+}
+
+.infoBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	margin-right: -4px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--dsw-label-tertiary);
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+.infoBtn:hover,
+.infoBtn[aria-expanded="true"] {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.infoBtn:focus-visible,
+.barBtn:focus-visible {
+	outline: 2px solid var(--dsw-accent);
+	outline-offset: 1px;
+}
+
+.infoBox {
+	margin-bottom: 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--dsw-border-l1);
+	border-radius: 10px;
+	background: var(--dsw-hover);
+	color: var(--dsw-label-secondary);
+	font-size: 11.5px;
+	line-height: 1.5;
+	user-select: text;
+}
+
+/* ---------- 本轮大号数字与摘要 ---------- */
+
+.heroRow {
+	display: flex;
+	align-items: baseline;
+	gap: 5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.heroValue {
+	font-size: 32px;
+	font-weight: 700;
+	line-height: 1.05;
+	letter-spacing: -0.025em;
+	color: var(--dsw-label-primary);
+}
+
+.heroUnit {
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--dsw-label-tertiary);
+}
+
+.turnSubtitle {
+	margin-top: 5px;
+	font-size: 12px;
+	color: var(--dsw-label-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.reasonNote {
+	margin-top: 4px;
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--dsw-label-caption);
+}
+
+/* ---------- 迷你柱状图（最近 12 次请求） ---------- */
+
+.chartBlock {
+	margin-top: 10px;
+}
+
+.barDetailRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 18px;
+	margin-bottom: 6px;
+	font-size: 11px;
+	line-height: 1.3;
+	color: var(--dsw-label-caption);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.barDetailActive {
+	color: var(--dsw-label-secondary);
+	font-weight: 500;
+}
+
+.chartPlot {
+	position: relative;
+	height: 64px;
+	display: flex;
+	align-items: flex-end;
+	gap: 5px;
+	padding-top: 4px;
+}
+
+.avgLine {
+	position: absolute;
+	left: 0;
+	right: 0;
+	border-top: 1.5px dashed var(--sp-avg-line);
+	pointer-events: none;
+	z-index: 2;
+}
+
+.barBtn {
+	position: relative;
+	z-index: 1;
+	flex: 1 1 0;
+	max-width: 22px;
+	height: 100%;
+	display: flex;
+	align-items: flex-end;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	cursor: pointer;
+}
+
+.barFill {
+	display: block;
+	width: 100%;
+	min-height: 4px;
+	border-radius: 3.5px 3.5px 1.5px 1.5px;
+	background: var(--sp-blue-muted);
+	transition: height 160ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.barBtn[data-latest="true"] .barFill {
+	background: var(--sp-blue);
+}
+
+.barBtn:hover .barFill,
+.barBtn:focus-visible .barFill,
+.barBtn[data-active="true"] .barFill {
+	background: var(--sp-blue);
+	filter: brightness(1.08);
+}
+
+.barBtn[data-active="true"] {
+	box-shadow: inset 0 -2px 0 0 var(--dsw-label-primary);
+}
+
+.chartEmpty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 54px;
+	padding: 0 10px;
+	border-radius: 10px;
+	background: var(--dsw-hover);
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+	text-align: center;
+}
+
+.chartFooter {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 8px;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+}
+
+.chartLegend {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.legendDash {
+	display: inline-block;
+	width: 14px;
+	height: 0;
+	border-top: 1.5px dashed var(--sp-avg-line);
+}
+
+/* ---------- 分隔线 ---------- */
+
+.divider {
+	flex: none;
+	height: 1px;
+	margin: 13px 0;
+	background: var(--dsw-border-l1);
+}
+
+/* ---------- 最近一次请求 & 汇总行 ---------- */
+
+.rowBetween {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-variant-numeric: tabular-nums;
+}
+
+.sectionTitle {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+	white-space: nowrap;
+}
+
+.rowLabel {
+	font-size: 12.5px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+}
+
+.rowValue {
+	font-size: 12.5px;
+	color: var(--dsw-label-tertiary);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.rowValueStrong {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.splitBar {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	height: 6px;
+	margin: 10px 0 8px;
+	border-radius: 999px;
+	background: var(--dsw-hover);
+	overflow: hidden;
+}
+
+.segWait {
+	height: 100%;
+	border-radius: 999px 0 0 999px;
+	background: var(--sp-amber);
+	transition: width 180ms ease;
+}
+
+.segDecode {
+	height: 100%;
+	border-radius: 0 999px 999px 0;
+	background: var(--sp-blue);
+	transition: width 180ms ease;
+}
+
+.splitBar[data-single="wait"] .segWait,
+.splitBar[data-single="decode"] .segDecode {
+	border-radius: 999px;
+}
+
+.splitLabels {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--dsw-label-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.splitItem {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.dotWait,
+.dotDecode {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+}
+
+.dotWait {
+	background: var(--sp-amber);
+}
+
+.dotDecode {
+	background: var(--sp-blue);
+}
+
+.decodeRow {
+	margin-top: 8px;
+}
+
+.sessionRows {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.subMuted {
+	margin-top: 4px;
+	font-size: 11.5px;
+	color: var(--dsw-label-caption);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.card,
+	.barFill,
+	.segWait,
+	.segDecode,
+	.infoBtn {
+		animation: none !important;
+		transition: none !important;
+	}
+}

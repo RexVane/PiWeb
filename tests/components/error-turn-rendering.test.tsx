@@ -117,7 +117,7 @@ describe("error turn visibility for OAuth / provider failures", () => {
 			},
 		];
 
-		const { container } = render(
+		render(
 			<ChatWindow
 				messages={messages}
 				tools={{ t1: { name: "read", args: { path: "README.md" }, state: "done", result: "ok" } }}
@@ -126,25 +126,18 @@ describe("error turn visibility for OAuth / provider failures", () => {
 			/>,
 		);
 
-		const toggle = container.querySelector(".pw-turn-toggle")!;
-		expect(toggle.getAttribute("aria-expanded")).toBe("false");
-		const collapsedBody = container.querySelector(".pw-turn-body")!;
-		expect(collapsedBody.getAttribute("data-collapsed")).toBe("true");
-		// Prior steps remain collapsed inside pw-turn-body, while the error message is outside and visible.
-		expect(collapsedBody.textContent).not.toContain(oauthError);
+		const read = screen.getByRole("button", { name: /README\.md/ });
+		const context = screen.getByRole("button", { name: /AGENTS\.md/ });
+		expect(read.getAttribute("aria-expanded")).toBe("false");
+		expect(context.getAttribute("aria-expanded")).toBe("false");
 		const errorText = screen.getByText((text) => text.includes(oauthError));
-		expect(errorText.closest(".pw-turn-body")).toBeNull();
+		expect(errorText.closest(".pw-run")).toBeNull();
 		expect(errorText.closest('[aria-hidden="true"]')).toBeNull();
-
-		// The header is still the turn's activity stats, but a failed turn keeps its red status dot instead of a neutral icon.
-		expect(toggle.textContent).toBe("已查阅 1 项");
-		expect(toggle.querySelector(".pw-turn-dot")?.getAttribute("data-tone")).toBe("fail");
-
-		// Expanding the toggle still reveals the prior read/context steps without duplicating the terminal error.
-		fireEvent.click(toggle);
-		expect(collapsedBody.getAttribute("data-collapsed")).toBeNull();
-		expect(collapsedBody.textContent).toContain("AGENTS.md");
-		expect(collapsedBody.textContent).toContain("README.md");
+		expect(errorText.closest('[data-kind="error"]')).toBeTruthy();
+		fireEvent.click(read);
+		fireEvent.click(context);
+		expect(screen.getByText("rules")).toBeTruthy();
+		expect(screen.getByText("ok")).toBeTruthy();
 		expect(screen.getAllByText((text) => text.includes(oauthError))).toHaveLength(1);
 	});
 

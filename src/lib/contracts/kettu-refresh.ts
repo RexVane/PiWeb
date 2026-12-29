@@ -5,7 +5,7 @@ import type { ProviderUsage } from "@/lib/provider-usage";
 export const BOARD_SECTION_IDS = ["git", "agents", "terminals", "status", "artifacts"] as const;
 export type BoardSectionId = (typeof BOARD_SECTION_IDS)[number];
 export type BoardPlacement = "side" | "floating";
-export type DrawerSectionLike = "home" | "project" | "board" | "import" | "terminal" | "git";
+export type DrawerSectionLike = "home" | "project" | "board" | "import" | "terminal" | "git" | "artifacts";
 
 export type ContextMeterSourceLike = {
 	messages?: Array<{ role: string; content: unknown; timestamp?: number; usage?: TrajTokens } | Record<string, unknown>>;
@@ -88,8 +88,14 @@ export interface BoardPanelProps {
 	onOpenTerminal?: (terminalId?: string) => void;
 	onOpenDrawerSection?: (section: "project" | "import" | "terminal") => void;
 	onFocusAttention?: () => void;
-	onOpenGitPane?: () => void;
+	onOpenGitPane?: (tab?: "changes" | "history" | "pr") => void;
 }
+
+/** 由 AppShell 提供的看板上下文数据（避免多层 props 穿透 DrawerPanel） */
+export type BoardExtraContextData = Pick<
+	BoardPanelProps,
+	"messages" | "tools" | "contextUsage" | "contextModel" | "contextSource" | "attentionDialogs" | "gitRefreshKey"
+>;
 
 export interface BoardStoreState {
 	boardPlacement: BoardPlacement;
@@ -155,6 +161,10 @@ export interface UsageBucket {
 	requests: number;
 	cost: number;
 	cacheRead: number;
+	cacheWrite?: number;
+	unpricedTokens?: number;
+	/** Token 数按当前区间 breakdownByModel 的前几项对齐，剩余量由总数求得。 */
+	modelTokens?: number[];
 	input: number;
 	output: number;
 }
@@ -166,6 +176,7 @@ export interface UsageBreakdownRow {
 	tokens: number;
 	requests: number;
 	cost: number;
+	unpricedTokens?: number;
 	share: number;
 }
 
@@ -192,11 +203,13 @@ export interface UsageViewProps {
 export interface UsageStatsPayload {
 	generatedAt: number;
 	range: UsageRangeKey;
+	granularity?: "hour" | "day" | "week" | "month";
 	customFrom?: string;
 	customTo?: string;
 	heroTodayTokens: number;
 	last30DaysTokens: number;
 	last30DaysCost: number;
+	last30DaysUnpricedTokens?: number;
 	totals: UsageTotals;
 	previousTotals: UsageTotals | null;
 	buckets: UsageBucket[];

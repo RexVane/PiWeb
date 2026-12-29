@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 侧栏项目行：无品牌字标 + 抽屉图标、项目计数、「无项目」虚线文件夹行、
+ * 侧栏项目行：PiWeb 品牌 + 抽屉图标、项目计数、「无项目」虚线文件夹行、
  * 行尾 chevron/…/＋、5 项 … 菜单、更换文件夹 / 归档项目弹窗，以及悬浮信息卡。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,19 +91,26 @@ afterEach(() => {
 });
 
 describe("sidebar shell header and project grouping", () => {
-	it("removes the Piweb wordmark and uses the split-sidebar drawer icon as the collapse toggle", () => {
+	it("shows only the Piweb wordmark in the expanded header with a separate sidebar toggle", () => {
 		const { onToggleCollapse } = renderSidebar();
-		expect(screen.queryByText(/piweb/i)).toBeNull();
 		const toggle = screen.getByTestId("sidebar-collapse-toggle");
+		const brand = screen.getByTestId("sidebar-brand");
 		expect(toggle.querySelector("path")?.getAttribute("d")).toBe("M5.8 3.1v9.8");
+		expect(toggle.compareDocumentPosition(brand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(brand.parentElement).toBe(toggle.parentElement);
+		expect(brand.querySelector("svg")).toBeNull();
+		expect(brand.textContent).toBe("Piweb");
+		expect(within(brand).queryAllByRole("button")).toHaveLength(0);
 		fireEvent.click(toggle);
 		expect(onToggleCollapse).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows the same drawer icon in the collapsed rail", () => {
+	it("shows only the drawer icon in the collapsed rail", () => {
 		const { onToggleCollapse } = renderSidebar({ collapsed: true });
 		const toggle = screen.getByTestId("sidebar-collapse-toggle");
 		expect(toggle.querySelector("path")?.getAttribute("d")).toBe("M5.8 3.1v9.8");
+		expect(screen.queryByTestId("sidebar-brand")).toBeNull();
+		expect(screen.queryByText(/piweb/i)).toBeNull();
 		fireEvent.click(toggle);
 		expect(onToggleCollapse).toHaveBeenCalledTimes(1);
 	});
@@ -306,6 +313,148 @@ describe("project row actions and menus", () => {
 		await waitFor(() => expect(onArchive).toHaveBeenCalledWith("/work/proj"));
 		await waitFor(() => expect(screen.queryByTestId("archive-project-dialog")).toBeNull());
 		expect(screen.getByTestId("sidebar-notice").textContent).toContain("已归档项目「proj」。");
+	});
+});
+
+describe("project session collapse transitions", () => {
+	it("keeps the project title and chevron controls synchronized with an accessible collapsible region", () => {
+		renderSidebar();
+		const title = screen.getByRole("button", { name: "proj" });
+		const chevron = screen.getByTestId("workspace-chevron");
+		const controlsId = title.getAttribute("aria-controls");
+		expect(controlsId).toBeTruthy();
+		expect(chevron.getAttribute("aria-controls")).toBe(controlsId);
+		const region = document.getElementById(controlsId!)!;
+		expect(region).toBeTruthy();
+		expect(title.getAttribute("aria-expanded")).toBe("false");
+		expect(chevron.getAttribute("aria-expanded")).toBe("false");
+		expect(region.getAttribute("data-open")).toBe("false");
+		expect(region.hasAttribute("inert")).toBe(true);
+		expect(region.getAttribute("aria-hidden")).toBe("true");
+		expect(screen.queryByText("hello")).toBeNull();
+
+		fireEvent.click(title);
+		expect(title.getAttribute("aria-expanded")).toBe("true");
+		expect(chevron.getAttribute("aria-expanded")).toBe("true");
+		expect(region.getAttribute("data-open")).toBe("true");
+		expect(region.hasAttribute("inert")).toBe(false);
+		expect(region.hasAttribute("aria-hidden")).toBe(false);
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		fireEvent.click(chevron);
+		expect(title.getAttribute("aria-expanded")).toBe("false");
+		expect(chevron.getAttribute("aria-expanded")).toBe("false");
+		expect(region.getAttribute("data-open")).toBe("false");
+		expect(region.hasAttribute("inert")).toBe(true);
+		expect(region.getAttribute("aria-hidden")).toBe("true");
+	});
+
+	it("reverses a closing project smoothly and unmounts its sessions after the transition", () => {
+		vi.useFakeTimers();
+		renderSidebar();
+		const title = screen.getByRole("button", { name: "proj" });
+		const chevron = screen.getByTestId("workspace-chevron");
+		const region = document.getElementById(title.getAttribute("aria-controls")!)!;
+
+		fireEvent.click(chevron);
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		fireEvent.click(chevron);
+		expect(region.getAttribute("data-open")).toBe("false");
+		expect(region.hasAttribute("inert")).toBe(true);
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		act(() => {
+			vi.advanceTimersByTime(100);
+		});
+		fireEvent.click(title);
+		expect(region.getAttribute("data-open")).toBe("true");
+		expect(chevron.getAttribute("aria-expanded")).toBe("true");
+		expect(region.hasAttribute("inert")).toBe(false);
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		fireEvent.click(title);
+		act(() => {
+			vi.advanceTimersByTime(80);
+		});
+		fireEvent.click(chevron);
+		act(() => {
+			vi.advanceTimersByTime(60);
+		});
+		fireEvent.click(title);
+		act(() => {
+			vi.advanceTimersByTime(60);
+		});
+		fireEvent.click(chevron);
+		expect(screen.getByText("hello")).toBeTruthy();
+		expect(region.getAttribute("data-open")).toBe("true");
+
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		expect(screen.getByText("hello")).toBeTruthy();
+
+		fireEvent.click(chevron);
+		act(() => {
+			vi.advanceTimersByTime(219);
+		});
+		expect(screen.getByText("hello")).toBeTruthy();
+		act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(screen.queryByText("hello")).toBeNull();
+		expect(region.getAttribute("data-open")).toBe("false");
+		expect(region.hasAttribute("inert")).toBe(true);
+	});
+
+	it("removes collapsed sessions immediately when reduced motion is requested", () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query.includes("prefers-reduced-motion"),
+			media: query,
+			onchange: null,
+			addListener: () => {},
+			removeListener: () => {},
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			dispatchEvent: () => false,
+		}));
+		renderSidebar();
+		const chevron = screen.getByTestId("workspace-chevron");
+		fireEvent.click(chevron);
+		expect(screen.getByText("hello")).toBeTruthy();
+		fireEvent.click(chevron);
+		expect(screen.queryByText("hello")).toBeNull();
+	});
+
+	it("restores persisted open groups without mounting collapsed long groups", () => {
+		const longSessions = Array.from({ length: 80 }, (_, index) => session({
+			path: `/sessions/big-${index}.jsonl`,
+			cwd: "/work/big",
+			firstMessage: `big ${index}`,
+		}));
+		localStorage.setItem("piweb.openWorkspaces", JSON.stringify(["/work/proj"]));
+		renderSidebar({
+			addedWorkspaces: ["/work/proj", "/work/big"],
+			sessions: [session(), ...longSessions],
+		});
+		const title = screen.getByRole("button", { name: "big" });
+		const region = document.getElementById(title.getAttribute("aria-controls")!)!;
+		expect(screen.getByText("hello")).toBeTruthy();
+		expect(title.getAttribute("aria-expanded")).toBe("false");
+		expect(region.hasAttribute("inert")).toBe(true);
+		expect(screen.queryByText("big 0")).toBeNull();
+		expect(screen.queryByText("big 79")).toBeNull();
+
+		fireEvent.click(title);
+		expect(region.getAttribute("data-open")).toBe("true");
+		expect(screen.getByText("big 0")).toBeTruthy();
+		expect(screen.getByText("big 79")).toBeTruthy();
+		expect(JSON.parse(localStorage.getItem("piweb.openWorkspaces")!)).toEqual(["/work/proj", "/work/big"]);
 	});
 });
 

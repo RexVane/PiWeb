@@ -74,13 +74,18 @@ export function WorkspaceHoverCard({
 	const [repo, setRepo] = useState<WorkspaceRepoInfo | null>(() => repoCache.get(cwd)?.value ?? null);
 
 	useLayoutEffect(() => {
-		const sidebarRight = document.getElementById("piweb-session-sidebar")?.getBoundingClientRect().right;
-		const left = (typeof sidebarRight === "number" && sidebarRight > 0 ? sidebarRight : anchor.right) + 8;
-		const height = cardRef.current?.offsetHeight ?? 0;
-		const viewportHeight = typeof window !== "undefined" ? window.innerHeight : anchor.top + height + 16;
-		const maxTop = Math.max(8, viewportHeight - height - 8);
-		const top = Math.max(8, Math.min(anchor.top, maxTop));
-		setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+		const card = cardRef.current;
+		if (!card) return;
+		const place = () => {
+			const sidebarRight = document.getElementById("piweb-session-sidebar")?.getBoundingClientRect().right;
+			const desiredLeft = (sidebarRight || anchor.right) + 8;
+			const left = Math.max(8, Math.min(desiredLeft, window.innerWidth - card.offsetWidth - 8));
+			const top = Math.max(8, Math.min(anchor.top, window.innerHeight - card.offsetHeight - 8));
+			setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+		};
+		place();
+		window.addEventListener("resize", place);
+		return () => window.removeEventListener("resize", place);
 	}, [anchor.right, anchor.top, repo]);
 
 	useEffect(() => {
@@ -125,6 +130,8 @@ export function WorkspaceHoverCard({
 			ref={cardRef}
 			data-testid="workspace-hover-card"
 			role="tooltip"
+			className="pw-popup-motion"
+			data-open="true"
 			onMouseEnter={onMouseEnter}
 			onMouseLeave={onMouseLeave}
 			style={{
@@ -132,10 +139,12 @@ export function WorkspaceHoverCard({
 				left: pos.left,
 				top: pos.top,
 				zIndex: 120,
-				width: 292,
-				maxWidth: "calc(100vw - 24px)",
-				padding: "12px 14px",
-				borderRadius: 14,
+				width: 262,
+				maxWidth: "calc(100vw - 16px)",
+				padding: "10px 12px",
+				borderRadius: 12,
+				lineHeight: 1.4,
+				transformOrigin: "left top",
 				background: "var(--dsw-glass-popover)",
 				backdropFilter: "blur(16px)",
 				WebkitBackdropFilter: "blur(16px)",
@@ -145,31 +154,21 @@ export function WorkspaceHoverCard({
 				pointerEvents: "auto",
 			}}
 		>
-			<div style={{ fontSize: 11, color: "var(--dsw-label-caption)", marginBottom: 8 }}>{t.workspaceHoverLocalHost}</div>
-			<div className="flex items-start gap-2">
-				<span style={{ display: "inline-flex", marginTop: 1, color: "var(--dsw-label-tertiary)", flex: "none" }}>
-					<IconFolderClose16 size={16} />
+			<div className="flex items-center gap-1.5">
+				<IconFolderClose16 size={15} style={{ flex: "none", color: "var(--dsw-label-secondary)" }} />
+				<strong className="min-w-0 flex-1 truncate" style={{ fontSize: 13.5, fontWeight: 600 }} title={name}>{name}</strong>
+				<span className="max-w-[47%] truncate" style={{ fontSize: 11, color: "var(--dsw-label-caption)" }} title={t.workspaceHoverLocalHost}>
+					{t.workspaceHoverLocalHost}
 				</span>
-				<div className="min-w-0 flex-1">
-					<div className="truncate" style={{ fontSize: 14, fontWeight: 600 }} title={name}>{name}</div>
-					<div
-						className="truncate"
-						style={{ fontSize: 12, color: "var(--dsw-label-caption)", fontFamily: "var(--font-mono)", marginTop: 2 }}
-						title={cwd}
-					>
-						{cwd}
-					</div>
-				</div>
 			</div>
-			<dl className="mt-3 flex flex-col gap-1.5" style={{ fontSize: 12.5 }}>
-				<div className="flex items-baseline gap-2">
-					<dt style={{ width: 52, flex: "none", color: "var(--dsw-label-caption)" }}>{t.workspaceHoverSessions}</dt>
-					<dd className="min-w-0 flex-1 truncate">{sessionLabel}</dd>
-				</div>
-				<div className="flex items-baseline gap-2">
-					<dt style={{ width: 52, flex: "none", color: "var(--dsw-label-caption)" }}>{t.workspaceHoverRepo}</dt>
-					<dd className="min-w-0 flex-1 truncate" title={repoLabel}>{repoLabel}</dd>
-				</div>
+			<div className="mt-0.5 truncate" style={{ fontSize: 11.5, color: "var(--dsw-label-tertiary)", fontFamily: "var(--font-mono)" }} title={cwd}>
+				{cwd}
+			</div>
+			<dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pt-1.5" style={{ fontSize: 12, borderTop: "1px solid var(--dsw-border-l1)" }}>
+				<dt style={{ color: "var(--dsw-label-caption)" }}>{t.workspaceHoverSessions}</dt>
+				<dd className="truncate" title={sessionLabel}>{sessionLabel}</dd>
+				<dt style={{ color: "var(--dsw-label-caption)" }}>{t.workspaceHoverRepo}</dt>
+				<dd className="truncate" title={repoLabel}>{repoLabel}</dd>
 			</dl>
 		</div>,
 		document.body,

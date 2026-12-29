@@ -1,4 +1,4 @@
-import { Document, isMap, isScalar, parseDocument } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 
 const FRONTMATTER_RE = /^(\uFEFF?---[^\S\r\n]*)(\r\n|\n|\r)([\s\S]*?)(\r\n|\n|\r)---[^\S\r\n]*(?:(\r\n|\n|\r)([\s\S]*))?$/;
 const EMPTY_FRONTMATTER_RE = /^(\uFEFF?---[^\S\r\n]*)(\r\n|\n|\r)---[^\S\r\n]*(?:(\r\n|\n|\r)([\s\S]*))?$/;
@@ -6,8 +6,6 @@ const INVALID_NAME_CHARS_RE = /[\s<>:"/\\|?*\u0000-\u001f\u007f]/;
 const RESERVED_WINDOWS_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
 export const MAX_PROMPT_TEMPLATE_NAME_LENGTH = 80;
-export const MAX_PROMPT_TEMPLATE_DESCRIPTION_LENGTH = 1000;
-export const MAX_PROMPT_TEMPLATE_ARGUMENT_HINT_LENGTH = 400;
 
 export type PromptTemplateNameError = "empty" | "too-long" | "invalid" | "reserved";
 
@@ -101,50 +99,6 @@ export function parsePromptTemplateMarkdown(source: string): ParsedPromptTemplat
 		hasFrontmatter: true,
 		frontmatterError: false,
 	};
-}
-
-function setOrDeleteYamlKey(doc: ReturnType<typeof parseDocument>, key: string, value: string): void {
-	const trimmed = value.trim();
-	if (trimmed) doc.set(key, trimmed);
-	else doc.delete(key);
-}
-
-/**
- * Serialize structured template fields back to standard Pi prompt-template Markdown.
- * When `baseSource` has valid frontmatter, preserves unrelated custom YAML keys and comments.
- */
-export function composePromptTemplateMarkdown(input: {
-	description: string;
-	argumentHint: string;
-	body: string;
-	baseSource?: string;
-}): string {
-	const description = input.description.trim();
-	const argumentHint = input.argumentHint.trim();
-	const body = input.body.replace(/\r\n/g, "\n");
-	const base = (input.baseSource ?? "").replace(/^\uFEFF/, "");
-
-	const baseMatch = FRONTMATTER_RE.exec(base);
-	if (baseMatch) {
-		const doc = parseDocument(baseMatch[3]);
-		if (doc.errors.length === 0 && (doc.contents === null || isMap(doc.contents))) {
-			if (isMap(doc.contents)) {
-				setOrDeleteYamlKey(doc, "description", description);
-				setOrDeleteYamlKey(doc, "argument-hint", argumentHint);
-				if (doc.contents.items.length === 0) return body;
-				const serialized = String(doc).trimEnd();
-				return `---\n${serialized}\n---\n${body}`;
-			}
-		}
-	}
-
-	if (!description && !argumentHint) return body;
-	const entries: Record<string, string> = {};
-	if (description) entries.description = description;
-	if (argumentHint) entries["argument-hint"] = argumentHint;
-	const doc = new Document(entries);
-	const serialized = String(doc).trimEnd();
-	return `---\n${serialized}\n---\n${body}`;
 }
 
 export function promptTemplateExportFilename(name: string): string {

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconAlertCircle14, IconCheckOutline14, IconRefreshOutline14, IconStopFill16, IconTerminalOutline14 } from "@/components/icons";
+import { IconAlertCircle14, IconCheckOutline14, IconCloseOutline14, IconRefreshOutline14, IconStopFill16, IconTerminalOutline14 } from "@/components/icons";
 import { useBoardT } from "@/i18n-board";
 import type { BoardPanelProps } from "@/lib/contracts/kettu-refresh";
 import {
@@ -14,6 +14,7 @@ import {
 import { formatElapsedDuration, type DurationFormatLabels } from "@/lib/session-island";
 import { closeTerminalTab, fetchTerminalSnapshot } from "@/lib/terminal-client";
 import type { TerminalInfo } from "@/lib/terminal-types";
+import { IconHistoryClock14 } from "./BoardIcons";
 import { BoardSection, type BoardSectionShellProps } from "./BoardSection";
 import { StatusRow } from "./StatusRow";
 import css from "./BoardPanel.module.css";
@@ -33,14 +34,13 @@ export interface TerminalsSectionProps {
 	now: number;
 	durationLabels: DurationFormatLabels;
 	onOpenTerminal?: BoardPanelProps["onOpenTerminal"];
+	onOpenDrawerSection?: BoardPanelProps["onOpenDrawerSection"];
 }
 
 /**
- * 终端分区：
- * - 主区活跃行：运行中 / 空闲 shell，副标题显示实时快照的最后一条非空输出（仅在分区展开且组件活跃时轮询）；
- * - 右侧常显「停止」药丸按钮：两击确认（armed 4 秒自动复位 → 二次点击调用 closeTerminalTab）；
- * - 底部「已结束 · N」抽屉：退出 / 失败的终端（失败优先、启动时间倒序，失败带红点）；
- * - 主区为空且只有已结束终端时走单层回退。
+ * 卡片 3 — 终端卡片（无活跃/错误项默认收起约 50px 高）：
+ * - 左「终端 ›」，右 小圆点 + 真实历史摘要；存在终端记录时显示「运行记录」按钮以展开查看已有记录；
+ * - 展开查看活跃终端实时输出、两击确认停止、单层或次级「已结束 · N」抽屉，点击具体条目才用 onOpenTerminal(id) 打开。
  */
 export const TerminalsSection = memo(function TerminalsSection({
 	shell,
@@ -55,6 +55,7 @@ export const TerminalsSection = memo(function TerminalsSection({
 	const [stopPhase, setStopPhase] = useState<{ id: string; state: "armed" | "failed" } | null>(null);
 	const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [outputLines, setOutputLines] = useState<Record<string, string>>({});
+	const [inlineHistoryOpen, setInlineHistoryOpen] = useState(false);
 	const aliveRef = useRef(true);
 
 	useEffect(() => {
@@ -66,14 +67,19 @@ export const TerminalsSection = memo(function TerminalsSection({
 
 	const { active: activeTerminals, folded: endedTerminals, singleLayer, hasMore, failedCount } = partition;
 
-	// 切换会话 / 工作区（scope 变化）时清空上一作用域的停止状态与输出缓存，避免串旧数据。
 	useEffect(() => {
 		setStopPhase(null);
 		setStoppingIds(new Set());
 		setOutputLines({});
+		setInlineHistoryOpen(false);
 	}, [scopeKey]);
 
-	// 自动复位触屏 / 超时确认态与失败提示态。
+	useEffect(() => {
+		if (!shell.open || activeTerminals.length === 0 || endedTerminals.length > 0) {
+			setInlineHistoryOpen(false);
+		}
+	}, [shell.open, activeTerminals.length, endedTerminals.length]);
+
 	useEffect(() => {
 		if (!stopPhase) return;
 		const delay = stopPhase.state === "armed" ? STOP_ARM_MS : STOP_FAILED_MS;
@@ -83,7 +89,6 @@ export const TerminalsSection = memo(function TerminalsSection({
 		return () => clearTimeout(timer);
 	}, [stopPhase]);
 
-	// 终端退出或移除后清理残留的确认 / 停止态。
 	useEffect(() => {
 		if (stopPhase && stopPhase.state === "armed" && !activeTerminals.some((item) => item.id === stopPhase.id)) {
 			setStopPhase(null);
@@ -142,7 +147,6 @@ export const TerminalsSection = memo(function TerminalsSection({
 		[executeStop, stopPhase],
 	);
 
-	// 仅在分区展开且活跃时轮询运行中终端的快照；分区收起或组件卸载时清除全部定时器。
 	const ongoingKey = useMemo(
 		() => activeTerminals.map((term) => `${term.id}:${hasActiveCommand(term) ? "a" : "i"}`).join("|"),
 		[activeTerminals],
@@ -182,11 +186,55 @@ export const TerminalsSection = memo(function TerminalsSection({
 		};
 	}, [sectionOpen, active, ongoingKey]);
 
+	const { open: shellOpen, drawerOpen: shellDrawerOpen, onToggleOpen, onToggleDrawer } = shell;
+	const hasRecords = activeTerminals.length > 0 || endedTerminals.length > 0;
+	const historyExpanded = hasMore
+		? shellOpen && shellDrawerOpen
+		: singleLayer
+			? shellOpen
+			: shellOpen && inlineHistoryOpen;
+
+	const toggleTerminalHistory = useCallback(() => {
+		if (!hasRecords) return;
+		if (hasMore) {
+			if (!shellOpen) {
+				onToggleOpen();
+				if (!shellDrawerOpen) onToggleDrawer();
+				return;
+			}
+			onToggleDrawer();
+			return;
+		}
+		if (singleLayer) {
+			onToggleOpen();
+			return;
+		}
+		if (!shellOpen) {
+			onToggleOpen();
+			return;
+		}
+		setInlineHistoryOpen((prev) => !prev);
+	}, [hasMore, hasRecords, onToggleDrawer, onToggleOpen, shellDrawerOpen, shellOpen, singleLayer]);
+
 	const rollup = buildTerminalsRollup(
 		{ activeCount: activeTerminals.length, endedCount: endedTerminals.length },
 		{ idle: t("rollupTerminalsIdle"), running: t("rollupRunning"), ended: t("rollupEnded") },
 	);
-	const rollupDot = activeTerminals.length > 0 ? "live" : failedCount > 0 ? "danger" : endedTerminals.length > 0 ? "green" : null;
+	const rollupDot = activeTerminals.length > 0 ? "live" : failedCount > 0 ? "danger" : endedTerminals.length > 0 ? "green" : "muted";
+
+	const historyButton = hasRecords ? (
+		<button
+			type="button"
+			className={css.headerIconBtn}
+			data-testid="board-term-history"
+			aria-expanded={historyExpanded}
+			title={t("terminalHistoryAction")}
+			aria-label={t("terminalHistoryAction")}
+			onClick={toggleTerminalHistory}
+		>
+			<IconHistoryClock14 size={13} aria-hidden="true" />
+		</button>
+	) : undefined;
 
 	const renderActiveRow = (term: TerminalInfo) => {
 		const activeCmd = hasActiveCommand(term);
@@ -296,6 +344,7 @@ export const TerminalsSection = memo(function TerminalsSection({
 			onToggleOpen={shell.onToggleOpen}
 			rollup={rollup}
 			rollupDot={rollupDot}
+			headerAction={historyButton}
 			remainingCount={hasMore ? endedTerminals.length : 0}
 			remainingHasFailure={failedCount > 0}
 			moreLabel={t("moreEnded")}
@@ -316,7 +365,32 @@ export const TerminalsSection = memo(function TerminalsSection({
 			toggleLabel={t("sectionToggle", { section: t("sectionTerminals") })}
 			hasFailedLabel={t("sectionHasFailed")}
 		>
-			{singleLayer ? endedTerminals.map(renderEndedRow) : activeTerminals.length > 0 ? activeTerminals.map(renderActiveRow) : emptyState}
+			{singleLayer ? (
+				endedTerminals.map(renderEndedRow)
+			) : activeTerminals.length > 0 ? (
+				<>
+					{activeTerminals.map(renderActiveRow)}
+					{endedTerminals.length === 0 && inlineHistoryOpen && (
+						<div className={css.moreBlock} data-testid="board-term-history-empty">
+							<div className={css.termHistoryNote}>
+								<span className={css.empty}>{t("terminalHistoryEmpty")}</span>
+								<button
+									type="button"
+									className={css.termHistoryClose}
+									data-testid="board-term-history-close"
+									title={t("terminalHistoryClose")}
+									aria-label={t("terminalHistoryClose")}
+									onClick={() => setInlineHistoryOpen(false)}
+								>
+									<IconCloseOutline14 size={11} aria-hidden="true" />
+								</button>
+							</div>
+						</div>
+					)}
+				</>
+			) : (
+				emptyState
+			)}
 		</BoardSection>
 	);
 });

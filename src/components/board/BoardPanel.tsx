@@ -1,17 +1,6 @@
 "use client";
 
-import {
-	useCallback,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-	type DragEvent,
-	type KeyboardEvent,
-	type ReactNode,
-} from "react";
-import { IconCloseOutline14, IconPanelRightOutline16, IconRefreshOutline14 } from "@/components/icons";
-import { IconFloatPanel16 } from "@/components/icons-kettu";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { useBoardT } from "@/i18n-board";
 import { useBoardStore } from "@/lib/board-store";
@@ -34,20 +23,22 @@ import {
 	isDefaultBoardOrder,
 	moveBoardSectionOrder,
 	partitionArtifacts,
-	partitionStatusItems,
 	partitionTerminals,
 	shouldAutoPeekDrawer,
-	type BoardGitInfoLike,
 	type FinishedToolSummary,
 } from "@/lib/kettu-board-client";
 import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
-import { deriveOverviewOutputs, type OverviewGitFile, type OverviewToolSnapshot, type OverviewOutputItem } from "@/lib/overview-data";
+import { deriveOverviewOutputs, type OverviewGitFile, type OverviewOutputItem, type OverviewToolSnapshot } from "@/lib/overview-data";
 import { extractRunningTools, type DurationFormatLabels, type RunningToolSummary } from "@/lib/session-island";
 import { refreshTerminalState, retainTerminalStream, terminalsForScope, useTerminalStore } from "@/lib/terminal-client";
 import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 import type { WebMessage } from "@/lib/types";
 import { AgentsSection } from "./AgentsSection";
 import { ArtifactsSection } from "./ArtifactsSection";
+import {
+	partitionCompactStatusItems,
+	type ExtendedGitInfo,
+} from "./board-helpers";
 import type { BoardSectionShellProps } from "./BoardSection";
 import { GitSection } from "./GitSection";
 import { ProjectCard } from "./ProjectCard";
@@ -68,14 +59,10 @@ function isBoardSectionId(value: unknown): value is BoardSectionId {
 }
 
 /**
- * Kettu 风格看板主面板（用于右侧抽屉标签页 / 停靠 Side / 悬浮轨）：
- * 顶部固定项目卡片 + 五个可拖拽排序分区（Git / 智能体 / 终端 / 状态 / 产物）。
- *
- * 数据来源：
- * - Git 摘要与 PR / Issue：`GET /api/board?cwd=`（失败时用 `GET /api/git` 兜底，绝不白屏）；
- * - 终端：复用 terminal-client 的 store / SSE / 快照；
- * - 产物：`deriveOverviewOutputs`（props 未传 messages 时按 sessionPath 冷读兜底）；
- * - 分区顺序、折叠态、底部抽屉开关、显示位置：全部来自 board-store 持久化状态。
+ * Kettu 风格多卡看板主面板（side 停靠抽屉与 floating 悬浮轨共用同一套独立圆角卡布局）：
+ * - 顶部项目卡（无独立顶部工具栏整行，停靠/关闭/重置 order 收进项目卡展开详情）；
+ * - Git 卡 + 终端卡（无活跃/错误项默认收起 ~50px）；
+ * - 智能体 / 状态 / 产物卡：无有效内容自动隐藏，重排与键盘导航跳过隐藏项。
  */
 export function BoardPanel({
 	cwd,
@@ -108,14 +95,13 @@ export function BoardPanel({
 	const [now, setNow] = useState(() => Date.now());
 
 	// ---------- Git / 看板后端数据 ----------
-	// 数据与所属 cwd / sessionPath 绑定存储：切换工作区或会话时，旧响应与旧状态在渲染层立即失效，绝不串旧数据。
 	const [boardTick, setBoardTick] = useState(0);
 	const [boardState, setBoardState] = useState<{ cwd: string; payload: BoardStatusPayload | null; error: string }>({
 		cwd: "",
 		payload: null,
 		error: "",
 	});
-	const [gitState, setGitState] = useState<{ cwd: string; info: BoardGitInfoLike | null; error: string; loading: boolean }>({
+	const [gitState, setGitState] = useState<{ cwd: string; info: ExtendedGitInfo | null; error: string; loading: boolean }>({
 		cwd: "",
 		info: null,
 		error: "",
@@ -124,7 +110,6 @@ export function BoardPanel({
 	const boardReqRef = useRef<{ version: number; controller?: AbortController }>({ version: 0 });
 	const gitReqRef = useRef<{ version: number; controller?: AbortController }>({ version: 0 });
 
-	// 手动/动作触发的请求都走这两个命令式加载器：后发请求会中止先发请求，过期响应直接丢弃。
 	const loadBoardPayload = useCallback((targetCwd: string, options: { force?: boolean } = {}) => {
 		boardReqRef.current.controller?.abort();
 		const version = ++boardReqRef.current.version;
@@ -144,16 +129,14 @@ export function BoardPanel({
 		const controller = new AbortController();
 		gitReqRef.current.controller = controller;
 		const isCurrent = () => !controller.signal.aborted && gitReqRef.current.version === version;
-		// 同一 cwd 刷新时保留旧摘要直到新结果返回，避免分支/统计闪空。
 		setGitState((prev) => ({ cwd: targetCwd, info: prev.cwd === targetCwd ? prev.info : null, error: "", loading: true }));
 		void fetchBoardGitInfo(targetCwd, controller.signal).then((result) => {
 			if (!isCurrent()) return;
-			if (result.ok && result.data) setGitState({ cwd: targetCwd, info: result.data, error: "", loading: false });
+			if (result.ok && result.data) setGitState({ cwd: targetCwd, info: result.data as ExtendedGitInfo, error: "", loading: false });
 			else setGitState({ cwd: targetCwd, info: null, error: result.error || "", loading: false });
 		});
 	}, []);
 
-	// 自动加载：挂载 / cwd 变化 / gitRefreshKey 变化（更新 Git 摘要）/ 60 秒低频轮询（不带 force=1）
 	useEffect(() => {
 		if (!active || !hasWorkspace) {
 			boardReqRef.current.controller?.abort();
@@ -174,7 +157,6 @@ export function BoardPanel({
 		loadGitInfo(cwd);
 	}, [active, hasWorkspace, cwd, gitRefreshKey, loadGitInfo]);
 
-	// 卸载时中止在途请求，避免对已卸载组件 setState。
 	useEffect(() => {
 		const boardReq = boardReqRef;
 		const gitReq = gitReqRef;
@@ -186,7 +168,6 @@ export function BoardPanel({
 		};
 	}, []);
 
-	// 状态分区低频刷新（60 秒；页面不可见时不轮询）
 	useEffect(() => {
 		if (!active || !hasWorkspace) return;
 		const timer = setInterval(() => {
@@ -196,7 +177,6 @@ export function BoardPanel({
 		return () => clearInterval(timer);
 	}, [active, hasWorkspace]);
 
-	// 只有属于当前 cwd 的响应才会被采用
 	const boardPayload = hasWorkspace && boardState.cwd === cwd ? boardState.payload : null;
 	const boardError = hasWorkspace && boardState.cwd === cwd ? boardState.error : "";
 	const gitInfo = hasWorkspace && gitState.cwd === cwd ? gitState.info : null;
@@ -222,7 +202,7 @@ export function BoardPanel({
 	const effectiveMessages = messagesEmpty ? fallbackMessages : providedMessages;
 	const effectiveTools = tools ?? EMPTY_TOOLS;
 
-	// ---------- 终端 store（复用 OverviewPanel 的 scope / SSE / 刷新逻辑） ----------
+	// ---------- 终端 store ----------
 	const terminalState = useTerminalStore();
 	const terminalScopeKey = normalizeTerminalScopeKey(sessionPath, cwd);
 	const rawTerminals = useMemo(
@@ -265,7 +245,10 @@ export function BoardPanel({
 	);
 	const artifactPartition = useMemo(() => partitionArtifacts(outputs.items), [outputs.items]);
 	const statusItems = boardPayload?.items ?? EMPTY_STATUS_ITEMS;
-	const statusPartition = useMemo(() => partitionStatusItems(statusItems), [statusItems]);
+	const statusPartition = useMemo(
+		() => partitionCompactStatusItems(statusItems, gitSummary.branch, now),
+		[statusItems, gitSummary.branch, now],
+	);
 	const runningTools = useMemo<RunningToolSummary[]>(() => extractRunningTools(effectiveTools), [effectiveTools]);
 	const finishedTools = useMemo<FinishedToolSummary[]>(() => collectFinishedTools(effectiveTools, BOARD_AGENT_ENDED_LIMIT), [effectiveTools]);
 
@@ -293,7 +276,62 @@ export function BoardPanel({
 		[t],
 	);
 
-	// ---------- 底部「+N」抽屉自动 peek（条目从主区移入折叠区时短暂展开 4 秒） ----------
+	// ---------- 智能自动折叠状态（终端无活跃/错误项默认收起，状态全为旧 issue 默认收起） ----------
+	const [userOpenOverrides, setUserOpenOverrides] = useState<Partial<Record<"terminals" | "status", boolean>>>({});
+	useEffect(() => {
+		setUserOpenOverrides({});
+	}, [cwd, sessionPath]);
+
+	const hasActiveOrFailedTerminal = terminalPartition.active.length > 0 || terminalPartition.failedCount > 0;
+
+	const isSectionOpen = useCallback(
+		(id: BoardSectionId): boolean => {
+			if (id === "terminals") {
+				const override = userOpenOverrides.terminals;
+				if (override !== undefined) return override;
+				if (store.collapsedSections.terminals === true) return false;
+				return hasActiveOrFailedTerminal;
+			}
+			if (id === "status") {
+				const override = userOpenOverrides.status;
+				if (override !== undefined) return override;
+				if (store.collapsedSections.status === true) return false;
+				return !statusPartition.staleOnly;
+			}
+			return store.collapsedSections[id] !== true;
+		},
+		[hasActiveOrFailedTerminal, statusPartition.staleOnly, store.collapsedSections, userOpenOverrides],
+	);
+
+	const handleToggleSection = useCallback(
+		(id: BoardSectionId) => {
+			if (id === "terminals" || id === "status") {
+				const nextOpen = !isSectionOpen(id);
+				setUserOpenOverrides((prev) => ({ ...prev, [id]: nextOpen }));
+				if ((store.collapsedSections[id] === true) === nextOpen) {
+					store.toggleBoardSection(id);
+				}
+				return;
+			}
+			store.toggleBoardSection(id);
+		},
+		[isSectionOpen, store],
+	);
+
+	// ---------- 分区自动隐藏判定与可见顺序 ----------
+	const sectionVisibility: Record<BoardSectionId, boolean> = useMemo(
+		() => ({
+			git: true,
+			terminals: true,
+			agents: attentionDialogs.length > 0 || runningTools.length > 0 || finishedTools.length > 0,
+			status: statusItems.length > 0,
+			artifacts: outputs.items.length > 0,
+		}),
+		[attentionDialogs.length, finishedTools.length, outputs.items.length, runningTools.length, statusItems.length],
+	);
+	const visibleOrder = useMemo(() => order.filter((id) => sectionVisibility[id]), [order, sectionVisibility]);
+
+	// ---------- 底部「+N」抽屉自动 peek ----------
 	const [autoPeek, setAutoPeek] = useState<Partial<Record<BoardSectionId, number>>>({});
 	const userTouchedRef = useRef<Partial<Record<BoardSectionId, boolean>>>({});
 	const prevFoldedRef = useRef<Partial<Record<BoardSectionId, string[] | null>>>({});
@@ -323,7 +361,7 @@ export function BoardPanel({
 	const activeSignature = BOARD_SECTION_IDS.map((id) => `${id}:${activeKeysBySection[id].join(",")}`).join("|");
 	const singleLayerBySection: Record<BoardSectionId, boolean> = {
 		git: false,
-		agents: attentionDialogs.length === 0 && runningTools.length === 0 && finishedTools.length > 0,
+		agents: attentionDialogs.length === 0 && runningTools.length === 0 && finishedTools.length > 0 && finishedTools.length <= 5,
 		terminals: terminalPartition.singleLayer,
 		status: statusPartition.singleLayer,
 		artifacts: artifactPartition.singleLayer,
@@ -331,7 +369,6 @@ export function BoardPanel({
 	const singleLayerSignature = BOARD_SECTION_IDS.map((id) => (singleLayerBySection[id] ? "1" : "0")).join("");
 	const moreDrawerOpen = store.moreDrawerOpen;
 
-	// 切换工作区 / 会话时重置自动 peek 基线与状态，避免上一项目的折叠键污染新项目。
 	useEffect(() => {
 		prevFoldedRef.current = {};
 		prevActiveRef.current = {};
@@ -365,7 +402,6 @@ export function BoardPanel({
 				return next;
 			});
 		}
-		// 签名覆盖了实际读取的数据变化（active / folded / singleLayer）
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [foldedSignature, activeSignature, singleLayerSignature]);
 
@@ -400,7 +436,6 @@ export function BoardPanel({
 	const handleToggleMore = (id: BoardSectionId) => {
 		userTouchedRef.current[id] = true;
 		if (typeof autoPeek[id] === "number") {
-			// 当前抽屉是自动 peek 打开的：点击视为收起，不再把 store 开关翻成打开。
 			setAutoPeek((prev) => {
 				if (prev[id] === undefined) return prev;
 				const next = { ...prev };
@@ -413,7 +448,7 @@ export function BoardPanel({
 		store.toggleMoreDrawer(id);
 	};
 
-	// ---------- 拖拽与键盘重排 ----------
+	// ---------- 拖拽与键盘重排（键盘重排跳过隐藏项） ----------
 	const [draggingId, setDraggingId] = useState<BoardSectionId | null>(null);
 	const draggingRef = useRef<BoardSectionId | null>(null);
 	const [dropTarget, setDropTarget] = useState<{ id: BoardSectionId; after: boolean } | null>(null);
@@ -504,59 +539,59 @@ export function BoardPanel({
 
 	const handleReorderKeyDown = (id: BoardSectionId, event: KeyboardEvent<HTMLButtonElement>) => {
 		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-		const index = order.indexOf(id);
-		if (index < 0) return;
-		if (event.key === "ArrowUp" && index > 0) {
+		const visibleIndex = visibleOrder.indexOf(id);
+		if (visibleIndex < 0) return;
+		if (event.key === "ArrowUp" && visibleIndex > 0) {
 			event.preventDefault();
-			store.moveBoardSection(moveBoardSectionOrder(order, id, order[index - 1]!, false));
+			const prevVisibleId = visibleOrder[visibleIndex - 1]!;
+			store.moveBoardSection(moveBoardSectionOrder(order, id, prevVisibleId, false));
 			setTimeout(() => gripRefs.current[id]?.focus({ preventScroll: true }), 0);
-		} else if (event.key === "ArrowDown" && index < order.length - 1) {
+		} else if (event.key === "ArrowDown" && visibleIndex < visibleOrder.length - 1) {
 			event.preventDefault();
-			store.moveBoardSection(moveBoardSectionOrder(order, id, order[index + 1]!, true));
+			const nextVisibleId = visibleOrder[visibleIndex + 1]!;
+			store.moveBoardSection(moveBoardSectionOrder(order, id, nextVisibleId, true));
 			setTimeout(() => gripRefs.current[id]?.focus({ preventScroll: true }), 0);
 		}
 	};
 
-	// ---------- 工具栏动作 ----------
-	// 手动刷新：仅这一次请求给 /api/board 带上 force=1（跳过服务端 GitHub 引用缓存），并重拉 /api/git 文件清单。
+	// ---------- 刷新与停靠/关闭动作 ----------
 	const handleManualRefresh = useCallback(() => {
 		if (!active || !hasWorkspace) return;
 		loadBoardPayload(cwd, { force: true });
 		loadGitInfo(cwd);
 	}, [active, cwd, hasWorkspace, loadBoardPayload, loadGitInfo]);
 
-	// Git 写操作（pull / push）成功后的刷新：不带 force=1，只更新看板与 Git 数据。
 	const handleActionRefresh = useCallback(() => {
 		if (!active || !hasWorkspace) return;
 		loadBoardPayload(cwd, { force: false });
 		loadGitInfo(cwd);
 	}, [active, cwd, hasWorkspace, loadBoardPayload, loadGitInfo]);
 
-	const handlePlacementToggle = () => {
+	const handlePlacementToggle = useCallback(() => {
 		if (placement === "floating") {
-			// 悬浮 → 停靠：关闭悬浮轨并通知外层打开右侧抽屉的看板标签。
 			store.setBoardPlacement("side");
 			store.setFloatingBoardOpen(false);
 			if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("piweb:board-dock-requested"));
 			return;
 		}
-		// 停靠 → 悬浮：先让 DrawerPanel 关闭抽屉里的看板，避免同时出现两份看板。
 		store.setBoardPlacement("floating");
 		store.setFloatingBoardOpen(true);
 		if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("piweb:board-close-requested"));
-	};
+	}, [placement, store]);
 
-	const handleCloseBoard = () => {
+	const handleCloseBoard = useCallback(() => {
 		if (placement === "floating") {
 			store.setFloatingBoardOpen(false);
 			return;
 		}
-		// 停靠模式由外层（DrawerPanel）监听并关闭自身；同时确保悬浮轨不残留。
 		store.setFloatingBoardOpen(false);
 		if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("piweb:board-close-requested"));
-	};
+	}, [placement, store]);
 
-	// 产物条目是否真的可打开：Git 改动需要 onOpenGitDiff，会话写入文件需要 onOpenFile；都没有时渲染为静态行。
+	const handleResetOrder = useCallback(() => {
+		store.resetBoardOrder();
+	}, [store]);
+
 	const isOutputOpenable = useCallback(
 		(item: OverviewOutputItem) => Boolean((item.diffMode && onOpenGitDiff) || onOpenFile),
 		[onOpenFile, onOpenGitDiff],
@@ -583,24 +618,10 @@ export function BoardPanel({
 		[baseT.gitStagedDiff, baseT.gitUntracked, baseT.gitWorktreeDiff, onOpenFile, onOpenGitDiff],
 	);
 
-	const refreshAction = (
-		<button
-			type="button"
-			className="icon-btn"
-			style={{ width: 22, height: 22, color: "var(--dsw-label-tertiary)" }}
-			title={t("refresh")}
-			aria-label={t("refresh")}
-			data-testid="board-refresh"
-			onClick={handleManualRefresh}
-		>
-			<IconRefreshOutline14 size={12} className={loading ? "piweb-spin" : undefined} aria-hidden="true" />
-		</button>
-	);
-
 	const makeShell = (id: BoardSectionId, index: number, headerAction?: ReactNode): BoardSectionShellProps => ({
 		index,
-		open: store.collapsedSections[id] !== true,
-		onToggleOpen: () => store.toggleBoardSection(id),
+		open: isSectionOpen(id),
+		onToggleOpen: () => handleToggleSection(id),
 		drawerOpen: isDrawerOpen(id),
 		onToggleDrawer: () => handleToggleMore(id),
 		dragging: draggingId === id,
@@ -623,13 +644,16 @@ export function BoardPanel({
 				return (
 					<GitSection
 						key={id}
-						shell={makeShell(id, index, refreshAction)}
+						shell={makeShell(id, index)}
 						cwd={cwd}
 						hasWorkspace={hasWorkspace}
 						git={gitSummary}
+						gitInfo={gitInfo}
+						boardGithubRepo={boardPayload?.githubRepo}
 						gitFiles={gitFiles}
 						loading={loading}
 						error={gitError}
+						onManualRefresh={handleManualRefresh}
 						onRefresh={handleActionRefresh}
 						onOpenGitDiff={onOpenGitDiff}
 						onOpenDrawerSection={onOpenDrawerSection}
@@ -660,6 +684,7 @@ export function BoardPanel({
 						now={now}
 						durationLabels={durationLabels}
 						onOpenTerminal={onOpenTerminal}
+						onOpenDrawerSection={onOpenDrawerSection}
 					/>
 				);
 			case "status":
@@ -668,6 +693,7 @@ export function BoardPanel({
 						key={id}
 						shell={makeShell(id, index)}
 						items={statusItems}
+						partition={statusPartition}
 						error={boardError || boardPayload?.error || ""}
 						now={now}
 					/>
@@ -686,62 +712,29 @@ export function BoardPanel({
 	};
 
 	const orderCustomized = !isDefaultBoardOrder(order);
-	const placementLabel = placement === "floating" ? t("dockToSide") : t("floatBoard");
 
 	return (
 		<div className={css.panel} data-testid="board-panel" data-placement={placement} data-cwd={cwd}>
-			<div className={css.toolbar} data-testid="board-toolbar">
-				{orderCustomized && (
-					<button
-						type="button"
-						className={css.toolBtn}
-						data-testid="board-reset-order"
-						title={t("resetOrder")}
-						aria-label={t("resetOrder")}
-						onClick={() => store.resetBoardOrder()}
-					>
-						<span>{t("resetOrder")}</span>
-					</button>
-				)}
-				<button
-					type="button"
-					className={css.toolBtn}
-					data-testid="board-placement-toggle"
-					title={placementLabel}
-					aria-label={placementLabel}
-					onClick={handlePlacementToggle}
-				>
-					{placement === "floating" ? <IconPanelRightOutline16 size={14} aria-hidden="true" /> : <IconFloatPanel16 size={14} aria-hidden="true" />}
-				</button>
-				<button
-					type="button"
-					className={css.toolBtn}
-					data-testid="board-close"
-					title={t("closeBoard")}
-					aria-label={t("closeBoard")}
-					onClick={handleCloseBoard}
-				>
-					<IconCloseOutline14 size={13} aria-hidden="true" />
-				</button>
-			</div>
-
-			<ProjectCard
-				cwd={cwd}
-				workspaceName={workspaceName}
-				hasWorkspace={hasWorkspace}
-				git={gitSummary}
-				contextUsage={contextUsage}
-				contextModel={contextModel}
-				contextSource={contextSource}
-				onOpenDrawerSection={onOpenDrawerSection}
-				onOpenTerminal={onOpenTerminal}
-				onOpenGitPane={onOpenGitPane}
-				card={placement === "floating"}
-			/>
-
 			<div className={css.scroll} data-testid="board-scroll">
-				<div className={placement === "floating" ? css.sectionsCard : undefined} data-testid="board-sections">
-					{order.map((id, index) => renderSection(id, index))}
+				<div className={css.stack} data-testid="board-sections">
+					<ProjectCard
+						cwd={cwd}
+						workspaceName={workspaceName}
+						hasWorkspace={hasWorkspace}
+						git={gitSummary}
+						contextUsage={contextUsage}
+						contextModel={contextModel}
+						contextSource={contextSource}
+						onOpenDrawerSection={onOpenDrawerSection}
+						onOpenTerminal={onOpenTerminal}
+						onOpenGitPane={onOpenGitPane}
+						placement={placement}
+						orderCustomized={orderCustomized}
+						onTogglePlacement={handlePlacementToggle}
+						onCloseBoard={handleCloseBoard}
+						onResetOrder={handleResetOrder}
+					/>
+					{visibleOrder.map((id, index) => renderSection(id, index))}
 				</div>
 			</div>
 		</div>

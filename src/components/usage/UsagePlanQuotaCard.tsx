@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { clientFetch } from "@/lib/client-fetch";
+import { useExitTransition } from "@/hooks/useExitTransition";
 import type { QuotaWindow } from "@/lib/provider-usage";
 import { fill, type UsageDict } from "@/i18n-usage";
 import { parseResetAt } from "@/lib/usage-stats-shared";
@@ -119,8 +120,13 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [nowMs, setNowMs] = useState(() => Date.now());
+	const [unconfiguredOpen, setUnconfiguredOpen] = useState(false);
+	const showUnconfiguredPopover = useExitTransition(unconfiguredOpen);
 	const seqRef = useRef(0);
 	const abortRef = useRef<AbortController | null>(null);
+	const unconfiguredAnchorRef = useRef<HTMLSpanElement | null>(null);
+	const unconfiguredTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const unconfiguredPopoverId = useId();
 
 	const load = useCallback(async (force: boolean) => {
 		const seq = ++seqRef.current;
@@ -216,7 +222,42 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 	);
 	const badgeTargets = allTargets.filter((target) => target.eligible && !resolvedUnconfigured.has(target.providerId));
 	const unconfiguredTargets = allTargets.filter((target) => !target.eligible || resolvedUnconfigured.has(target.providerId));
-	const unconfiguredNames = unconfiguredTargets.map((target) => target.providerName).join(" · ");
+	const hasCompactUnconfigured = unconfiguredTargets.length >= 4;
+	const unconfiguredFullNames = unconfiguredTargets.map((target) => target.providerName).join(" · ");
+	const unconfiguredFullText = unconfiguredFullNames ? fill(t.uPlanUnconfigured, { names: unconfiguredFullNames }) : "";
+	const unconfiguredPrefixText = hasCompactUnconfigured
+		? fill(t.uPlanUnconfigured, { names: unconfiguredTargets.slice(0, 2).map((target) => target.providerName).join(" · ") })
+		: unconfiguredFullText;
+	const unconfiguredExtraCount = hasCompactUnconfigured ? unconfiguredTargets.length - 2 : 0;
+
+	useEffect(() => {
+		if (!hasCompactUnconfigured && unconfiguredOpen) setUnconfiguredOpen(false);
+	}, [hasCompactUnconfigured, unconfiguredOpen]);
+
+	useEffect(() => {
+		if (!unconfiguredOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target;
+			if (unconfiguredAnchorRef.current && target instanceof Node && unconfiguredAnchorRef.current.contains(target)) return;
+			setUnconfiguredOpen(false);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.isComposing) return;
+			event.preventDefault();
+			setUnconfiguredOpen(false);
+			unconfiguredTriggerRef.current?.focus({ preventScroll: true });
+		};
+		const onScroll = () => setUnconfiguredOpen(false);
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKeyDown);
+		document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("scroll", onScroll, true);
+		};
+	}, [unconfiguredOpen]);
+
 	const activeTarget =
 		badgeTargets.find((target) => target.providerId === activeId) ??
 		badgeTargets.find((target) => states[target.providerId]?.status === "quota") ??
@@ -231,10 +272,43 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 			? formatPlanResetCountdown(nextReset, nowMs, t)
 			: fill(t.uPlanLowestRemaining, { percent: Math.round(summary.lowestRemaining) });
 
-	const unconfiguredLine = unconfiguredNames ? (
-		<span className={styles.planFootMuted} data-testid="usage-plan-unconfigured">
-			{fill(t.uPlanUnconfigured, { names: unconfiguredNames })}
-		</span>
+	const unconfiguredLine = unconfiguredFullText ? (
+		hasCompactUnconfigured ? (
+			<span className={styles.planFootUnconfiguredWrap} ref={unconfiguredAnchorRef}>
+				<button
+					type="button"
+					ref={unconfiguredTriggerRef}
+					className={styles.planFootTrigger}
+					title={unconfiguredFullText}
+					aria-label={unconfiguredFullText}
+					aria-expanded={unconfiguredOpen}
+					aria-controls={showUnconfiguredPopover ? unconfiguredPopoverId : undefined}
+					data-testid="usage-plan-unconfigured"
+					onClick={() => setUnconfiguredOpen((open) => !open)}
+				>
+					<span className={styles.planFootMuted}>{unconfiguredPrefixText}</span>
+					<span className={styles.planFootMore}>{` +${unconfiguredExtraCount}`}</span>
+				</button>
+				{showUnconfiguredPopover ? (
+					<div
+						id={unconfiguredPopoverId}
+						className={`${styles.planUnconfiguredPopover} pw-popup-motion`}
+						role="region"
+						aria-label={unconfiguredFullText}
+						data-testid="usage-plan-unconfigured-popover"
+						data-open={unconfiguredOpen}
+						aria-hidden={!unconfiguredOpen || undefined}
+						inert={!unconfiguredOpen || undefined}
+					>
+						{unconfiguredFullText}
+					</div>
+				) : null}
+			</span>
+		) : (
+			<span className={styles.planFootMuted} title={unconfiguredFullText} data-testid="usage-plan-unconfigured">
+				{unconfiguredFullText}
+			</span>
+		)
 	) : null;
 
 	const pendingBody = (
@@ -252,6 +326,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 		</button>
 	);
 
+	let badges: ReactNode = null;
 	let content: ReactNode;
 	if (phase === "loading" && targets === null) {
 		content = pendingBody;
@@ -296,7 +371,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 			</div>
 		);
 	} else {
-		const badges = (
+		badges = (
 			<div className={styles.planBadges} role="tablist" aria-label={t.uPlanProvidersAria} data-testid="usage-plan-badges">
 				{badgeTargets.map((target) => {
 					const status = badgeStatusOf(states[target.providerId]);
@@ -390,12 +465,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 			);
 		}
 
-		content = (
-			<>
-				{badges}
-				{activeBody}
-			</>
-		);
+		content = activeBody;
 	}
 
 	return (
@@ -405,6 +475,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 					<GaugeIcon size={15} className={styles.cardTitleIcon} />
 					{t.uPlanTitle}
 				</h2>
+				{badges}
 				<div className={styles.planHeadRight}>
 					<button
 						type="button"

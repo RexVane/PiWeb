@@ -29,7 +29,14 @@ vi.mock("@/hooks/useGrowth", () => ({
 	}),
 }));
 vi.mock("@/components/SessionSidebar", () => ({ SessionSidebar: () => null }));
-vi.mock("@/components/DrawerPanel", () => ({ DrawerPanel: ({ section }: { section: string }) => <div data-testid="drawer-panel">{section}<input aria-label="drawer draft" /></div> }));
+vi.mock("@/components/DrawerPanel", () => ({
+	DrawerPanel: ({ section, onToggleMaximize }: { section: string; onToggleMaximize: () => void }) => (
+		<div data-testid="drawer-panel">
+			{section}<input aria-label="drawer draft" />
+			<button type="button" aria-label="toggle size" onClick={onToggleMaximize} />
+		</div>
+	),
+}));
 vi.mock("@/components/TrajectoryView", () => ({ TrajInspector: () => <div data-testid="traj-inspector" /> }));
 vi.mock("@/components/ExtensionUI", () => ({
 	ExtensionDialogHost: () => null,
@@ -69,6 +76,28 @@ afterEach(() => {
 });
 
 describe("Ctrl+Shift+E with the trajectory detail open", () => {
+	it("maximizes in place and restores with Escape without rewriting the saved width or remounting tools", async () => {
+		localStorage.setItem("piweb.drawerW", "416");
+		render(<AppShell />);
+		const toggle = await screen.findByLabelText("toggle size");
+		const draft = screen.getByLabelText("drawer draft");
+		const column = screen.getByTestId("drawer-panel").parentElement!;
+		fireEvent.click(toggle);
+		expect(column.dataset.maximized).toBe("true");
+		expect(screen.getByTestId("chat-header").hasAttribute("inert")).toBe(true);
+		fireEvent.keyDown(draft, { key: "Escape" });
+		expect(column.dataset.maximized).toBe("true");
+		fireEvent.keyDown(toggle, { key: "Escape" });
+		expect(column.dataset.maximized).toBe("false");
+		fireEvent.click(toggle);
+		expect(column.dataset.maximized).toBe("true");
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(column.dataset.maximized).toBe("false");
+		expect(screen.getByLabelText("drawer draft")).toBe(draft);
+		expect(screen.getByTestId("chat-header").hasAttribute("inert")).toBe(false);
+		expect(localStorage.getItem("piweb.drawerW")).toBe("416");
+	});
+
 	it("keeps the open drawer and its draft when crossing the mobile breakpoint", async () => {
 		const listeners = new Set<() => void>();
 		const narrow = {

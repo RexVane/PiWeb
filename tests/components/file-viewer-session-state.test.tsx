@@ -11,6 +11,29 @@ const scope = (sessionPath: string, cwd = "/workspace") => ({ sessionPath, cwd }
 const paths = (viewer: ReturnType<typeof useFileViewer>) => viewer.state.tabs.map((tab) => tab.path);
 
 describe("file tabs belong to a conversation until its viewer is closed", () => {
+	it("keeps same-name artifacts from different projects and versions distinct and drops invalid sources", () => {
+		const opened = renderHook(() => useFileViewer(scope("/artifact-session")));
+		const tree = "a".repeat(40);
+		act(() => {
+			opened.result.current.open("docs/note.md");
+			opened.result.current.open("docs/note.md", { artifact: { cwd: "/other" } });
+			opened.result.current.open("docs/note.md", { artifact: { cwd: "/other", tree } });
+			opened.result.current.open("docs/note.md", { artifact: { cwd: "/other", tree: tree.slice(0, 39) + "b" } });
+			opened.result.current.open("../outside.md", { artifact: { cwd: "/other", tree } });
+			opened.result.current.open("docs/note.md", { artifact: { cwd: "/other", tree: "abc" } });
+			opened.result.current.open("docs/note.md", { artifact: { cwd: "relative/path", tree } });
+		});
+		const before = opened.result.current.state;
+		expect(before.tabs).toHaveLength(4);
+		opened.unmount();
+		const key = "piweb.fileViewer.session:/artifact-session";
+		const saved = JSON.parse(safeLocalStorage.getItem(key)!);
+		saved.tabs.push({ path: "/other/not-a-file", artifact: { cwd: "/other", path: "../escape", tree } });
+		safeLocalStorage.setItem(key, JSON.stringify(saved));
+		const restored = renderHook(() => useFileViewer(scope("/artifact-session")));
+		expect(restored.result.current.state).toEqual(before);
+	});
+
 	it("keeps separate tabs and selection for conversations in the same or another workspace", () => {
 		const hook = renderHook((props) => useFileViewer(props), { initialProps: scope("/session-a") });
 		act(() => { hook.result.current.open("a.txt"); hook.result.current.open("b.txt"); hook.result.current.select("a.txt"); });

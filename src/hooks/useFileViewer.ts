@@ -20,6 +20,8 @@ export interface ViewerOpenOptions {
 	/** upload = 输入框里上传、还没发出去的附件（不在工作区内，走只读的 uploads 接口） */
 	kind?: "dir" | "file" | "upload";
 	git?: ViewerGitSource;
+	/** 其他工作区或历史快照中的只读产物。 */
+	artifact?: { cwd: string; tree?: string };
 }
 
 export interface ViewerTab {
@@ -40,6 +42,24 @@ export interface ViewerTab {
 	editableTemplate?: boolean;
 	/** 来自 Git 面板实时工作区/暂存区/提交的差异视图 */
 	git?: ViewerGitSource;
+	artifact?: { cwd: string; path: string; tree?: string };
+}
+
+/** 用项目与版本区分同名标签。读取时只用原工作区和相对路径。 */
+function artifactTab(source: NonNullable<ViewerTab["artifact"]>): ViewerTab | null {
+	if (typeof source.cwd !== "string" || !/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(source.cwd)
+		|| /[\u0000-\u001f\u007f]/.test(source.cwd) || source.cwd.length > 4096
+		|| typeof source.path !== "string" || source.path.length > 4096) return null;
+	if (source.tree !== undefined && (typeof source.tree !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(source.tree))) return null;
+	const path = workspaceTabPath(source.path, source.cwd);
+	if (!path || path === ".") return null;
+	const root = source.cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+	const prefix = source.tree ? `${root}/@${source.tree}` : root;
+	return {
+		path: `${prefix}/${path}`,
+		lazy: true,
+		artifact: { cwd: source.cwd, path, tree: source.tree },
+	};
 }
 
 export interface ViewerState {
@@ -86,6 +106,14 @@ function restoreState(key: string | null, cwd?: string): ViewerState {
 		let restoredActive: string | null = null;
 		for (const item of saved.tabs) {
 			if (!item || typeof item.path !== "string" || !item.path.trim()) continue;
+			if (item.artifact) {
+				const tab = artifactTab(item.artifact);
+				if (!tab || paths.has(tab.path)) continue;
+				if (item.path === saved.active) restoredActive = tab.path;
+				paths.add(tab.path);
+				tabs.push(tab);
+				continue;
+			}
 			// 上传/已发现文档保留专用读取边界；普通页签保留工作区内路径，丢弃越界路径。
 			const path = item.kind === "upload" || typeof item.sourcePath === "string" ? item.path : workspaceTabPath(item.path, cwd);
 			if (path === null) continue;
@@ -142,9 +170,11 @@ export function useFileViewer(scope?: ViewerScope) {
 		});
 	}, [key, cwd]);
 	const open = useCallback((rawPath: string, opts: ViewerOpenOptions = {}) => {
-		const path = opts.kind === "upload" ? rawPath : workspaceTabPath(rawPath, cwd) ?? rawPath;
+		const artifact = opts.artifact && artifactTab({ ...opts.artifact, path: rawPath });
+		if (artifact === null) return;
+		const path = artifact?.path ?? (opts.kind === "upload" ? rawPath : workspaceTabPath(rawPath, cwd) ?? rawPath);
 		setState((s) => {
-			const nextTab: ViewerTab = {
+			const nextTab: ViewerTab = artifact ?? {
 				path,
 				...(opts.from ? { from: opts.from } : {}),
 				...(opts.lazy !== undefined ? { lazy: opts.lazy } : {}),

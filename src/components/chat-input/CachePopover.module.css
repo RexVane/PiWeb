@@ -1,0 +1,246 @@
+/* ============================================================
+   输入框托盘「缓存命中率」浮窗（CachePopover）
+   - 约 300px 宽的柔和圆角面板，紧贴缓存胶囊向上弹出，不遮挡同排其他胶囊；
+   - 深浅主题与全站外观令牌（--dsw-*）自适应；窄屏缩窄防止裁切；
+   - 尊重 prefers-reduced-motion。
+   ============================================================ */
+
+.card {
+	--cp-read: #2575f5;
+	--cp-write: #d98a12;
+	--cp-input: var(--dsw-border-l3, rgba(120, 126, 138, 0.42));
+
+	position: fixed;
+	z-index: 96;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 300px;
+	max-width: calc(100vw - 16px);
+	padding: 14px 16px 16px;
+	border: 1px solid var(--dsw-border-l2);
+	border-radius: 18px;
+	background: var(--dsw-glass-popover, var(--dsw-layer-2));
+	backdrop-filter: blur(20px) saturate(1.18);
+	-webkit-backdrop-filter: blur(20px) saturate(1.18);
+	box-shadow:
+		inset 0 1px 0 var(--pw-specular-rim, rgba(255, 255, 255, 0.65)),
+		0 1px 2px rgba(0, 0, 0, 0.05),
+		0 18px 44px -10px rgba(0, 0, 0, 0.2),
+		0 6px 16px -8px rgba(0, 0, 0, 0.12);
+	color: var(--dsw-label-primary);
+	font-family: var(--font-ui);
+	font-size: 13px;
+	line-height: 1.4;
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	user-select: none;
+}
+
+:global(html[data-ds-dark-theme]) .card,
+:global(body[data-ds-dark-theme]) .card {
+	--cp-read: #5b9dff;
+	--cp-write: #f2aa2b;
+	--cp-input: rgba(255, 255, 255, 0.28);
+
+	background: color-mix(in srgb, var(--dsw-layer-2, #1e1f24) 94%, var(--dsw-glass-popover));
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.07),
+		0 1px 2px rgba(0, 0, 0, 0.4),
+		0 20px 48px -10px rgba(0, 0, 0, 0.64),
+		0 6px 18px -8px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .card,
+	:global(body:not([data-ds-light-theme])) .card {
+		--cp-read: #5b9dff;
+		--cp-write: #f2aa2b;
+		--cp-input: rgba(255, 255, 255, 0.28);
+
+		background: color-mix(in srgb, var(--dsw-layer-2, #1e1f24) 94%, var(--dsw-glass-popover));
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.07),
+			0 1px 2px rgba(0, 0, 0, 0.4),
+			0 20px 48px -10px rgba(0, 0, 0, 0.64),
+			0 6px 18px -8px rgba(0, 0, 0, 0.45);
+	}
+}
+
+/* ---------- 顶部标题与关闭 ---------- */
+
+.header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.title {
+	margin: 0;
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+	letter-spacing: -0.01em;
+}
+
+.closeBtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	margin-right: -4px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--dsw-label-tertiary);
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+.closeBtn:hover {
+	background: var(--dsw-hover);
+	color: var(--dsw-label-primary);
+}
+
+.closeBtn:focus-visible {
+	outline: 2px solid var(--dsw-accent);
+	outline-offset: 1px;
+}
+
+/* ---------- 命中率主数字与摘要 ---------- */
+
+.heroRow {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	font-variant-numeric: tabular-nums;
+}
+
+.heroValue {
+	font-size: 30px;
+	font-weight: 700;
+	line-height: 1.05;
+	letter-spacing: -0.02em;
+	color: var(--dsw-label-primary);
+}
+
+.heroUnit {
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--dsw-label-tertiary);
+}
+
+.summary {
+	margin-top: 5px;
+	font-size: 12px;
+	color: var(--dsw-label-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 缓存组成比例条 ---------- */
+
+.bar {
+	display: flex;
+	align-items: stretch;
+	gap: 2px;
+	height: 6px;
+	margin: 12px 0;
+	border-radius: 999px;
+	background: var(--dsw-hover);
+	overflow: hidden;
+}
+
+.segRead {
+	height: 100%;
+	border-radius: 999px 0 0 999px;
+	background: var(--cp-read);
+	transition: width 180ms ease;
+}
+
+.segWrite {
+	height: 100%;
+	background: var(--cp-write);
+	transition: width 180ms ease;
+}
+
+.segInput {
+	height: 100%;
+	border-radius: 0 999px 999px 0;
+	background: var(--cp-input);
+	transition: width 180ms ease;
+}
+
+/* ---------- 明细行 ---------- */
+
+.rows {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+}
+
+.rowBetween {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-variant-numeric: tabular-nums;
+}
+
+.rowLabel {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+}
+
+.rowValue {
+	font-size: 12.5px;
+	color: var(--dsw-label-tertiary);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.rowValueStrong {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+}
+
+.dotRead {
+	background: var(--cp-read);
+}
+
+.dotWrite {
+	background: var(--cp-write);
+}
+
+.dotInput {
+	background: var(--cp-input);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.card,
+	.segRead,
+	.segWrite,
+	.segInput,
+	.closeBtn {
+		animation: none !important;
+		transition: none !important;
+	}
+}
