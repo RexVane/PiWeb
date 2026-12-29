@@ -141,6 +141,26 @@ describe("configured credentials follow the SDK's resolution", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
+	it("shares an in-flight usage request and discards it on a credential change", async () => {
+		vi.stubEnv("DEEPSEEK_API_KEY", "usage-test");
+		const payload = { balance_infos: [{ currency: "CNY", total_balance: "8.5" }] };
+		let finish!: () => void;
+		const delayed = new Promise<void>((resolve) => { finish = resolve; });
+		const fetchMock = vi.fn(async () => {
+			await delayed;
+			return new Response(JSON.stringify(payload), { status: 200 });
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		const first = Promise.allSettled([providerUsage("deepseek"), providerUsage("deepseek")]);
+		await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+		invalidateModelList();
+		const fresh = providerUsage("deepseek");
+		finish();
+		for (const outcome of await first) expect(outcome).toMatchObject({ status: "rejected", reason: { code: "CONFIG_CHANGED" } });
+		expect(await fresh).toMatchObject({ kind: "balance" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
 	it("refuses plaintext http and private-network baseUrl overrides in zai usage probes", async () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);

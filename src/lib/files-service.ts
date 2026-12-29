@@ -274,7 +274,9 @@ async function existingWorkspacePath(root: string, requested: string, cwdValue: 
 	return real;
 }
 
-export async function listWorkspaceDir(cwdValue: unknown, relPath: unknown, offsetValue: unknown = 0): Promise<DirListing> {
+const directoryOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export async function listWorkspaceDir(cwdValue: unknown, relPath: unknown, offsetValue: unknown = 0, { namesOnly = false } = {}): Promise<DirListing> {
 	const root = await resolveWorkspacePath(cwdValue);
 	const offset = offsetValue === null || offsetValue === "" ? 0 : Number(offsetValue);
 	if (!Number.isSafeInteger(offset) || offset < 0) throw new BoundaryError("invalid directory offset");
@@ -307,7 +309,7 @@ export async function listWorkspaceDir(cwdValue: unknown, relPath: unknown, offs
 	}
 	entries.sort((a, b) => {
 		if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
-		return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+		return directoryOrder.compare(a.name, b.name);
 	});
 	// .gitignore 忽略的条目(node_modules/、.next/ 这些)不进列表:和快照树、@ 引用清单同一口径
 	const relForIgnore = path.relative(root, real).replace(/\\/g, "/");
@@ -317,7 +319,8 @@ export async function listWorkspaceDir(cwdValue: unknown, relPath: unknown, offs
 	const ignored = await ignoredNames(root, relForIgnore, candidates.map((entry) => entry.name));
 	const nextOffset = offset + MAX_ENTRIES < entries.length ? offset + MAX_ENTRIES : null;
 	const page = ignored.size ? candidates.filter((entry) => !ignored.has(entry.name)) : candidates;
-	for (let i = 0; i < page.length; i += 64) {
+	// The Files tree only renders names and kinds. Leave size reads to the folder preview.
+	for (let i = 0; !namesOnly && i < page.length; i += 64) {
 		await Promise.all(page.slice(i, i + 64).map(async (entry) => {
 			if (entry.kind !== "file" || entry.size !== undefined) return;
 			const info = await fs.stat(path.join(real, entry.name)).catch(() => null);

@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import path from "node:path";
 import { ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import type { AuthOperationOptions, Credential } from "@earendil-works/pi-ai";
+import { getAgentDir } from "./agent-paths";
 import { attachThinkingPolicy } from "./automatic-thinking";
+import { attachEnvironmentVisibility } from "./environment-providers";
 
 /** The SDK template grammar, without its command execution branch. */
 function resolveCatalogKey(value: string, env?: Record<string, string>): string | undefined {
@@ -48,9 +51,11 @@ export async function createPiWebModelRuntime(options: Omit<CreateModelRuntimeOp
 	};
 	const getAuth = runtime.getAuth.bind(runtime);
 	runtime.getAuth = ((...args: Parameters<ModelRuntime["getAuth"]>) => requests.run(true, () => getAuth(...args))) as ModelRuntime["getAuth"];
-	await attachThinkingPolicy(runtime);
+	const agentDir = options.modelsPath ? path.dirname(options.modelsPath) : getAgentDir();
+	await attachThinkingPolicy(runtime, agentDir);
 	if (options.refreshOnCreate !== false) {
 		await runtime.refresh({ allowNetwork: options.allowModelNetwork === true, signal: options.signal });
 	}
+	await attachEnvironmentVisibility(runtime, agentDir);
 	return runtime;
 }

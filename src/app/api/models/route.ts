@@ -22,6 +22,7 @@ import {
 	resolveCustomModelCapabilities,
 	removeApiKey,
 	setApiKey,
+	setEnvironmentProviderHidden,
 	setModelContextWindow,
 	setModelThinkingLevelMap,
 	startLogin,
@@ -45,8 +46,12 @@ function publicLoginState(providerId: string) {
 
 export async function GET(req: Request) {
 	const params = new URL(req.url).searchParams;
-	const custom = params.get("custom") === "1";
-	const full = custom || params.get("full") === "1";
+	const view = params.get("view");
+	const settings = view === "settings";
+	const usage = view === "usage";
+	const custom = settings || (!usage && params.get("custom") === "1");
+	const full = custom || usage || params.get("full") === "1";
+	const picker = !full && view === "picker";
 	try {
 		const customProviders = custom ? await readCustomProviders() : null;
 		const sessionId = !full ? params.get("session") : null;
@@ -69,14 +74,22 @@ export async function GET(req: Request) {
 			} else if (params.has("cwd")) sessionCwd = await resolveWorkspacePath(params.get("cwd"));
 			else throw new BoundaryError("未落盘或不存在的会话缺少工作区信息，无法读取模型目录。");
 		}
-		const data = await (full ? listModels() : sessionCwd || cwd ? listWorkspaceModelsForPiWeb((sessionCwd || cwd)!) : listModelsForPiWeb(runtime));
-		// 页面挂载只需要选模型用的字段（1300+ 个模型带 api/baseUrl/cost/input 有 400KB）；设置页用 custom=1 拿完整版
-		const models = full
+		const workspace = sessionCwd || cwd;
+		const data = await (full ? listModels() : workspace ? listWorkspaceModelsForPiWeb(workspace, picker) : listModelsForPiWeb(runtime, picker));
+		// Limit only the wire representation. The SDK, overrides and discovery keep the complete catalog.
+		// Keep the existing custom=1 / full=1 contracts for older clients.
+		const ready = picker ? new Set(data.providers.filter((p) => p.authReady).map((p) => p.id)) : null;
+		const models = settings || usage ? undefined : full
 			? data.models
-			: data.models.map((m) => ({ provider: m.provider, id: m.id, name: m.name, reasoning: m.reasoning, thinkingLevels: m.thinkingLevels, contextWindow: m.contextWindow, input: m.input }));
-		const providers = full
+			: (ready ? data.models.filter((m) => ready.has(m.provider)) : data.models)
+				.map((m) => ({ provider: m.provider, id: m.id, name: m.name, reasoning: m.reasoning, thinkingLevels: m.thinkingLevels, contextWindow: m.contextWindow, input: m.input }));
+		const providers = usage
+			? data.providers.filter((p) => !p.environmentHidden)
+				.map(({ id, name, authReady, authCommand, storedAuthType, usageSupported }) => ({ id, name, authReady, authCommand, storedAuthType, usageSupported }))
+			: full
 			? data.providers
-			: data.providers.map((p) => ({ id: p.id, name: p.name, authReady: p.authReady, authError: p.authError, builtIn: p.builtIn, modelCount: p.modelCount }));
+			: (ready ? data.providers.filter((p) => ready.has(p.id)) : data.providers)
+				.map((p) => ({ id: p.id, name: p.name, authReady: p.authReady, authError: p.authError, builtIn: p.builtIn, modelCount: p.modelCount }));
 		// 设置页编辑内置 provider 时据此把「覆盖已有模型」写进 modelOverrides，而不是 models[]
 		const catalogModelIds = customProviders ? await builtinCatalogModelIds(customProviders.content, data.models) : undefined;
 		// 由 Next 的 HTTP 层统一压缩；预压缩 Response 的 Content-Encoding 会被新版适配器移除。
@@ -86,7 +99,8 @@ export async function GET(req: Request) {
 			data: {
 				providers,
 				models,
-				customProviders,
+				customProviders: usage ? undefined : customProviders,
+				...(settings ? { thinkingProbePending: data.models.some((m) => m.thinkingProbePending) } : {}),
 				...(custom ? { capabilityResolutionAvailable: true } : {}),
 				...(catalogModelIds ? { catalogModelIds } : {}),
 			},
@@ -108,6 +122,7 @@ type ModelActionBody = {
 	action:
 		| "setKey"
 		| "removeKey"
+		| "setEnvironmentProviderHidden"
 		| "saveCustomProviders"
 		| "resolveCapabilities"
 		| "discoverModels"
@@ -131,6 +146,7 @@ type ModelActionBody = {
 	revision?: string;
 	text?: string;
 	force?: boolean;
+	hidden?: boolean;
 	allowPrivate?: boolean;
 	headers?: unknown;
 };
@@ -158,6 +174,13 @@ export async function POST(req: Request) {
 		if (body.action === "removeKey") {
 			if (!body.providerId) return json({ success: false, error: "missing providerId" }, { status: 400 });
 			await removeApiKey(body.providerId);
+			return json({ success: true });
+		}
+		if (body.action === "setEnvironmentProviderHidden") {
+			if (typeof body.providerId !== "string" || !body.providerId || typeof body.hidden !== "boolean") {
+				return json({ success: false, error: "invalid providerId or hidden" }, { status: 400 });
+			}
+			await setEnvironmentProviderHidden(body.providerId, body.hidden);
 			return json({ success: true });
 		}
 		if (body.action === "saveCustomProviders") {

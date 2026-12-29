@@ -15,6 +15,7 @@ import { filterModelsByPiScope } from "./models/model-scope";
 import { invalidateJsonFilesNamed, readJsonObjectFresh, readJsonObjectSafe } from "./agent-config";
 import { getAgentDir, getModelRuntime, getResourceLoader, modelRuntimeVersion, refreshModelRuntime, refreshModelRuntimeIfFilesChanged, refreshResourceLoaderIfStale, resourceLoaderReady, resourceLoaderVersion, resolveProjectTrust, withResourceLock } from "./pi";
 import { modelFilesFingerprint } from "./model-files";
+import { isEnvironmentHidden, saveEnvironmentVisibility, WEB_MODELS_FILE } from "./environment-providers";
 import { createSessionModelRuntime, releaseSessionModelRuntime } from "./session-model-runtime";
 import { getEnabledModelPatterns } from "./pi-settings";
 import { refreshSessionModels, reloadSessionsForCwd } from "./agent-manager";
@@ -60,6 +61,10 @@ export interface ProviderView {
 	builtIn: boolean;
 	authConfigured: boolean;
 	authSource?: string;
+	/** The environment still supplies a credential, but this provider was removed in PiWeb. */
+	environmentHidden?: boolean;
+	/** A subscription-only endpoint is unavailable for an API key. */
+	usageSupported?: boolean;
 	authReady: boolean;
 	authFastPath: boolean;
 	resolvedAuthSource?: string;
@@ -213,7 +218,7 @@ function workspaceCatalogInputs(cwd: string, agentDir: string): { inputs: string
 		catalogFileStamp(path.join(agentDir, "settings.json")), catalogFileStamp(path.join(agentDir, "trust.json")),
 		catalogFileStamp(path.join(cwd, ".pi", "settings.json")), trust.required, trust.trusted,
 	]);
-	return { resources, inputs: JSON.stringify([resources, modelFilesFingerprint(agentDir), catalogFileStamp(path.join(agentDir, "models-store.json"))]) };
+	return { resources, inputs: JSON.stringify([resources, modelFilesFingerprint(agentDir, [WEB_MODELS_FILE]), catalogFileStamp(path.join(agentDir, "models-store.json"))]) };
 }
 
 function workspaceCatalogCurrent(context: WorkspaceCatalogContext): boolean {
@@ -255,6 +260,7 @@ export function invalidateModelList(): void {
 	listCache = null;
 	authCheckCache.clear();
 	usageCache.clear();
+	usageJobs.clear();
 	usageEpoch += 1;
 	workspaceCatalogEpoch += 1;
 	workspaceCatalogs.clear();
@@ -323,7 +329,7 @@ export async function listModels(): Promise<{
 	providers: ProviderView[];
 	models: ModelView[];
 }> {
-	// 手改过 models.json / auth.json 时先刷新共享目录（只做两次 stat），再看缓存是不是还对得上
+	// 手改过配置时先刷新共享目录，再看缓存是不是还对得上
 	await refreshModelRuntimeIfFilesChanged();
 	if (listedGeneration !== modelRuntimeVersion()) {
 		listedGeneration = modelRuntimeVersion();
@@ -339,14 +345,21 @@ export async function listModels(): Promise<{
 }
 
 /** 对话里的模型选择器遵循 pi 的 enabledModels；设置页仍用完整目录 */
-export async function listModelsForPiWeb(runtime?: ModelRuntime): Promise<{ providers: ProviderView[]; models: ModelView[] }> {
+export async function listModelsForPiWeb(runtime?: ModelRuntime, readyOnly = false): Promise<{ providers: ProviderView[]; models: ModelView[] }> {
 	if (runtime) await refreshModelRuntimeIfFilesChanged();
-	const data = runtime ? await listModelsUncached(runtime) : await listModels();
+	const data = runtime ? await listModelsUncached(runtime, readyOnly) : await listModels();
 	const patterns = await getEnabledModelPatterns(getAgentDir());
 	return filterPiWebModelCatalog(data, patterns, runtime ?? await getModelRuntime());
 }
 
 async function filterPiWebModelCatalog(data: ModelCatalog, patterns: string[] | null, rt: ModelRuntime): Promise<ModelCatalog> {
+	const hidden = new Set(data.providers.filter((p) => p.environmentHidden).map((p) => p.id));
+	if (hidden.size) {
+		data = {
+			providers: data.providers.filter((p) => !hidden.has(p.id)),
+			models: data.models.filter((m) => !hidden.has(m.provider)),
+		};
+	}
 	if (!patterns?.length) return data;
 	const safeScopeRuntime = Object.create(rt) as ModelRuntime;
 	// Scope matching must not execute a credential command merely to render a picker.
@@ -361,7 +374,7 @@ async function filterPiWebModelCatalog(data: ModelCatalog, patterns: string[] | 
 }
 
 /** Discover the target workspace's declared providers without starting a session or MCP servers. */
-export async function listWorkspaceModelsForPiWeb(cwd: string): Promise<{ providers: ProviderView[]; models: ModelView[] }> {
+export async function listWorkspaceModelsForPiWeb(cwd: string, readyOnly = false): Promise<{ providers: ProviderView[]; models: ModelView[] }> {
 	const sourceAgentDir = path.resolve(getAgentDir());
 	const canonical = async (value: string) => fs.realpath(path.resolve(value)).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") return path.resolve(value);
@@ -369,7 +382,7 @@ export async function listWorkspaceModelsForPiWeb(cwd: string): Promise<{ provid
 	});
 	const [canonicalCwd, agentDir] = await Promise.all([canonical(cwd), canonical(sourceAgentDir)]);
 	const fold = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
-	const scope = JSON.stringify([fold(agentDir), fold(canonicalCwd)]);
+	const scope = JSON.stringify([fold(agentDir), fold(canonicalCwd), readyOnly]);
 	for (let attempt = 0; attempt < 3; attempt += 1) {
 		let job = workspaceCatalogJobs.get(scope);
 		// Bound distinct expensive builds without evicting an in-flight request and
@@ -379,7 +392,7 @@ export async function listWorkspaceModelsForPiWeb(cwd: string): Promise<{ provid
 			job = workspaceCatalogJobs.get(scope);
 		}
 		if (!job) {
-			job = readWorkspaceModelCatalog(canonicalCwd, agentDir, sourceAgentDir, scope);
+			job = readWorkspaceModelCatalog(canonicalCwd, agentDir, sourceAgentDir, scope, readyOnly);
 			workspaceCatalogJobs.set(scope, job);
 			const current = job;
 			void job.finally(() => { if (workspaceCatalogJobs.get(scope) === current) workspaceCatalogJobs.delete(scope); }).catch(() => undefined);
@@ -396,7 +409,7 @@ export async function listWorkspaceModelsForPiWeb(cwd: string): Promise<{ provid
 	throw new Error("模型或工作区配置正在变更，请稍后重试。");
 }
 
-async function readWorkspaceModelCatalog(cwd: string, agentDir: string, sourceAgentDir: string, scope: string): Promise<WorkspaceCatalogEntry> {
+async function readWorkspaceModelCatalog(cwd: string, agentDir: string, sourceAgentDir: string, scope: string, readyOnly: boolean): Promise<WorkspaceCatalogEntry> {
 	const before = workspaceCatalogInputs(cwd, agentDir);
 	await resourceLoaderReady(cwd);
 	const loader = getResourceLoader(cwd);
@@ -420,7 +433,8 @@ async function readWorkspaceModelCatalog(cwd: string, agentDir: string, sourceAg
 			virtual: [...runtime.pendingVirtualModelRegistrations],
 		};
 	});
-	const runtime = await createSessionModelRuntime(baseline);
+	// Refresh once after applying the workspace declarations, including native and virtual models.
+	const runtime = await createSessionModelRuntime(baseline, { refreshOnCreate: false });
 	try {
 		// Discovery queues registrations until a session binds them. Apply copies to
 		// this private catalog; consuming the discovery queue would affect later reads.
@@ -434,7 +448,7 @@ async function readWorkspaceModelCatalog(cwd: string, agentDir: string, sourceAg
 			try { runtime.registerVirtualModel(definition.definition); } catch { /* invalid declaration */ }
 		}
 		await runtime.refresh({ allowNetwork: false });
-		const value = freezeCatalog(await filterPiWebModelCatalog(await listModelsUncached(runtime), patterns, runtime));
+		const value = freezeCatalog(await filterPiWebModelCatalog(await listModelsUncached(runtime, readyOnly), patterns, runtime));
 		if (!workspaceCatalogCurrent(context)) throw new CatalogChangedDuringRead();
 		return { context, value, at: Date.now(), bytes: Buffer.byteLength(JSON.stringify(value)) };
 	} finally {
@@ -456,26 +470,17 @@ export function apisByUsage(models: ReadonlyArray<{ api?: unknown }>): string[] 
 }
 
 /** auth.json 各条目的凭证类型（顶层和 providers 两层都认）；读取失败不影响目录 */
-async function readStoredAuthTypes(): Promise<Map<string, "api_key" | "oauth">> {
+function storedAuthTypesOf(parsed: Record<string, unknown>): Map<string, "api_key" | "oauth"> {
 	const out = new Map<string, "api_key" | "oauth">();
-	try {
-		const parsed = await readJsonObjectSafe(path.join(getAgentDir(), "auth.json")) as Record<string, any>;
-		const entries: Array<[string, any]> = [
-			...Object.entries(parsed ?? {}),
-			...Object.entries(parsed?.providers ?? {}),
-		];
-		for (const [id, entry] of entries) {
-			if (out.has(id)) continue;
-			if (entry?.type === "oauth") out.set(id, "oauth");
-			else if (entry && typeof entry === "object" && [entry.apiKey, entry.api_key, entry.key].some((v) => typeof v === "string" && v.trim())) out.set(id, "api_key");
-		}
-	} catch {
-		/* missing or malformed auth.json: no stored credentials to classify */
+	for (const [id, entry] of [...Object.entries(parsed), ...Object.entries(isRecord(parsed.providers) ? parsed.providers : {})]) {
+		if (out.has(id) || !isRecord(entry)) continue;
+		if (entry.type === "oauth") out.set(id, "oauth");
+		else if ([entry.apiKey, entry.api_key, entry.key].some((v) => typeof v === "string" && v.trim())) out.set(id, "api_key");
 	}
 	return out;
 }
 
-async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
+async function listModelsUncached(sessionRuntime?: ModelRuntime, readyOnly = false): Promise<{
 	providers: ProviderView[];
 	models: ModelView[];
 }> {
@@ -495,7 +500,7 @@ async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
 	for (const [id, credential] of Object.entries(storedCredentials ?? {})) {
 		if (isRecord(credential) && credential.type === "api_key" && typeof credential.key === "string" && credential.key.startsWith("!")) commandProviderIds.add(id);
 	}
-	const storedAuthTypes = await readStoredAuthTypes();
+	const storedAuthTypes = storedAuthTypesOf(storedCredentials);
 	const out: ProviderView[] = [];
 	const models: ModelView[] = [];
 	// 认证探测逐个 await 时，N 个已配置供应商就是 N 次串行网络往返；并发做，单个超时不拖累整体
@@ -513,7 +518,11 @@ async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
 			let authReady = false;
 			let resolvedAuthSource: string | undefined;
 			let authError: string | undefined;
-			if (commandProviderIds.has(pid)) {
+			const environmentHidden = isEnvironmentHidden(rt, pid);
+			if (environmentHidden) {
+				// Keep the source for the restore action without resolving a credential.
+				resolvedAuthSource = auth?.label;
+			} else if (commandProviderIds.has(pid)) {
 				authReady = authFastPath;
 				authError = "此提供方通过命令读取凭证；打开目录不会执行该命令，连接时再验证。";
 			} else if (auth?.configured === true || authFastPath) {
@@ -534,12 +543,14 @@ async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
 					if (!sessionRuntime && !authError) authCheckCache.set(pid, { at: Date.now(), ready: authReady, source: resolvedAuthSource });
 				}
 			}
-			return { pid, p, auth, authFastPath, authReady, resolvedAuthSource, authError };
+			return { pid, p, auth, authFastPath, authReady, resolvedAuthSource, authError, environmentHidden };
 		}),
 	);
 	for (const c of checks) {
 		if (!c) continue;
-		const { pid, p, auth, authFastPath, authReady, resolvedAuthSource, authError } = c;
+		const { pid, p, auth, authFastPath, authReady, resolvedAuthSource, authError, environmentHidden } = c;
+		// A live picker does not need the unconfigured providers' model objects.
+		if (readyOnly && !authReady) continue;
 		const list = rt.getModels(pid) as any[];
 		const authTypes: Array<"api_key" | "oauth"> = [];
 		if (p.auth?.apiKey) authTypes.push("api_key");
@@ -554,6 +565,8 @@ async function listModelsUncached(sessionRuntime?: ModelRuntime): Promise<{
 			builtIn: builtInCatalog.has(pid),
 			authConfigured: auth?.configured === true,
 			authSource: auth?.source,
+			...(environmentHidden ? { environmentHidden: true } : {}),
+			...(pid === "anthropic" ? { usageSupported: rt.isUsingOAuth(pid) } : {}),
 			authReady,
 			authFastPath,
 			resolvedAuthSource,
@@ -603,6 +616,22 @@ export async function removeApiKey(providerId: string): Promise<void> {
 	const rt = await getModelRuntime();
 	await rt.logout(providerId);
 	await syncModelsAfterChange();
+}
+
+/** Environment discovery has no entry in auth.json to log out. Never mutate the OS environment. */
+export async function setEnvironmentProviderHidden(providerId: string, hidden: boolean): Promise<void> {
+	await refreshModelRuntimeIfFilesChanged();
+	const runtime = await getModelRuntime();
+	if (!(await getBuiltInCatalog()).has(providerId) || runtime.getProviderAuthStatus(providerId).source !== "environment") {
+		throw new CustomProvidersValidationError("该提供方不再使用环境变量，请刷新模型配置。");
+	}
+	if (hidden) {
+		const custom = await readCustomProviders();
+		if (Object.hasOwn(parseCustomProviders(custom.content).providers, providerId)) throw new CustomProvidersConflictError();
+	}
+	await saveEnvironmentVisibility(getAgentDir(), providerId, hidden);
+	invalidateModelList();
+	await refreshModelRuntimeIfFilesChanged();
 }
 
 interface ConfiguredCredential {
@@ -973,6 +1002,7 @@ export async function discoverModels(input: { baseUrl: string; api?: string; api
 
 
 const usageCache = new Map<string, { at: number; value: ProviderUsage | null }>();
+const usageJobs = new Map<string, Promise<ProviderUsage | null>>();
 let usageEpoch = 0;
 const USAGE_TTL_MS = 5 * 60_000;
 
@@ -985,11 +1015,19 @@ export async function providerUsage(providerId: string, force = false): Promise<
 	if (!probe) return null;
 	const cached = usageCache.get(providerId);
 	if (!force && cached && Date.now() - cached.at < USAGE_TTL_MS) return cached.value;
+	const pending = usageJobs.get(providerId);
+	if (pending) return pending;
 	const epoch = usageEpoch;
-	const value = await probe();
-	if (epoch !== usageEpoch) throw Object.assign(new Error("模型凭证已更新，请重新读取用量"), { code: "CONFIG_CHANGED" });
-	usageCache.set(providerId, { at: Date.now(), value });
-	return value;
+	const job = (async () => {
+		if (isEnvironmentHidden(await getModelRuntime(), providerId)) return null;
+		const value = await probe();
+		if (epoch !== usageEpoch) throw Object.assign(new Error("模型凭证已更新，请重新读取用量"), { code: "CONFIG_CHANGED" });
+		usageCache.set(providerId, { at: Date.now(), value });
+		return value;
+	})();
+	usageJobs.set(providerId, job);
+	try { return await job; }
+	finally { if (usageJobs.get(providerId) === job) usageJobs.delete(providerId); }
 }
 
 

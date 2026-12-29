@@ -26,6 +26,7 @@ import {
 import { encodeSessionId, decodeSessionId, isSessionId, getAgentDir } from "./agent-paths";
 
 import { modelFilesFingerprint, reloadStoredCredentials } from "./model-files";
+import { WEB_MODELS_FILE } from "./environment-providers";
 import { invalidateJsonFile } from "./agent-config";
 import { refreshSessionModelRuntimes } from "./session-model-runtime";
 import { createPiWebModelRuntime } from "./model-runtime-safe";
@@ -42,12 +43,13 @@ let modelRuntimePromise: Promise<PiModelRuntime> | null = null;
 let modelRuntimeRefresh: Promise<void> | null = null;
 /** 共享运行时每创建一次、每刷新结束一次就加一：模型列表缓存据此作废（见 models-service） */
 let modelRuntimeGeneration = 0;
-/** 上一次加载目录时 models.json / auth.json 的指纹 */
+/** Include Web-only visibility in availability refreshes, not the thinking probe cache key. */
+const runtimeFingerprint = () => modelFilesFingerprint(getAgentDir(), [WEB_MODELS_FILE]);
 let modelFilesSeen: string | null = null;
 
 export function getModelRuntime(): Promise<PiModelRuntime> {
 	if (!modelRuntimePromise) {
-		modelFilesSeen = modelFilesFingerprint(getAgentDir());
+		modelFilesSeen = runtimeFingerprint();
 		modelRuntimeGeneration += 1;
 		modelRuntimePromise = createPiWebModelRuntime().catch((err) => {
 			modelRuntimePromise = null;
@@ -73,14 +75,14 @@ export async function refreshModelRuntime(): Promise<void> {
 		do { await modelRuntimeRefresh; } while (modelRuntimeRefresh);
 		// A settings save may arrive after the current refresh already read its
 		// files. That save must wait for its own revision, not just the older work.
-		if (modelFilesFingerprint(getAgentDir()) === modelFilesSeen) return;
+		if (runtimeFingerprint() === modelFilesSeen) return;
 		return refreshModelRuntime();
 	}
 	const pending = modelRuntimePromise;
 	if (!pending) return;
 	// Capture the revision before reading, but publish it only after all runtimes
 	// have applied it. A write during this refresh remains detectable afterwards.
-	const refreshingFiles = modelFilesFingerprint(getAgentDir());
+	const refreshingFiles = runtimeFingerprint();
 	const refresh = (async () => {
 		try {
 			const runtime = await pending;
@@ -102,13 +104,13 @@ export async function refreshModelRuntime(): Promise<void> {
 	finally { if (modelRuntimeRefresh === refresh) modelRuntimeRefresh = null; }
 }
 
-/** 读目录的入口调用：models.json / auth.json 的指纹变了才刷新（两次 stat，不读内容）。返回是否刷新过。 */
+/** 读目录前只检查文件指纹，有变化才刷新。 */
 export async function refreshModelRuntimeIfFilesChanged(): Promise<boolean> {
 	// A different workspace may already be refreshing this same credential store.
 	// Do not read its new generation until that refresh has actually completed.
 	while (modelRuntimeRefresh) await modelRuntimeRefresh;
 	if (!modelRuntimePromise) return false;
-	if (modelFilesFingerprint(getAgentDir()) === modelFilesSeen) return false;
+	if (runtimeFingerprint() === modelFilesSeen) return false;
 	await refreshModelRuntime();
 	return true;
 }

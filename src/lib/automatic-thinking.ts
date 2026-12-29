@@ -131,6 +131,7 @@ export class ThinkingPolicy {
 	private writable = true;
 	private now: () => number;
 	private exact: Map<string, OfficialThinkingModel>;
+	private aliases = new Map<string, OfficialThinkingModel | undefined>();
 	readonly file: string;
 	constructor(private catalog: readonly OfficialThinkingModel[], private agentDir: string, private options: ThinkingPolicyOptions = {}) {
 		this.now = options.now ?? Date.now;
@@ -152,7 +153,8 @@ export class ThinkingPolicy {
 	}
 	resolve(model: ChatModel, runtime: ModelRuntime): ChatModel {
 		model = this.origins.get(model) ?? model;
-		const native = this.exact.get(JSON.stringify([model.provider, model.id]));
+		const identity = JSON.stringify([model.provider, model.id]);
+		const native = this.exact.get(identity);
 		if (!model.reasoning || model.thinkingLevelMap !== undefined) {
 			const unchangedOfficial = native && native.reasoning === model.reasoning && THINKING_LEVELS.every((level) => native.thinkingLevelMap?.[level] === model.thinkingLevelMap?.[level as keyof typeof model.thinkingLevelMap]);
 			metadata.set(model, { source: unchangedOfficial ? "official" : model.thinkingLevelMap !== undefined ? "custom" : "default", status: "none" }); return model;
@@ -160,10 +162,17 @@ export class ThinkingPolicy {
 		if (runtime.getRegisteredProviderIds().includes(model.provider)) {
 			metadata.set(model, { source: "default", status: "none" }); return model; // extension-owned model policy stays with its extension
 		}
-		const official = native ?? matchOfficialThinkingModel(model, this.catalog);
+		// Only the immutable SDK catalog participates here. Never cache a user's overrides or probe results by ID.
+		if (!native && !this.aliases.has(identity)) {
+			if (this.aliases.size >= CACHE_LIMIT) this.aliases.delete(this.aliases.keys().next().value!);
+			this.aliases.set(identity, matchOfficialThinkingModel(model, this.catalog));
+		}
+		const official = native ?? this.aliases.get(identity);
 		let map = official?.thinkingLevelMap;
 		let info: ThinkingMetadata = { source: official ? "official" : "default", status: "none", ...(official ? { officialModel: `${official.provider}/${official.id}` } : {}) };
-		if (!official) {
+		const enabled = !official && (this.options.allowBackground ?? (process.env.NODE_ENV !== "test" && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "") && /^(1|true|yes)$/i.test(process.env.PIWEB_AUTO_THINKING_PROBE ?? "") && process.env.NEXT_PHASE !== "phase-production-build"));
+		// No cached or requested probe means no reason to stat configuration files per model.
+		if (!official && (enabled || this.cache.size || this.pending.size)) {
 			const revision = modelFilesFingerprint(this.agentDir);
 			const key = createHash("sha256").update(JSON.stringify([PI_AI_VERSION, this.agentDir, model.provider, model.id, model.api, model.baseUrl,
 				model.compat, model.headers, revision])).digest("hex");
@@ -171,7 +180,6 @@ export class ThinkingPolicy {
 			if (saved && saved.expiresAt > this.now()) {
 				map = saved.map; info = { source: map ? "probe" : "default", status: saved.status };
 			} else {
-				const enabled = this.options.allowBackground ?? (process.env.NODE_ENV !== "test" && !/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "") && /^(1|true|yes)$/i.test(process.env.PIWEB_AUTO_THINKING_PROBE ?? "") && process.env.NEXT_PHASE !== "phase-production-build");
 				if (enabled && !this.controller.signal.aborted && ["openai-completions", "openai-responses"].includes(model.api)
 					&& runtime.hasConfiguredAuth(model.provider) && !this.pending.has(key) && this.queue.length < 32) {
 					this.pending.set(key, "queued"); this.queue.push({ key, model, runtime, revision });
@@ -254,6 +262,11 @@ export async function attachThinkingPolicy(runtime: ModelRuntime, agentDir = get
 		policy = officialCatalog().then(async (catalog) => { const service = new ThinkingPolicy(catalog, root); await service.load(); return service; });
 		policies.set(root, policy);
 		if (policies.size > 32) policies.delete(policies.keys().next().value!);
+		if (process.env.NODE_ENV !== "test") registerShutdownHook(() => Promise.allSettled([...policies.values()].map(async (pending) => {
+			const service = await pending;
+			service.stop();
+			await service.settle();
+		})), { name: "thinking-probes" });
 	}
 	const service = await policy;
 	const apply = (model: ChatModel) => service.resolve(model, runtime);
@@ -269,5 +282,4 @@ export async function attachThinkingPolicy(runtime: ModelRuntime, agentDir = get
 	runtime.getAvailableSnapshot = () => available().map(apply);
 	runtime.getAvailable = async (...args) => (await getAvailable(...args)).map(apply);
 	runtime.getPhysicalModel = (provider, id) => { const model = physical(provider, id); return model && apply(model); };
-	if (process.env.NODE_ENV !== "test") registerShutdownHook(() => { service.stop(); return service.settle(); }, { name: "thinking-probes" });
 }

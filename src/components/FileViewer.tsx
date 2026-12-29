@@ -33,6 +33,7 @@ import { IconCopyOutline16, IconDownloadOutline16, IconEditOutline16 } from "@/c
 import type { FilePreview } from "@/lib/files-service";
 
 type Mode = "diff" | "content" | "render";
+const NO_HISTORY: GrowthApi["rounds"] = [];
 type SnapshotPreview = FilePreview & { contentOmitted?: boolean };
 type ReadError = Error & { status?: number; code?: string };
 
@@ -325,9 +326,8 @@ export function FileViewer({
 	const [refreshKey, setRefreshKey] = useState(0);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState<number>(() => readStoredViewerZoom());
-	const [mode, setMode] = useState<Mode>("diff");
+	const [modeChoice, setModeChoice] = useState<{ source: string; mode: Mode } | null>(null);
 	const [diffLayout, setDiffLayout] = useState<DiffLayout>("inline");
-	const [modeTouched, setModeTouched] = useState(false);
 	const [folded, setFolded] = useState(true);
 	const [busyHunk, setBusyHunk] = useState<number | null>(null);
 	const [busyFileAction, setBusyFileAction] = useState(false);
@@ -393,24 +393,29 @@ export function FileViewer({
 	}, []);
 
 	const activeTab = state.tabs.find((tab) => tab.path === state.active) ?? null;
-	const change = useMemo(() => (activeTab ? growth.changes.find((c) => c.path === activeTab.path) ?? null : null), [activeTab, growth.changes]);
+	const snapshotTab = activeTab && !activeTab.lazy && !activeTab.git && !activeTab.artifact && activeTab.kind !== "upload" ? activeTab : null;
+	const change = useMemo(() => snapshotTab ? growth.changes.find((c) => c.path === snapshotTab.path) ?? null : null, [snapshotTab, growth.changes]);
 	const isMarkdown = Boolean(activeTab && /\.(md|mdx|markdown)$/i.test(activeTab.path));
-	const range = activeTab?.artifact ? null : growth.range;
+	const range = snapshotTab ? growth.range : null;
+	const historyRounds = range ? growth.rounds : NO_HISTORY;
+	const historySelection = range ? growth.selected : null;
+	const diskNotice = activeTab?.lazy && growth.rounds.length > 0 ? "disk" : null;
+	// Resolve the initial mode before issuing a request. Markdown rendering and source use identical bytes.
+	const modeSource = JSON.stringify([cwd, state.active, activeTab?.git?.mode, activeTab?.git?.hash, activeTab?.lazy, activeTab?.kind]);
+	const mode: Mode = modeChoice?.source === modeSource ? modeChoice.mode
+		: activeTab?.git || change ? "diff" : isMarkdown ? "render" : "content";
+	const readDiff = mode === "diff";
 	const gitKeyPart = activeTab?.git ? `${activeTab.git.mode}:${activeTab.git.hash ?? ""}:${gitRefreshKey}` : "";
-	const contentKey = activeTab ? `${cwd}|${activeTab.path}|${mode}|${gitKeyPart}|${range?.from ?? ""}|${range?.to ?? ""}|${change?.status ?? ""}|${refreshKey}` : null;
+	const contentKey = activeTab ? `${modeSource}|${readDiff}|${gitKeyPart}|${range?.from ?? ""}|${range?.to ?? ""}|${change?.status ?? ""}|${refreshKey}` : null;
 
 	// 切页签：模式按是否有改动自动选，用户手动切过才保留
 	useEffect(() => {
-		setModeTouched(false);
+		setModeChoice(null);
 		setDirFallback(null);
 		setLinkError(null);
 		setTemplateEditing(false);
 		setTemplateError(null);
-	}, [state.active, activeTab?.git?.mode, activeTab?.git?.hash, cwd]);
-	useEffect(() => {
-		if (modeTouched || !activeTab) return;
-		setMode(activeTab.kind !== "upload" && (activeTab.git || (change && !activeTab.lazy)) ? "diff" : isMarkdown ? "render" : "content");
-	}, [activeTab, change, isMarkdown, modeTouched]);
+	}, [modeSource]);
 
 	/** A file link may point at a directory. List it only when the file API identifies it as one. */
 	const [dirFallback, setDirFallback] = useState<string | null>(null);
@@ -584,8 +589,8 @@ export function FileViewer({
 				if (!canTryAnotherSource(error)) throw error;
 				if ((error as ReadError).status !== 404) return diskContent("revisionDisk", error);
 				// A deleted or renamed file may still have a readable version in an earlier round.
-				const upto = growth.selected ? growth.rounds.findIndex((round) => round.commit === growth.selected!.commit) : growth.rounds.length - 1;
-				const prior = growth.rounds.slice(0, upto + 1).reverse().find((round) =>
+				const upto = historySelection ? historyRounds.findIndex((round) => round.commit === historySelection.commit) : historyRounds.length - 1;
+				const prior = historyRounds.slice(0, upto + 1).reverse().find((round) =>
 					round.changes.some((item) => item.path === tab.path || item.from === tab.path),
 				);
 				const priorTree = prior?.changes.some((item) => (item.status === "D" && item.path === tab.path) || (item.status === "R" && item.from === tab.path))
@@ -629,7 +634,7 @@ export function FileViewer({
 					return;
 				}
 				if (tab.git) {
-					if (mode === "diff") {
+					if (readDiff) {
 						const gitUrl = `/api/git?${q}&diff=${encodeURIComponent(tab.path)}&mode=${encodeURIComponent(tab.git.mode)}&full=1${tab.git.hash ? `&hash=${encodeURIComponent(tab.git.hash)}` : ""}${tab.from ? `&from=${encodeURIComponent(tab.from)}` : ""}`;
 						let data: { patch: string; binary: boolean; truncated: boolean };
 						try {
@@ -657,10 +662,10 @@ export function FileViewer({
 				}
 				if (tab.lazy || !range) {
 					// 会话还没有任何快照时整棵树都是磁盘条目，「不在快照里」的提示会误导
-					await diskContent(tab.lazy && growth.rounds.length > 0 ? "disk" : null);
+					await diskContent(diskNotice);
 					return;
 				}
-				if (mode === "diff") {
+				if (readDiff) {
 					if (!change) {
 						await snapshotContent(range.to, "nochange");
 						return;
@@ -698,7 +703,7 @@ export function FileViewer({
 			alive = false;
 			controller.abort();
 		};
-	}, [state.open, activeTab, contentKey, cwd, mode, range, change, growth.rounds, growth.selected, refreshKey, t.viewerLoadFailed, openQuickSearch, resolveTabTo]);
+	}, [state.open, activeTab, contentKey, cwd, readDiff, range, change, historyRounds, historySelection, diskNotice, refreshKey, t.viewerLoadFailed, openQuickSearch, resolveTabTo]);
 
 	// 键盘：Esc 关（先关快速打开）、Ctrl/⌘+W 关页签、Ctrl/⌘+P 快速打开、Ctrl/⌘+=/−/0 缩放、[ ] 上一处下一处
 	useEffect(() => {
@@ -1172,10 +1177,7 @@ export function FileViewer({
 											role="radio"
 											aria-checked={mode === m}
 											data-active={mode === m}
-											onClick={() => {
-												setModeTouched(true);
-												setMode(m);
-											}}
+											onClick={() => setModeChoice({ source: modeSource, mode: m })}
 										>
 											{m === "diff" ? t.viewerModeDiff : m === "content" ? t.viewerModeContent : t.viewerModeRender}
 										</button>
@@ -1185,7 +1187,7 @@ export function FileViewer({
 							{!isDir && (activeTab.lazy || isUpload) && !activeTab.git && isMarkdown && !templateEditing && (
 								<span className="pw-seg" role="radiogroup">
 									{(["content", "render"] as Mode[]).map((m) => (
-										<button key={m} type="button" role="radio" aria-checked={mode === m} data-active={mode === m} onClick={() => { setModeTouched(true); setMode(m); }}>
+										<button key={m} type="button" role="radio" aria-checked={mode === m} data-active={mode === m} onClick={() => setModeChoice({ source: modeSource, mode: m })}>
 											{m === "content" ? t.viewerModeContent : t.viewerModeRender}
 										</button>
 									))}

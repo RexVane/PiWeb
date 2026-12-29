@@ -46,7 +46,7 @@ beforeEach(() => {
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
 		const url = String(input);
 		const data = url === "/api/sessions" ? { sessions: [], running: {}, workspaceRegistry: { workspaces: [], removedWorkspaces: [], aliases: {}, archivedSessions: [] } }
-			: url === "/api/models" ? { models: [model], providers: [{ id: "test", name: "Test", authReady: true }] }
+			: url.startsWith("/api/models?view=picker") ? { models: [model], providers: [{ id: "test", name: "Test", authReady: true }] }
 			: { modelThinkingLevels: {} };
 		return new Response(JSON.stringify({ success: true, data }), { headers: { "Content-Type": "application/json" } });
 	}));

@@ -5,8 +5,8 @@ import { statSync } from "node:fs";
 import path from "node:path";
 
 /** File identity/change time also catches atomic replacement and same-size rewrites with restored mtime. */
-export function modelFilesFingerprint(agentDir: string): string {
-	return ["models.json", "auth.json"]
+export function modelFilesFingerprint(agentDir: string, extraFiles: string[] = []): string {
+	return ["models.json", "auth.json", ...extraFiles]
 		.map((name) => {
 			try {
 				const stat = statSync(path.join(agentDir, name), { bigint: true });

@@ -356,7 +356,7 @@ export async function isPiWebRunning(base, { fetchImpl = fetch, timeoutMs = 1500
 }
 
 /** 预热要打的四个首屏路由（会话列表 / 工作区 / 模型目录 / pi 设置） */
-export const FIRST_PAINT_ROUTES = ["/api/sessions", "/api/workspaces", "/api/models", "/api/pi-settings"];
+export const FIRST_PAINT_ROUTES = ["/api/sessions", "/api/workspaces", "/api/models?view=picker", "/api/pi-settings"];
 
 /** @param {number} ms @param {AbortSignal} [signal] */
 function delay(ms, signal) {

@@ -335,7 +335,7 @@ describe("confirmed session pin state", () => {
 				return new Promise<Response>((done) => { finish = done; });
 			}
 			return response(url === "/api/sessions" ? { sessions: [session], running: {}, workspaceRegistry: registry }
-				: url === "/api/workspaces" ? registry : url === "/api/models" ? { models: [], providers: [] } : {});
+				: url === "/api/workspaces" ? registry : url.startsWith("/api/models?view=picker") ? { models: [], providers: [] } : {});
 		}));
 		const hook = renderHook(() => usePiWeb());
 		await waitFor(() => expect(hook.result.current.sessions).toHaveLength(1));

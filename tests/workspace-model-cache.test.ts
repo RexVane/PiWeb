@@ -93,7 +93,18 @@ it("joins concurrent readers and reuses only an immutable data snapshot", async 
 	expect(results.every((value) => value === results[0])).toBe(true);
 	expect(await listWorkspaceModelsForPiWeb(path.join(workspace, "."))).toBe(results[0]);
 	expect(state.create).toHaveBeenCalledTimes(1); expect(state.release).toHaveBeenCalledTimes(1);
+	expect(state.create).toHaveBeenCalledWith(expect.anything(), { refreshOnCreate: false });
+	expect(state.refresh).toHaveBeenCalledTimes(1);
 	expect(() => results[0].models[0].input.push("image")).toThrow();
+});
+
+it("separates picker results from complete catalogs and observes visibility changes", async () => {
+	const [picker, all] = await Promise.all([listWorkspaceModelsForPiWeb(workspace, true), listWorkspaceModelsForPiWeb(workspace)]);
+	expect(picker.models).toHaveLength(0);
+	expect(all.models).toHaveLength(1);
+	expect(await listWorkspaceModelsForPiWeb(workspace, true)).toBe(picker);
+	await fs.writeFile(path.join(state.agentDir, "web-models.json"), '{"hiddenEnvironmentProviders":["anthropic"]}');
+	expect(await listWorkspaceModelsForPiWeb(workspace, true)).not.toBe(picker);
 });
 
 it("isolates same-named providers by workspace and agent directory", async () => {

@@ -93,6 +93,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	maximized,
 	onToggleMaximize,
 	growth,
+	fileHistoryOpen,
+	onFileHistoryChange,
 	workspaceName,
 	hasSession,
 	running,
@@ -129,6 +131,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	onToggleMaximize?: () => void;
 	/** 项目入口用的生长视图状态(AppShell 里 useGrowth 不随抽屉卸载) */
 	growth: GrowthApi;
+	fileHistoryOpen?: boolean;
+	onFileHistoryChange?: (open: boolean) => void;
 	workspaceName: string;
 	hasSession: boolean;
 	/** 本会话正在运行:时间轴末尾显示「本轮进行中」 */
@@ -371,6 +375,10 @@ export const DrawerPanel = memo(function DrawerPanel({
 				{renderSlot(
 					"project",
 					<ProjectPanel
+						active={activeTool === "project"}
+						historyOpen={fileHistoryOpen}
+						onHistoryChange={onFileHistoryChange}
+						refreshKey={gitRefreshKey}
 						growth={growth}
 						workspaceName={workspaceName}
 						cwd={cwd}

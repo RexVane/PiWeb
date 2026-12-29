@@ -1188,7 +1188,7 @@ export function usePiWeb() {
 			try {
 				const cachedEtag = modelsEtagRef.current?.key === key ? modelsEtagRef.current.etag : undefined;
 				const r = await fetch(
-					`/api/models${currentId ? `?session=${encodeURIComponent(currentId)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}` : cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+					`/api/models?view=picker${currentId ? `&session=${encodeURIComponent(currentId)}` : ""}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}`,
 					{ signal: controller.signal, ...(cachedEtag ? { headers: { "If-None-Match": cachedEtag } } : {}) },
 				);
 				if (r.status === 304) {

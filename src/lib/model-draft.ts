@@ -197,10 +197,11 @@ export function serializeModelDraft(model: Omit<ModelDraft, "name"> & { name?: s
 	} else if (!Object.is(vision, original?.vision)) {
 		result.input = modelInputFor(vision);
 	}
-	// reasoning 是三态：true/false 是用户或端点明确表态，undefined 表示不表态（沿用源值）。
-	// pi 缺省 false，所以只有显式 true 才有意义，但 false 也要能写下去（推翻源里的 true）。
+	// 与视觉相同，选回「未声明」要撤销已有声明，让能力补全重新判断。手动档位独立保存。
 	const reasoning = model.reasoning;
-	if (reasoning !== undefined && !Object.is(reasoning, original?.reasoning)) {
+	if (reasoning === undefined) {
+		if (original?.reasoning !== undefined) delete result.reasoning;
+	} else if (reasoning !== original?.reasoning) {
 		result.reasoning = reasoning;
 	}
 	if (JSON.stringify(model.thinkingRows) !== JSON.stringify(original?.thinkingRows)) {

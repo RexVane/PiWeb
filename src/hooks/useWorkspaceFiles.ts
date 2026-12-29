@@ -45,7 +45,6 @@ async function fetchIndex(cwd: string): Promise<CachedIndex> {
 		truncated: data.truncated,
 		warning: typeof data.warning === "string" ? data.warning : undefined,
 	};
-	cache.set(cwd, entry);
 	return entry;
 }
 
@@ -57,9 +56,22 @@ async function fetchIndex(cwd: string): Promise<CachedIndex> {
 function loadIndex(cwd: string): Promise<CachedIndex> {
 	const running = inflight.get(cwd);
 	if (running) return running;
-	const promise = fetchIndex(cwd).finally(() => inflight.delete(cwd));
+	const promise = fetchIndex(cwd).then((entry) => {
+		if (inflight.get(cwd) === promise) {
+			cache.delete(cwd);
+			cache.set(cwd, entry);
+			if (cache.size > 16) cache.delete(cache.keys().next().value!);
+		}
+		return entry;
+	}).finally(() => { if (inflight.get(cwd) === promise) inflight.delete(cwd); });
 	inflight.set(cwd, promise);
 	return promise;
+}
+
+/** Refreshing Files invalidates the next search without canceling other consumers' requests. */
+export function invalidateWorkspaceFiles(cwd: string): void {
+	cache.delete(cwd);
+	inflight.delete(cwd);
 }
 
 /** 一次性取工作区文件索引（复用缓存与并发去重），供裸文件名自动解析等按需查找使用 */
@@ -69,7 +81,7 @@ export function loadWorkspaceFiles(cwd: string): Promise<CachedIndex> {
 	return loadIndex(cwd);
 }
 
-export function useWorkspaceFiles(cwd: string, enabled: boolean): WorkspaceFiles {
+export function useWorkspaceFiles(cwd: string, enabled: boolean, refreshKey?: string | number): WorkspaceFiles {
 	const [state, setState] = useState<WorkspaceFiles>({ status: "idle", candidates: [], source: null, truncated: false, error: null });
 	const scope = useRef<{ cwd: string; controller: AbortController }>({ cwd: "", controller: new AbortController() });
 
@@ -99,7 +111,7 @@ export function useWorkspaceFiles(cwd: string, enabled: boolean): WorkspaceFiles
 			},
 		);
 		return () => controller.abort();
-	}, [cwd, enabled]);
+	}, [cwd, enabled, refreshKey]);
 
 	return state;
 }

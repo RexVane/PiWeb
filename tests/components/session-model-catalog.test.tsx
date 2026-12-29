@@ -63,12 +63,12 @@ it("requests the active session's catalog and ignores slower responses from prev
 	await waitFor(() => expect(pending).toHaveLength(2));
 	expect(pending[0].signal.aborted).toBe(true);
 	const firstId = hook.result.current.currentId;
-	expect(pending[1].url).toBe(`/api/models?session=${encodeURIComponent(firstId!)}`);
+	expect(pending[1].url).toBe(`/api/models?view=picker&session=${encodeURIComponent(firstId!)}`);
 	act(() => hook.result.current.openSession("/b.jsonl"));
 	await waitFor(() => expect(pending).toHaveLength(3));
 	expect(pending[1].signal.aborted).toBe(true);
 	expect(hook.result.current.models).toBeNull();
-	expect(pending[2].url).toBe(`/api/models?session=${encodeURIComponent(hook.result.current.currentId!)}`);
+	expect(pending[2].url).toBe(`/api/models?view=picker&session=${encodeURIComponent(hook.result.current.currentId!)}`);
 	await act(async () => pending[2].resolve(response(catalog("b"))));
 	expect(hook.result.current.models?.models[0].provider).toBe("b");
 	await act(async () => { pending[1].resolve(response(catalog("a"))); pending[0].resolve(response(catalog("global"))); });
@@ -123,7 +123,7 @@ it("cancels a previous workspace catalog and the active request on unmount", asy
 	act(() => hook.result.current.setModelCwd("/workspace-b"));
 	expect(pending).toHaveLength(2);
 	expect(pending[0].signal.aborted).toBe(true);
-	expect(pending[1].url).toBe("/api/models?cwd=%2Fworkspace-b");
+	expect(pending[1].url).toBe("/api/models?view=picker&cwd=%2Fworkspace-b");
 	hook.unmount();
 	expect(pending[1].signal.aborted).toBe(true);
 	await act(async () => { pending[0].resolve(response(catalog("global"))); pending[1].resolve(response(catalog("b"))); });

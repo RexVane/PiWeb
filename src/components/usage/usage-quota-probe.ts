@@ -27,6 +27,8 @@ export interface QuotaProviderLike {
 	authReady?: boolean;
 	authConfigured?: boolean;
 	authCommand?: boolean;
+	usageSupported?: boolean;
+	environmentHidden?: boolean;
 	storedAuthType?: "api_key" | "oauth";
 	authTypes?: string[];
 }
@@ -58,12 +60,12 @@ export function selectQuotaProviderTargets(providers: readonly QuotaProviderLike
 	const seen = new Set<string>();
 	const collected: Array<QuotaProviderTarget & { order: number }> = [];
 	for (const provider of providers) {
-		if (!provider || typeof provider.id !== "string") continue;
+		if (!provider || typeof provider.id !== "string" || provider.environmentHidden) continue;
 		const order = QUOTA_PROVIDER_ORDER.get(provider.id);
 		if (order === undefined || seen.has(provider.id)) continue;
 		seen.add(provider.id);
 		const authCommand = provider.authCommand === true;
-		const authReady = provider.authReady === true;
+		const authReady = provider.authReady === true && provider.usageSupported !== false;
 		const eligible = authReady && !authCommand;
 		const blockedReason: QuotaProviderTarget["blockedReason"] = eligible ? undefined : authCommand ? "auth-command" : "not-ready";
 		collected.push({

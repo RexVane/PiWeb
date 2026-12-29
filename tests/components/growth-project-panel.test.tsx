@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProjectPanel, roundTitle } from "@/components/ProjectPanel";
+import { ProjectHistoryPanel as ProjectPanel, roundTitle } from "@/components/ProjectPanel";
 import type { GrowthApi, GrowthEntry } from "@/hooks/useGrowth";
 import { buildTree } from "@/lib/growth-tree";
 

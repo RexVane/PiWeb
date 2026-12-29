@@ -24,7 +24,7 @@ describe("themed ConfirmDialog in SettingsPanel / PluginsSection", () => {
 		const savedBodies: any[] = [];
 		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
-			if (url === "/api/models?custom=1") {
+			if (url === "/api/models?view=settings") {
 				return {
 					ok: true,
 					status: 200,

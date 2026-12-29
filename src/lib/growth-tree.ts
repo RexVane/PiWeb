@@ -63,9 +63,11 @@ export function ancestorsOf(path: string): string[] {
 	return out.reverse();
 }
 
+const treeOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 function compareNodes(a: TreeNode, b: TreeNode): number {
 	if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
-	return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+	return treeOrder.compare(a.name, b.name);
 }
 
 function emptyCounts(): NonNullable<TreeNode["counts"]> {
@@ -170,7 +172,7 @@ export function flattenTree(root: TreeNode, expanded: Set<string>, opts: { onlyC
 	const matches = (node: TreeNode): boolean => {
 		if (opts.onlyChanges && !hasChanges(node)) return false;
 		if (!needle) return true;
-		if (node.kind === "file") return node.name.toLowerCase().includes(needle);
+		if (node.kind === "file") return (needle.includes("/") ? node.path : node.name).toLowerCase().includes(needle);
 		return (node.children ?? []).some(matches);
 	};
 	const walk = (node: TreeNode, depth: number) => {

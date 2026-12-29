@@ -30,7 +30,7 @@ function setup(picker: Record<string, unknown>) {
 		const body = init?.body ? JSON.parse(String(init.body)) : {};
 		let data: unknown;
 		if (url === "/api/sessions") data = { sessions: [], running: {}, workspaceRegistry: registry };
-		else if (url === "/api/models") data = { providers: [], models: [] };
+		else if (url === "/api/models?view=picker") data = { providers: [], models: [] };
 		else if (url === "/api/workspaces") {
 			if (body.action === "pick") data = picker;
 			else {

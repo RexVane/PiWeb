@@ -136,7 +136,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 		setBusy(true);
 		setPhase((current) => (current === "ready" ? current : "loading"));
 		try {
-			const response = await clientFetch("/api/models?custom=1", { timeoutMs: 30_000, signal: controller.signal });
+			const response = await clientFetch("/api/models?view=usage", { timeoutMs: 30_000, signal: controller.signal });
 			const json = (await response.json().catch(() => null)) as { success?: boolean; data?: { providers?: QuotaProviderLike[] } } | null;
 			if (seq !== seqRef.current || controller.signal.aborted) return;
 			if (!response.ok || !json || json.success === false) throw new Error("models request failed");

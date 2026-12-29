@@ -356,8 +356,7 @@ export function AppShell() {
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [drawerMaximized, setDrawerMaximized] = useState(false);
 	const toggleDrawerMaximize = useCallback(() => setDrawerMaximized(value => !value), []);
-	/** useGrowth 的"落到最新轮":它在 AppShell 里、不随抽屉卸载,所以必须显式调用 */
-	const growthSelectLatest = useRef<() => void>(() => {});
+	const [fileHistoryOpen, setFileHistoryOpen] = useState(false);
 	const [heroCwd, setHeroCwd] = useState("");
 	heroStorage.current = { key: heroDraftKey, cwd: heroCwd };
 	const [heroModel, setHeroModel] = useState<{ provider: string; id: string } | null>(null);
@@ -1202,12 +1201,16 @@ export function AppShell() {
 	const viewerCwd = currentPath ? snapshot?.cwd || currentSession?.cwd || "" : panelCwd;
 	const viewer = useFileViewer({ sessionPath: currentPath, cwd: viewerCwd });
 	const { open: viewerOpen, openStatic: viewerOpenStatic } = viewer;
+	const filesVisible = drawerOpen && drawerSection === "project" && !selected && activeView === "chat";
+	useEffect(() => { setFileHistoryOpen(false); }, [filesVisible, panelCwd, currentPath]);
+	const viewerTab = viewer.state.tabs.find((tab) => tab.path === viewer.state.active);
+	const viewerNeedsHistory = viewer.state.open && Boolean(viewerCwd) && !viewerTab?.lazy && !viewerTab?.git && viewerTab?.kind !== "upload";
 	const growth = useGrowth({
 		cwd: panelCwd,
 		sessionPath: currentPath,
 		liveRounds: state.growth.rounds,
 		runtimeError: state.growth.error,
-		active: drawerOpen || (viewer.state.open && Boolean(viewerCwd)),
+		active: (filesVisible && fileHistoryOpen) || viewerNeedsHistory,
 		watchRounds: Boolean(currentPath),
 		connected: state.connected,
 	});
@@ -1277,14 +1280,6 @@ export function AppShell() {
 	}, [closeSettings, openSessionAndCloseMobileNav]);
 	const closeSelected = useCallback(() => setSelected(null), []);
 	const closeDrawer = useCallback(() => toggleDrawer(false), [toggleDrawer]);
-	// 打开面板时落在最新轮:useGrowth 活在 AppShell 里、不随抽屉卸载,state 不会自己回到最新,
-	// 所以每次进入项目入口(或换了工作区)都显式选一次最新轮，并重置目录展开。
-	// 新轮次出现时不再自动跳——用户打开面板后停在哪一轮就是哪一轮。
-	growthSelectLatest.current = growth.selectLatest;
-	useEffect(() => {
-		if (!drawerOpen || drawerSection !== "project") return;
-		growthSelectLatest.current();
-	}, [drawerOpen, drawerSection, panelCwd]);
 	const jumpToChat = useCallback((messageId: string) => {
 		setDrawerMaximized(false);
 		requestAnimationFrame(() => {
@@ -1527,6 +1522,8 @@ export function AppShell() {
 					onToggleMaximize={toggleDrawerMaximize}
 					onClose={closeDrawer}
 					growth={growth}
+					fileHistoryOpen={fileHistoryOpen}
+					onFileHistoryChange={setFileHistoryOpen}
 					workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
 					hasSession={Boolean(currentPath)}
 					running={isStreaming}

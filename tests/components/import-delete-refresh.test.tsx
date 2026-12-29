@@ -44,7 +44,7 @@ beforeEach(() => {
 		}
 		return response(url === "/api/workspaces" ? { workspaces: ["/ws"] }
 			: url === "/api/sessions" ? { sessions: [], running: {}, workspaceRegistry: { workspaces: [], removedWorkspaces: [], aliases: {}, archivedSessions: [] } }
-			: url === "/api/models" ? { models: [], providers: [] } : {});
+			: url.startsWith("/api/models?view=picker") ? { models: [], providers: [] } : {});
 	}));
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });

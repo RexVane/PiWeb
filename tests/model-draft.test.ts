@@ -130,6 +130,13 @@ describe("模型字段（视觉 / 容量）不替用户猜", () => {
 		expect(serializeModelDraft({ ...modelDraftFromConfig(source), vision: undefined })).not.toHaveProperty("input");
 	});
 
+	it.each([true, false])("撤销推理声明 %s 时保留手动档位和其他字段", (reasoning) => {
+		const source = { id: "m", thinkingLevelMap: { low: null, high: "deep" }, compat: { vendor: "option" } };
+		const draft = modelDraftFromConfig({ ...source, reasoning });
+		expect(serializeModelDraft({ ...draft, reasoning: undefined })).toEqual(source);
+		expect(serializeModelDraft({ ...draft, reasoning: !reasoning })).toEqual({ ...source, reasoning: !reasoning });
+	});
+
 	it("已有值原样保留；用户清空的字段就删掉", () => {
 		const source = { id: "m", contextWindow: 200_000, maxTokens: 8_192, input: ["text"] };
 		expect(serializeModelDraft({ ...modelDraftFromConfig(source) })).toEqual(source);

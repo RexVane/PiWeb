@@ -20,6 +20,8 @@ export interface GrowthTreeProps {
 	fresh?: Set<string>;
 	filter?: string;
 	onlyChanges?: boolean;
+	/** The live Files view has no snapshot boundary. Keep actions enabled on lazy rows. */
+	workspaceFiles?: boolean;
 	/** 查看器里正在看的文件 */
 	selectedPath?: string | null;
 	onToggleDir: (path: string) => void;
@@ -58,6 +60,7 @@ export const GrowthTree = memo(function GrowthTree({
 	fresh,
 	filter = "",
 	onlyChanges = false,
+	workspaceFiles = false,
 	selectedPath,
 	onToggleDir,
 	onExpandLazy,
@@ -114,7 +117,7 @@ export const GrowthTree = memo(function GrowthTree({
 	);
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-		if (!rows.length) return;
+		if (!rows.length || e.target !== e.currentTarget) return;
 		const idx = Math.max(0, rows.findIndex((r) => treeNodeKey(r.node) === focused));
 		const row = rows[idx];
 		const focusRow = (i: number) => {
@@ -201,7 +204,7 @@ export const GrowthTree = memo(function GrowthTree({
 							onReference={onReference}
 							onOpenEditor={onOpenEditor}
 							pendingLabel={t.growthPending}
-							lazyLabel={t.growthLazyDir}
+							lazyLabel={workspaceFiles ? undefined : t.growthLazyDir}
 							deletedLabel={t.growthStatD}
 							referenceLabel={t.fileReference}
 							editorLabel={t.fileOpenEditor}
@@ -243,7 +246,7 @@ const TreeRow = memo(function TreeRow({
 	onReference?: (path: string) => void;
 	onOpenEditor?: (path: string) => void;
 	pendingLabel: string;
-	lazyLabel: string;
+	lazyLabel?: string;
 	deletedLabel: string;
 	referenceLabel: string;
 	editorLabel: string;
@@ -253,7 +256,7 @@ const TreeRow = memo(function TreeRow({
 	const isDir = node.kind === "dir";
 	const color = statusColor(node.status);
 	const badge = isDir ? dirBadge(node) : null;
-	const diskOnly = Boolean(node.lazy && !node.counts);
+	const diskOnly = Boolean(lazyLabel && node.lazy && !node.counts);
 	const title = [isDir ? `${node.path}/` : node.path, node.status === "D" ? deletedLabel : "", node.status === "R" && node.from ? `← ${node.from}` : "", node.pending ? pendingLabel : "", diskOnly ? lazyLabel : ""].filter(Boolean).join("\n");
 	return (
 		<div

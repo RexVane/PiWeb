@@ -59,6 +59,7 @@ it("disk files reread after refresh and reopening the same retained tab", async 
 	const open = state("notes.txt");
 	const view = render(<FileViewer {...props} state={open} />);
 	await waitFor(() => expect(view.container.querySelector("pre code, pre:not([aria-hidden])")?.textContent).toBe("first content"));
+	expect(fetch).toHaveBeenCalledTimes(1);
 	content = "refreshed content";
 	fireEvent.click(screen.getByRole("button", { name: "刷新" }));
 	await waitFor(() => expect(view.container.querySelector("pre code, pre:not([aria-hidden])")?.textContent).toBe("refreshed content"));
@@ -67,6 +68,23 @@ it("disk files reread after refresh and reopening the same retained tab", async 
 	view.rerender(<FileViewer {...props} state={open} />);
 	await waitFor(() => expect(view.container.querySelector("pre code, pre:not([aria-hidden])")?.textContent).toBe("reopened content"));
 	expect(screen.queryByText("first content")).toBeNull();
+	expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("reads current Markdown only once across render/source toggles and historical tree changes", async () => {
+	const read = vi.fn(async (_url: string) => body({ content: "# Title", binary: false, truncated: false }));
+	vi.stubGlobal("fetch", read);
+	const props = { cwd: "/plain-workspace", state: state("docs/file.md"), ...callbacks() };
+	const view = render(<FileViewer {...props} growth={growth({ range: { from: "a", to: "b" }, changes: [{ path: "docs/file.md", status: "M" }] })} />);
+	await screen.findByRole("heading", { name: "Title" });
+	expect(screen.queryByRole("radio", { name: "变更" })).toBeNull();
+	fireEvent.click(screen.getByRole("radio", { name: "内容" }));
+	await waitFor(() => expect(view.container.querySelector("pre:not([aria-hidden])")?.textContent).toBe("# Title"));
+	view.rerender(<FileViewer {...props} growth={growth({ range: { from: "b", to: "c" } })} />);
+	fireEvent.click(screen.getByRole("radio", { name: "渲染" }));
+	await screen.findByRole("heading", { name: "Title" });
+	expect(read).toHaveBeenCalledTimes(1);
+	expect(read.mock.calls[0][0]).toContain("/api/files?read=1");
 });
 
 it("directory refresh replaces the previous page", async () => {

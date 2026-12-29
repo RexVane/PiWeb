@@ -11,7 +11,7 @@ import { localizeApiError, useI18n } from "@/i18n";
 import { customModelGaps, fillModelFields, formatCapacity, headerEntriesFromConfig, headerEntriesToConfig, isInertProviderConfig, modelDraftFromCatalog, modelDraftFromConfig, modelDraftsFromProviderConfig, parseCapacity, PI_MODEL_FALLBACKS, serializeProviderDraft, validateHeaderEntries, validateModelDrafts, type CustomModelGap, type ModelDraft, type ModelFieldFill } from "@/lib/model-draft";
 import { customApiOptions } from "@/lib/provider-display";
 import { supportsUsageProbe, type ProviderUsage, type XaiUsage } from "@/lib/provider-usage";
-import type { ModelView, ProviderView } from "@/lib/models-service";
+import type { ProviderView } from "@/lib/models-service";
 import { QuotaBoard } from "./QuotaBoard";
 import { Field, fieldCls, SelectOption } from "./SharedControls";
 
@@ -225,12 +225,17 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	const { t, lang } = useI18n();
 	const { confirm, confirmDialog } = useConfirmDialog();
 	const [providers, setProviders] = useState<ProviderView[]>([]);
-	const [catalogModels, setCatalogModels] = useState<ModelView[]>([]);
+	const [thinkingPending, setThinkingPending] = useState(false);
+	const [removedOpen, setRemovedOpen] = useState(false);
 	const [custom, setCustom] = useState<{ providers: Record<string, any>; [key: string]: unknown }>({ providers: {} });
 	const [customRevision, setCustomRevision] = useState<string | null>(null);
 	const [capabilityResolving, setCapabilityResolving] = useState(true);
 	const capabilityAttempts = useRef(new Set<string>());
 	const loadSequence = useRef(0);
+	const pendingRead = useRef<AbortController | null>(null);
+	const onChangedRef = useRef(onChanged);
+	onChangedRef.current = onChanged;
+	const changed = useCallback(async () => { await onChangedRef.current?.(); }, []);
 	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [secretProviderIds, setSecretProviderIds] = useState<Set<string>>(new Set());
 	const [secretHeaderKeys, setSecretHeaderKeys] = useState<Record<string, string[]>>({});
@@ -296,9 +301,12 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 
 	const load = useCallback(async () => {
 		const sequence = ++loadSequence.current;
+		pendingRead.current?.abort();
+		const controller = new AbortController();
+		pendingRead.current = controller;
 		try {
 			const read = async () => {
-				const r = await fetch("/api/models?custom=1");
+				const r = await fetch("/api/models?view=settings", { signal: controller.signal });
 				const j = await r.json();
 				if (!r.ok || !j.success) throw Object.assign(new Error(j.error || "failed to load model configuration"), { errorCode: j.errorCode });
 				return j;
@@ -308,11 +316,15 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			let parsed = JSON.parse(j.data.customProviders?.content ?? "{}");
 			const revision = j.data.customProviders?.revision;
 			if (j.data.capabilityResolutionAvailable && typeof revision === "string" && customModelGaps(parsed.providers ?? {}).length && !capabilityAttempts.current.has(revision)) {
+				// Show the provider list immediately, without exposing stale edits or manual gaps.
+				setProviders(j.data.providers);
+				setCustom({ ...parsed, providers: parsed.providers ?? {} });
 				setCapabilityResolving(true);
 				setCustomRevision(null);
 				try {
 					const response = await fetch("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "resolveCapabilities", revision }) });
 					const result = await response.json();
+					if (sequence !== loadSequence.current) return;
 					if (response.ok && result.success && result.data?.customProviders) {
 						// The server persists detected fields before acknowledging them. Never republish old gaps.
 						j.data.customProviders = result.data.customProviders;
@@ -323,7 +335,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 								const refreshedConfig = JSON.parse(refreshed.data.customProviders.content);
 								j = refreshed; parsed = refreshedConfig;
 							} catch { /* retain acknowledged values */ }
-							await onChanged?.();
+							if (sequence === loadSequence.current) await changed();
 						}
 					} else if (response.status === 409) {
 						// Don't invite edits to a stale config when automatic completion races a manual save.
@@ -342,7 +354,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			}
 			if (j.data.providers.some((provider: ProviderView) => provider.authError)) setToast({ ok: false, msg: j.data.providers.filter((provider: ProviderView) => provider.authError).map((provider: ProviderView) => `${provider.name}: ${provider.authError}`).join("；") });
 			setProviders(j.data.providers);
-			setCatalogModels(j.data.models ?? []);
+			setThinkingPending(j.data.thinkingProbePending === true);
 			setCatalogModelIds(j.data.catalogModelIds ?? {});
 			setSecretProviderIds(new Set(j.data.customProviders?.secretProviderIds ?? []));
 			setSecretHeaderKeys(j.data.customProviders?.secretHeaderKeys ?? {});
@@ -355,19 +367,17 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			const message = error instanceof Error ? error.message : "failed to load model configuration";
 			setToast({ ok: false, msg: localizeApiError(lang, code, message) });
 		} finally {
-			if (sequence === loadSequence.current) setCapabilityResolving(false);
+			if (sequence === loadSequence.current) {
+				pendingRead.current = null;
+				setCapabilityResolving(false);
+			}
 		}
-	}, [lang, onChanged]);
-	const thinkingPending = catalogModels.some((model) => model.thinkingProbePending);
+	}, [lang, changed]);
 	useEffect(() => {
 		if (!thinkingPending) return;
-		const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 5000);
+		const timer = setInterval(() => { if (document.visibilityState === "visible" && !pendingRead.current) void load(); }, 5000);
 		return () => clearInterval(timer);
 	}, [thinkingPending, load]);
-	const changed = useCallback(async () => {
-		await onChanged?.();
-	}, [onChanged]);
-
 	useEffect(() => {
 		void load();
 	}, [load]);
@@ -376,6 +386,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 		return () => {
 			// 卸载后作废在途 load 与 toast 定时器，避免 React 在环境销毁后再 setState
 			loadSequence.current += 1;
+			pendingRead.current?.abort();
 			if (toastTimerRef.current) {
 				clearTimeout(toastTimerRef.current);
 				toastTimerRef.current = null;
@@ -475,13 +486,16 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	// 连续切标签页/开关弹窗时 45 秒内不重复探测。xAI 那条会发一次可能计费的请求，仍然只手动触发。
 	const USAGE_AUTO_REFRESH_MS = 60_000;
 	const USAGE_AUTO_REFRESH_MIN_GAP_MS = 45_000;
-	const requestedUsage = useRef(new Set<string>());
+	const requestedUsage = useRef(new Map<string, string>());
 	useEffect(() => {
-		const eligible = providers.filter((p) => p.authReady && !p.authCommand && supportsUsageProbe(p.id) && p.id !== "xai");
+		const eligible = providers.filter((p) => !p.environmentHidden && p.usageSupported !== false && p.authReady && !p.authCommand && supportsUsageProbe(p.id) && p.id !== "xai");
+		const active = new Set(eligible.map((p) => p.id));
+		for (const id of requestedUsage.current.keys()) if (!active.has(id)) requestedUsage.current.delete(id);
 		if (!eligible.length) return;
 		for (const p of eligible) {
-			if (requestedUsage.current.has(p.id)) continue;
-			requestedUsage.current.add(p.id);
+			const identity = JSON.stringify([p.authSource, p.storedAuthType, p.baseUrl]);
+			if (requestedUsage.current.get(p.id) === identity) continue;
+			requestedUsage.current.set(p.id, identity);
 			void fetchProviderUsage(p.id, false);
 		}
 		const refresh = () => {
@@ -599,11 +613,18 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 		}
 	};
 
-	const customIds = new Set(Object.keys(custom.providers ?? {}));
-	// 显示为卡片的 provider：已配置认证 或 自定义
-	const shown = providers.filter((p) => p.authReady || p.authConfigured || p.keyManaged || customIds.has(p.id));
-	// 添加提供方下拉：内置目录里未显示的
-	const addable = providers.filter((p) => p.builtIn && !shown.some((s) => s.id === p.id));
+	const { customIds, shown, removed, addable, byId } = useMemo(() => {
+		const customIds = new Set(Object.keys(custom.providers ?? {}));
+		const shown: ProviderView[] = [], removed: ProviderView[] = [], addable: ProviderView[] = [];
+		const byId = new Map<string, ProviderView>();
+		for (const p of providers) {
+			byId.set(p.id, p);
+			if (p.environmentHidden) removed.push(p);
+			else if (p.authReady || p.authConfigured || p.keyManaged || customIds.has(p.id)) shown.push(p);
+			else if (p.builtIn) addable.push(p);
+		}
+		return { customIds, shown, removed, addable, byId };
+	}, [providers, custom]);
 
 	const saveCustom = async (content: Record<string, any>) => {
 		if (customRevision === null) {
@@ -636,14 +657,14 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			// 失败（典型是 revision 冲突：写入期间 pi 自己动过 models.json）也必须刷新本地副本与 revision。
 			// 否则本地一直拿着旧 revision，之后每次保存都撞同一个 409——用户看到的就是「反复填、永远不成」。
 			// call() 只在成功时 load()，这里把失败那一半补上。
-			if (!result.success) await load();
+			if (!result.success && result.status !== 409 && result.errorCode !== "CONFIG_CHANGED") await load();
 			return Boolean(result.success);
 		} finally {
 			setAuditBusy(false);
 		}
 	};
 
-	const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
+	const providerName = (id: string) => byId.get(id)?.name ?? id;
 	const credentialSource = (provider: ProviderView) => {
 		const source = provider.authSource;
 		if (source === "stored") return "auth.json";
@@ -770,13 +791,34 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 			// A conflict must retain the user's existing key and provider together.
 			const j = await saveCustom(next);
 			if (!j.success) return;
-			if (target?.builtIn) {
+			if (target?.builtIn && target.keyManaged) {
 				const removed = await request({ action: "removeKey", providerId: id });
 				await load();
 				if (!removed.success) { notify(false, t.modelCredentialRemovalFailed.replace("{error}", removed.error || t.toastError)); return; }
 				await changed();
 			}
 			setEditing(null);
+		} finally { setEditBusy(false); }
+	};
+
+	const setEnvironmentHidden = async (p: ProviderView, hidden: boolean) => {
+		if (editBusy || capabilityResolving) return;
+		if (hidden && !(await confirm({
+			title: t.removeEnvironmentProvider,
+			message: t.confirmRemoveEnvironmentProvider.replace("{name}", p.name),
+			confirmLabel: t.removeEnvironmentProvider,
+		}))) return;
+		setEditBusy(true);
+		try {
+			const result = await request({ action: "setEnvironmentProviderHidden", providerId: p.id, hidden });
+			if (!result.success) {
+				notify(false, result.error);
+				return;
+			}
+			if (editing === p.id) setEditing(null);
+			if (!hidden && removed.length === 1) setRemovedOpen(false);
+			setProviders((current) => current.map((item) => item.id === p.id ? { ...item, environmentHidden: hidden } : item));
+			await Promise.all([load(), changed()]);
 		} finally { setEditBusy(false); }
 	};
 
@@ -822,70 +864,75 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 				{shown.map((p) => {
 					const isCustom = customIds.has(p.id) && !p.builtIn;
 					const editingThis = editing === p.id;
+					const fromEnvironment = p.builtIn && p.authSource === "environment" && !p.keyManaged && !customIds.has(p.id);
 					return (
 						<div key={p.id}>
 							{/* 卡片：身份/操作行在上，额度显示放在同一个框内的第二段（分隔线区分） */}
 							<div className="flex min-w-0 flex-col rounded-2xl px-4 py-3" style={{ border: "0.5px solid var(--dsw-border-l2)" }}>
-								{/* 空间不够时整行换行,而不是把按钮压窄——中文按钮被压窄会一个字一行 */}
+								{/* 让提供方信息和操作组分别换行，窄屏下按钮仍然并排。 */}
 								<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-									<ProviderBrand id={p.id} name={providerName(p.id)} size={34} />
-									{/* 名称列给最小宽度:窄屏时宁可换行,也不要把名字压成几个像素 */}
-									<div className="min-w-[132px] flex-1">
-										<div className="truncate" style={{ fontSize: "var(--dsh-ui-font-md)", fontWeight: 500 }}>{providerName(p.id)}</div>
-										<div className="truncate" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>
-											{p.id}{p.baseUrl ? ` · ${p.baseUrl}` : ""}
+									<div className="flex min-w-0 flex-[1_1_236px] items-center gap-2.5">
+										<ProviderBrand id={p.id} name={p.name} size={32} />
+										<div className="min-w-0 flex-1">
+											<div className="flex items-center gap-1.5">
+												<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-md)", fontWeight: 500 }} title={p.name}>{p.name}</span>
+												<span className="h-2 w-2 flex-none rounded-full"
+													style={{ background: p.authReady ? "var(--dsw-success)" : "var(--dsw-danger)" }}
+													title={p.authError || (p.authReady ? t.providerReady : t.authUnavailable)} />
+											</div>
+											<div className="truncate" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-caption)" }}>
+												{p.id}{p.baseUrl ? ` · ${p.baseUrl}` : ""}
+											</div>
+										</div>
+										<div className="flex max-w-[46%] flex-wrap justify-end gap-1" style={{ fontSize: "var(--dsh-ui-font-2xs)", color: "var(--dsw-label-tertiary)" }}>
+											{isCustom && <span className="truncate rounded-md px-1.5 py-0.5" style={{ border: "0.5px solid var(--dsw-border-l3)" }}>{t.customBadge}</span>}
+											<span className="truncate rounded-md px-1.5 py-0.5" style={{ border: "0.5px solid var(--dsw-border-l3)" }}
+												title={fromEnvironment ? p.resolvedAuthSource : credentialSource(p)}>
+												{t.credentialSource.replace("{source}", credentialSource(p))}
+											</span>
 										</div>
 									</div>
-									{isCustom && (
-										<span
-											className="flex-none rounded-md px-1.5 py-0.5"
-											style={{ fontSize: "var(--dsh-ui-font-2xs)", border: "0.5px solid var(--dsw-border-l3)", color: "var(--dsw-label-tertiary)" }}
-										>
-											{t.customBadge}
-										</span>
-									)}
-									<span
-										className="inline-block h-2 w-2 flex-none rounded-full"
-										style={{ background: p.authReady ? "var(--dsw-success)" : "var(--dsw-danger)" }}
-										title={p.authError || (p.authReady ? t.providerReady : t.authUnavailable)}
-									/>
-									<span
-										className="flex-none rounded-md px-1.5 py-0.5"
-										style={{ fontSize: "var(--dsh-ui-font-2xs)", border: "0.5px solid var(--dsw-border-l3)", color: "var(--dsw-label-tertiary)" }}
-									>
-										{t.credentialSource.replace("{source}", credentialSource(p))}
-									</span>
-									{/* 操作组整体不压缩:按钮加 whitespace-nowrap,中文标签永不竖排 */}
-									<button className="btn-outline flex-none whitespace-nowrap" style={{ height: 28, padding: "0 12px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => startEdit(p.id)}>
-										{t.edit}
-									</button>
-									{p.storedAuthType === "oauth" && (
-										<button
-											className="flex-none whitespace-nowrap"
-											style={{ height: 28, padding: "0 12px", fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-danger)" }}
-											onClick={async () => {
-												if (!(await confirm({ title: t.removeOAuth, message: t.confirmRemoveOAuth.replace("{name}", providerName(p.id)), confirmLabel: t.removeOAuth }))) return;
-												await call({ action: "removeKey", providerId: p.id });
-											}}
-										>
-											{t.removeOAuth}
+									<div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+										<button className="btn-outline flex-none whitespace-nowrap" disabled={capabilityResolving || editBusy} style={{ height: 28, padding: "0 12px", fontSize: "var(--dsh-ui-font-xs)" }} onClick={() => startEdit(p.id)}>
+											{t.edit}
 										</button>
-									)}
-									{p.authTypes?.includes("oauth") && (
-										<button
-											className="btn-outline flex-none whitespace-nowrap"
-											style={{ height: 28, padding: "0 12px", fontSize: 12 }}
-											onClick={() => void beginLogin(p.id)}
-										>
-											{t.oauthLogin}
-										</button>
-									)}
-									{customIds.has(p.id) && (
-										<button className="flex-none whitespace-nowrap" disabled={editBusy} style={{ fontSize: 12.5, color: "var(--dsw-danger)" }} onClick={() => deleteCustom(p.id)}>
-											{t.delete}
-										</button>
-									)}
-							</div>
+										{p.storedAuthType === "oauth" && (
+											<button
+												disabled={capabilityResolving || editBusy}
+												className="flex-none whitespace-nowrap"
+												style={{ height: 28, padding: "0 12px", fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-danger)" }}
+												onClick={async () => {
+													if (!(await confirm({ title: t.removeOAuth, message: t.confirmRemoveOAuth.replace("{name}", providerName(p.id)), confirmLabel: t.removeOAuth }))) return;
+													await call({ action: "removeKey", providerId: p.id });
+												}}
+											>
+												{t.removeOAuth}
+											</button>
+										)}
+										{p.authTypes?.includes("oauth") && (
+											<button
+												disabled={capabilityResolving || editBusy}
+												className="btn-outline flex-none whitespace-nowrap"
+												style={{ height: 28, padding: "0 12px", fontSize: 12 }}
+												onClick={() => void beginLogin(p.id)}
+											>
+												{t.oauthLogin}
+											</button>
+										)}
+										{customIds.has(p.id) && (
+											<button className="flex-none whitespace-nowrap" disabled={editBusy || capabilityResolving} style={{ fontSize: 12.5, color: "var(--dsw-danger)" }} onClick={() => deleteCustom(p.id)}>
+												{t.delete}
+											</button>
+										)}
+										{fromEnvironment && (
+											<button type="button" className="flex-none whitespace-nowrap" disabled={editBusy || capabilityResolving}
+												style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-danger)", minHeight: 28 }}
+												title={t.removeEnvironmentProvider} onClick={() => void setEnvironmentHidden(p, true)}>
+												{t.removeProvider}
+											</button>
+										)}
+									</div>
+								</div>
 
 							{p.id === "xai" && p.authReady && (
 								<div className="mt-3 pt-3" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }}>
@@ -901,7 +948,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 								</div>
 							)}
 
-							{supportsUsageProbe(p.id) && p.id !== "xai" && p.authReady && (
+							{supportsUsageProbe(p.id) && p.usageSupported !== false && p.id !== "xai" && p.authReady && (
 								<div className="mt-3 pt-3" style={{ borderTop: "0.5px solid var(--dsw-border-l2)" }}>
 									<QuotaBoard
 										providerId={p.id}
@@ -925,7 +972,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 									hasStoredSecret={secretProviderIds.has(p.id)}
 									storedSecretHeaderKeys={secretHeaderKeys[p.id]}
 									catalogIds={catalogIdsOf(p.id)}
-									editBusy={editBusy}
+									editBusy={editBusy || capabilityResolving}
 									canSaveBuiltin={customRevision !== null}
 									onCancel={() => setEditing(null)}
 									onSaveCustom={(draft) => void saveCustomEdit(p.id, draft)}
@@ -955,15 +1002,35 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 				<ModelFieldAudit gaps={gaps} providerLabel={providerName} busy={auditBusy || customRevision === null} onSave={saveAuditFills} />
 			) : null}
 
-			{Object.keys(custom.providers).length > 0 && thinkingPending && (
+			{customIds.size > 0 && thinkingPending && (
 				<div role="status" style={{ fontSize: 12, color: "var(--dsw-label-caption)" }}>{t.thinkingProbeProbing}</div>
 			)}
 
+			{removed.length > 0 && (
+				<div className="px-1" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-secondary)" }}>
+					<button type="button" className="flex items-center gap-1.5" aria-expanded={removedOpen} onClick={() => setRemovedOpen(!removedOpen)}>
+						<IconChevronDown14 size={13} className={`transition-transform ${removedOpen ? "" : "-rotate-90"}`} />
+						{t.removedProviders.replace("{count}", String(removed.length))}
+					</button>
+					{removedOpen && removed.map((p) => (
+						<div key={p.id} className="flex items-center gap-2 pt-2.5">
+							<ProviderBrand id={p.id} name={p.name} size={22} />
+							<span className="min-w-0 flex-1 truncate">{p.name}</span>
+							<button type="button" className="btn-outline" disabled={editBusy || capabilityResolving}
+								style={{ height: 28, padding: "0 12px" }} onClick={() => void setEnvironmentHidden(p, false)}>
+								{t.restoreProvider}
+							</button>
+						</div>
+					))}
+				</div>
+			)}
+
 			{/* 两个添加按钮 */}
-			<div className="flex gap-3">
+			<div className="flex flex-wrap gap-2">
 				<button
-					className="flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3.5 transition-colors"
-					style={{ border: "0.5px solid var(--dsw-border-l3)", fontSize: 14 }}
+					disabled={capabilityResolving || editBusy}
+					className="flex min-w-fit flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 transition-colors"
+					style={{ border: "0.5px solid var(--dsw-border-l3)", fontSize: "var(--dsh-ui-font-sm)" }}
 					onMouseEnter={(e) => (e.currentTarget.style.background = "var(--dsw-hover)")}
 					onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
 					onClick={() => setAdding("builtin")}
@@ -972,8 +1039,9 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 					{t.addProvider}
 				</button>
 				<button
-					className="flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3.5 transition-colors"
-					style={{ border: "0.5px solid var(--dsw-border-l3)", fontSize: 14 }}
+					disabled={capabilityResolving || editBusy}
+					className="flex min-w-fit flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 transition-colors"
+					style={{ border: "0.5px solid var(--dsw-border-l3)", fontSize: "var(--dsh-ui-font-sm)" }}
 					onMouseEnter={(e) => (e.currentTarget.style.background = "var(--dsw-hover)")}
 					onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
 					onClick={() => setAdding("custom")}

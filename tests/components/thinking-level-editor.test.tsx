@@ -42,7 +42,7 @@ function setup(pending = false) {
 		if (init?.method === "POST") { posts.push(JSON.parse(String(init.body))); return { ok: true, json: async () => ({ success: true }) }; }
 		return { ok: true, json: async () => ({ success: true, data: {
 			providers: [{ id: "custom", name: "Custom", builtIn: false, authReady: true, authConfigured: true, keyManaged: false, authTypes: ["api_key"], apis: ["openai-completions"], modelCount: 1 }],
-			models: [{ provider: "custom", id: "m", reasoning: true, thinkingLevels: ["high"], thinkingProbePending: pending }],
+			thinkingProbePending: pending,
 			customProviders: { revision: "rev-1", secretProviderIds: [], content: JSON.stringify({ providers: { custom: { baseUrl: "https://models.invalid/v1", api: "openai-completions",
 				models: [{ id: "m", name: "Model", input: ["text"], reasoning: true, contextWindow: 128000, maxTokens: 16000, thinkingLevelMap: configuredMap }] } } }) },
 		} }) };
@@ -70,6 +70,7 @@ it("polls only while server-side thinking work is pending, without posting a man
 	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 	const { posts, fetchMock } = setup(true);
 	await screen.findByText("后台正在识别未配置的模型档位…");
+	expect(fetchMock.mock.calls[0][0]).toBe("/api/models?view=settings");
 	const reads = fetchMock.mock.calls.length;
 	await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
 	expect(fetchMock.mock.calls.length).toBeGreaterThan(reads);

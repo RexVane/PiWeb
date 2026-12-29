@@ -190,7 +190,8 @@ describe("first-paint warm-up", () => {
 	function recordingFetch(log: Array<{ path: string; authorization?: string }>): typeof fetch {
 		return async (input, init) => {
 			const headers = new Headers(init?.headers);
-			log.push({ path: new URL(String(input)).pathname, authorization: headers.get("authorization") ?? undefined });
+			const url = new URL(String(input));
+			log.push({ path: url.pathname + url.search, authorization: headers.get("authorization") ?? undefined });
 			return fetch(input, init);
 		};
 	}
@@ -201,6 +202,7 @@ describe("first-paint warm-up", () => {
 		expect(await warmFirstPaint(server.url, { fetchImpl: recordingFetch(log) })).toBe(true);
 		expect(log[0]).toEqual({ path: "/api/health", authorization: undefined });
 		expect(log[1].path).toBe("/api/sessions");
+		expect(log.map((entry) => entry.path)).toContain("/api/models?view=picker");
 		for (const route of FIRST_PAINT_ROUTES) expect(log.map((entry) => entry.path)).toContain(route);
 		// 没有令牌就没有凭据可带：一条也不能凭空发出去
 		expect(log.every((entry) => entry.authorization === undefined)).toBe(true);

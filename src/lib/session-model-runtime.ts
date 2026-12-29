@@ -25,10 +25,10 @@ async function seedCatalog(store: InMemoryModelsStore, baseline: ModelRuntime, e
 	}
 }
 
-export async function createSessionModelRuntime(baseline: ModelRuntime): Promise<ModelRuntime> {
+export async function createSessionModelRuntime(baseline: ModelRuntime, { refreshOnCreate = true } = {}): Promise<ModelRuntime> {
 	const store = new InMemoryModelsStore();
 	await seedCatalog(store, baseline);
-	const runtime = await createPiWebModelRuntime({ modelsStore: store, allowModelNetwork: false });
+	const runtime = await createPiWebModelRuntime({ modelsStore: store, allowModelNetwork: false, refreshOnCreate });
 	const virtual = new Map<string, { provider: string; id: string }>();
 	const registerVirtual = runtime.registerVirtualModel.bind(runtime);
 	const unregisterVirtual = runtime.unregisterVirtualModel.bind(runtime);

@@ -18,6 +18,10 @@ it("paginates a large directory without dropping files", async () => {
 	try {
 		await Promise.all(Array.from({ length: 2003 }, (_, index) => fs.writeFile(path.join(cwd, `file-${String(index).padStart(4, "0")}.txt`), "x")));
 		const statSpy = vi.spyOn(fs, "stat");
+		const tree = await listWorkspaceDir(cwd, "", 0, { namesOnly: true });
+		expect(tree.entries[0]).toEqual({ name: "file-0000.txt", kind: "file" });
+		expect(tree.nextOffset).toBe(2000);
+		expect(statSpy.mock.calls.some(([target]) => /file-\d+\.txt$/.test(String(target)))).toBe(false);
 		const first = await listWorkspaceDir(cwd, "", 0);
 		expect(statSpy.mock.calls.some(([target]) => String(target).endsWith("file-2002.txt"))).toBe(false);
 		statSpy.mockRestore();

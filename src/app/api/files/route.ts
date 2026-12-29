@@ -32,7 +32,10 @@ export async function GET(req: Request) {
 		if (url.searchParams.get("index") === "1") {
 			return NextResponse.json({ success: true, data: await listWorkspaceIndex(url.searchParams.get("cwd")) }, { headers });
 		}
-		return NextResponse.json({ success: true, data: await listWorkspaceDir(url.searchParams.get("cwd"), url.searchParams.get("path"), url.searchParams.get("offset")) }, { headers });
+		const listing = await listWorkspaceDir(url.searchParams.get("cwd"), url.searchParams.get("path"), url.searchParams.get("offset"), {
+			namesOnly: url.searchParams.get("namesOnly") === "1",
+		});
+		return NextResponse.json({ success: true, data: listing }, { headers });
 	} catch (err: any) {
 		const failure = apiError(err);
 		if (err instanceof FileLookupError) {

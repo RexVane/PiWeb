@@ -42,7 +42,7 @@ function setup({ builtin = false, conflict = false, catalog, extraProviders = []
 	const writes: Array<{ action: string; content: string; revision: string }> = [];
 	const keys: Array<{ providerId: string; apiKey: string }> = [];
 	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-		if (url === "/api/models?custom=1") {
+		if (url === "/api/models?view=settings") {
 			if (refreshFailure && writes.length) return { ok: false, status: 503, json: async () => ({ success: false, error: "temporary refresh failure" }) };
 			return response({
 			providers: [{ id: "gateway", name: "Gateway", builtIn: builtin, authReady: true, authConfigured: true, keyManaged: false, authTypes: ["api_key"], apis: ["openai-completions"], modelCount: 2 }, ...extraProviders],
@@ -113,16 +113,18 @@ describe("SettingsPanel model round trip and revision", () => {
 		expect(fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes("resolveCapabilities"))).toHaveLength(1);
 	});
 
-	it("does not expose manual gaps when a second catalog load overlaps detection", async () => {
+	it("shows cards immediately and keeps one discovery when the parent callback changes", async () => {
 		let finish!: () => void;
 		const resolutionDelay = new Promise<void>((resolve) => { finish = resolve; });
 		const { mounted, fetchMock } = setup({ auditMissing: true, autoResolve: true, resolutionDelay });
 		await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes("resolveCapabilities"))).toHaveLength(1));
+		expect(screen.getByText("Gateway")).toBeTruthy();
+		expect((screen.getByRole("button", { name: "编辑" }) as HTMLButtonElement).disabled).toBe(true);
 		mounted.rerender(<SettingsPanel open onClose={vi.fn()} onModelsChanged={vi.fn()} />);
-		await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes("resolveCapabilities"))).toHaveLength(2));
+		expect(fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes("resolveCapabilities"))).toHaveLength(1);
 		expect(screen.queryByTestId("model-audit")).toBeNull();
 		await act(async () => finish());
-		await screen.findByRole("button", { name: "编辑" });
+		await waitFor(() => expect((screen.getByRole("button", { name: "编辑" }) as HTMLButtonElement).disabled).toBe(false));
 		expect(screen.queryByTestId("model-audit")).toBeNull();
 	});
 

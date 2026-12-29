@@ -18,7 +18,7 @@ beforeEach(() => {
 	document.documentElement.style.removeProperty("--font-ui");
 	document.documentElement.style.removeProperty("--font-mono");
 	vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-		if (url === "/api/models?custom=1") return response({ providers: [], customProviders: { content: JSON.stringify({ providers: {} }), revision: "rev-1", secretProviderIds: [] } });
+		if (url === "/api/models?view=settings") return response({ providers: [], customProviders: { content: JSON.stringify({ providers: {} }), revision: "rev-1", secretProviderIds: [] } });
 		if (url === "/api/pi-settings") return response({ compaction: { enabled: true, reserveTokens: 100, keepRecentTokens: 20 }, retry: { enabled: true, maxRetries: 3, baseDelayMs: 50 } });
 		if (url === "/api/version") return response({ piWeb: "0.test", piEngine: "0.test" });
 		if (url === "/api/web-auth") return response({ enabled: false });

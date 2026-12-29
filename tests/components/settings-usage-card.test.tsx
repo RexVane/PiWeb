@@ -22,7 +22,7 @@ function response(data: unknown) { return { ok: true, status: 200, json: async (
 
 function setup(usagePayload: unknown, providerId = "deepseek", providerName = "DeepSeek") {
 	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-		if (url === "/api/models?custom=1") {
+		if (url === "/api/models?view=settings") {
 			return response({
 				providers: [{ id: providerId, name: providerName, builtIn: true, authReady: true, authConfigured: true, keyManaged: false, authTypes: ["api_key"], apis: ["openai-completions"], modelCount: 1 }],
 				customProviders: { content: JSON.stringify({ providers: {} }), revision: "rev-1", secretProviderIds: [] },

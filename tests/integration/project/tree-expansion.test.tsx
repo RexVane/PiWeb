@@ -2,7 +2,7 @@
 /** 真实 useGrowth → ProjectPanel → GrowthTree；仅替代网络边界，按可见目录状态验收。 */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectPanel } from "@/components/ProjectPanel";
+import { ProjectHistoryPanel as ProjectPanel } from "@/components/ProjectPanel";
 import { useGrowth } from "@/hooks/useGrowth";
 import type { GrowthChange, GrowthRound } from "@/lib/types";
 

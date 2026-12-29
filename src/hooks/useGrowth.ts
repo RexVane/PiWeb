@@ -134,14 +134,15 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 	return j.data as T;
 }
 
-async function listDiskEntries(cwd: string, dir: string, signal: AbortSignal): Promise<DiskEntry[]> {
+export async function listDiskNodes(cwd: string, dir: string, signal: AbortSignal, namesOnly = false): Promise<TreeNode[]> {
 	const entries: DiskEntry[] = [];
 	let offset = 0;
 	for (;;) {
 		const query = new URLSearchParams({ cwd, path: dir, offset: String(offset) });
+		if (namesOnly) query.set("namesOnly", "1");
 		const page = await getJson<{ entries: DiskEntry[]; nextOffset: number | null }>(`/api/files?${query}`, signal);
 		entries.push(...page.entries);
-		if (page.nextOffset === null) return entries;
+		if (page.nextOffset == null) return diskNodes(dir, entries);
 		if (page.nextOffset <= offset) throw new Error("directory pagination did not advance");
 		offset = page.nextOffset;
 	}
@@ -277,7 +278,7 @@ export function useGrowth({
 				: Promise.resolve({ status: "fulfilled" as const, value: { available: true, rounds: [] as GrowthRound[], hasSnapshot: undefined as boolean | undefined } });
 			// 面板关着时只拉时间轴，不列磁盘
 			const diskRequest = active
-				? listDiskEntries(cwd, "", controller.signal).then(
+				? listDiskNodes(cwd, "", controller.signal).then(
 					(value) => ({ status: "fulfilled" as const, value }),
 					(reason: unknown) => ({ status: "rejected" as const, reason }),
 				)
@@ -285,7 +286,7 @@ export function useGrowth({
 			void diskRequest.then((diskResult) => {
 				if (!isCurrent(controller)) return;
 				if (diskResult.status === "fulfilled") {
-					updateLazy(controller, (previous) => new Map(previous).set("", diskNodes("", diskResult.value)));
+					updateLazy(controller, (previous) => new Map(previous).set("", diskResult.value));
 				}
 			});
 			const growthResult = await growthRequest;
@@ -334,12 +335,12 @@ export function useGrowth({
 		const timer = setTimeout(() => {
 			if (!isCurrent(controller)) return;
 			const dirs = [...new Set(["", ...lazyChildrenRef.current.keys()])];
-			void Promise.allSettled(dirs.map((dir) => listDiskEntries(cwd, dir, controller.signal)))
+			void Promise.allSettled(dirs.map((dir) => listDiskNodes(cwd, dir, controller.signal)))
 				.then((results) => {
 					updateLazy(controller, (previous) => {
 						const next = new Map(previous);
 						for (const [index, result] of results.entries()) {
-							if (result.status === "fulfilled") next.set(dirs[index], diskNodes(dirs[index], result.value));
+							if (result.status === "fulfilled") next.set(dirs[index], result.value);
 							else if (dirs[index]) next.delete(dirs[index]);
 						}
 						return next;
@@ -568,8 +569,8 @@ export function useGrowth({
 			if (!isCurrent(controller)) return;
 			requestScope.loadingDirs.set(path, controller);
 			try {
-				const entries = await listDiskEntries(cwd, path, controller.signal);
-				updateLazy(controller, (previous) => new Map(previous).set(path, diskNodes(path, entries)));
+				const nodes = await listDiskNodes(cwd, path, controller.signal);
+				updateLazy(controller, (previous) => new Map(previous).set(path, nodes));
 			} catch {
 				// 不把失败缓存为空目录：重试或另一个工作区必须能发出真正的请求。
 			} finally {

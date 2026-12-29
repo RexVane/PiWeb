@@ -10,6 +10,7 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { GrowthTree } from "@/components/GrowthTree";
+import { WorkspaceFilesPanel } from "@/components/drawer/WorkspaceFilesPanel";
 import { IconChevronLeft14, IconChevronRight14, IconCloseOutline14, IconRefreshOutline14, IconSearchOutline16 } from "@/components/icons";
 import type { GrowthApi, GrowthEntry } from "@/hooks/useGrowth";
 import { useI18n } from "@/i18n";
@@ -104,6 +105,40 @@ function growthFailureMessage(message: string, lang: Lang): string {
 }
 
 export function ProjectPanel({
+	active, historyOpen, onHistoryChange, refreshKey, ...props
+}: ProjectPanelProps & {
+	active: boolean;
+	historyOpen?: boolean;
+	onHistoryChange?: (open: boolean) => void;
+	refreshKey?: number | string;
+}) {
+	const { cwd, hasSession, onClose, onOpenFile, onReference, onOpenEditor, workspaceName, growth } = props;
+	if (historyOpen && hasSession && onHistoryChange) {
+		return <ProjectHistoryPanel {...props} onBack={() => onHistoryChange(false)} />;
+	}
+	return <WorkspaceFilesPanel key={cwd} cwd={cwd} workspaceName={workspaceName} active={active} refreshKey={refreshKey}
+		onOpenFile={onOpenFile} onReference={onReference} onOpenEditor={onOpenEditor} onClose={onClose}
+		onHistory={hasSession && onHistoryChange ? () => {
+			growth.selectLatest();
+			onHistoryChange(true);
+		} : undefined} />;
+}
+
+interface ProjectPanelProps {
+	growth: GrowthApi;
+	workspaceName: string;
+	cwd: string;
+	hasSession: boolean;
+	running?: boolean;
+	onOpenFile: (node: TreeNode) => void;
+	onReference?: (path: string) => void;
+	onOpenEditor?: (path: string) => void;
+	onJumpToChat?: (messageId: string) => void;
+	onClose: () => void;
+	onError: (message: string) => void;
+}
+
+export function ProjectHistoryPanel({
 	growth,
 	workspaceName,
 	cwd,
@@ -115,21 +150,8 @@ export function ProjectPanel({
 	onJumpToChat,
 	onClose,
 	onError,
-}: {
-	growth: GrowthApi;
-	workspaceName: string;
-	cwd: string;
-	hasSession: boolean;
-	/** 本会话正在运行：时间轴末尾显示「本轮进行中」 */
-	running?: boolean;
-	onOpenFile: (node: TreeNode) => void;
-	onReference?: (path: string) => void;
-	onOpenEditor?: (path: string) => void;
-	/** 跳到对话里这一轮的提问（用户消息 entryId） */
-	onJumpToChat?: (messageId: string) => void;
-	onClose: () => void;
-	onError: (message: string) => void;
-}) {
+	onBack,
+}: ProjectPanelProps & { onBack?: () => void }) {
 	const { t, lang } = useI18n();
 	const tt = t as unknown as Record<string, string>;
 	const [filter, setFilter] = useState("");
@@ -238,11 +260,14 @@ export function ProjectPanel({
 	// 项目面板现在是抽屉的一个入口(不再独占网格一列):.pw-project 自带的右描边在抽屉里
 	// 会变成贴在窗口最右边的一条多余发丝线,所以这里去掉;背景沿用侧栏填充色即可。
 	return (
-		<div className="pw-project flex h-full min-h-0 flex-1 flex-col" style={{ borderRight: "none" }} data-testid="project-panel">
+		<div className="pw-project flex h-full min-h-0 flex-1 flex-col" style={{ borderRight: "none" }} data-testid="project-history-panel">
 			{/* 头部 */}
 			<div className="flex items-center gap-1.5 px-3 pt-3 pb-1.5">
+				{onBack && <button type="button" className="icon-btn" aria-label={t.backToWorkspaceFiles} title={t.backToWorkspaceFiles} onClick={onBack}>
+					<IconChevronLeft14 size={14} />
+				</button>}
 				<span className="min-w-0 flex-1 truncate" style={{ fontSize: 13, fontWeight: 600 }} title={cwd}>
-					{workspaceName || t.projectPanel}
+					{t.workspaceFileHistory} · {workspaceName || t.projectPanel}
 				</span>
 				{hasSession && (
 					<button className="icon-btn" style={{ width: 22, height: 22 }} title={t.growthRecordNow} onClick={() => void recordNow()} disabled={recording}>
