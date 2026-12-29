@@ -625,7 +625,7 @@ export const ru: Dict = {
 	decode: "Декодировать",
 	inspector: "Детали записи",
 	setGeneral: "Общие настройки",
-	setModels: "Модели",
+	setModels: "Настройка моделей",
 	enterBehavior: "Поведение Enter при занятости",
 	enterBehaviorDesc: "Действует только когда pi работает; Ctrl/Cmd+Enter отправляет другим способом",
 	enterQueue: "Очередь: отправить после завершения раунда",

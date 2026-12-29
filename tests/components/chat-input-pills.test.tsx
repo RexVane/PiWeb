@@ -885,16 +885,16 @@ describe("输入框外部托盘行（ComposerTray）", () => {
 			fireEvent.click(trigger);
 			const popover = await screen.findByTestId("cache-popover");
 			expect(popover.getAttribute("data-placement")).toBe("up");
-			expect(parseFloat(popover.style.width)).toBe(300);
-			expect(parseFloat(popover.style.left) + 300).toBeLessThanOrEqual(1280 - 8);
-			// 浮窗底边在触发胶囊上方留 8px，不遮挡同排其他胶囊（jsdom 无布局高度，按默认 240 估算）
-			expect(parseFloat(popover.style.top)).toBeLessThanOrEqual(740 - 8 - 240 + 0.5);
+			expect(parseFloat(popover.style.width)).toBe(280);
+			expect(parseFloat(popover.style.left) + 280).toBeLessThanOrEqual(1280 - 8);
+			// 浮窗底边在触发胶囊上方留 8px，不遮挡同排其他胶囊（jsdom 无布局高度，按默认 200 估算）
+			expect(parseFloat(popover.style.top)).toBeLessThanOrEqual(740 - 8 - 200 + 0.5);
 
 			setViewport(320, 568);
 			mockRect = { left: 250, right: 310, top: 510, bottom: 532, width: 60, height: 22, x: 250, y: 510, toJSON: () => {} };
 			fireEvent(window, new Event("resize"));
 			await waitFor(() => {
-				expect(parseFloat(popover.style.width)).toBe(300);
+				expect(parseFloat(popover.style.width)).toBe(280);
 				expect(parseFloat(popover.style.left)).toBeGreaterThanOrEqual(8);
 				expect(parseFloat(popover.style.left) + parseFloat(popover.style.width)).toBeLessThanOrEqual(312);
 			});

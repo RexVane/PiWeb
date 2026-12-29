@@ -633,7 +633,7 @@ export const zh = {
 	inspector: "记录详情",
 	// 设置
 	setGeneral: "通用设置",
-	setModels: "模型",
+	setModels: "模型配置",
 	enterBehavior: "繁忙时 Enter 键行为",
 	enterBehaviorDesc: "仅在 pi 运行时生效；Ctrl/Cmd+Enter 用另一种方式发送",
 	enterQueue: "排队：本轮结束后发送",
@@ -1749,7 +1749,7 @@ const en: Dict = {
 	decode: "Decode",
 	inspector: "Record inspector",
 	setGeneral: "General",
-	setModels: "Models",
+	setModels: "Model Config",
 	enterBehavior: "Enter while busy",
 	enterBehaviorDesc: "Only while pi is running; Ctrl/Cmd+Enter sends the other way",
 	enterQueue: "Queue: sent after this turn ends",

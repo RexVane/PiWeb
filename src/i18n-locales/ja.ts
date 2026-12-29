@@ -625,7 +625,7 @@ export const ja: Dict = {
 	decode: "デコード",
 	inspector: "記録の詳細",
 	setGeneral: "一般設定",
-	setModels: "モデル",
+	setModels: "モデル設定",
 	enterBehavior: "ビジー時の Enter キー動作",
 	enterBehaviorDesc: "pi の実行中のみ有効です。Ctrl/Cmd+Enter は別の方法で送信します",
 	enterQueue: "キュー：このターン終了後に送信",

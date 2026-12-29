@@ -89,7 +89,7 @@ describe("themed ConfirmDialog in SettingsPanel / PluginsSection", () => {
 		const onCloseSettings = vi.fn();
 		render(<SettingsPanel open onClose={onCloseSettings} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "模型" }));
+		fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 		const deleteBtn = await screen.findByRole("button", { name: "删除" });
 		deleteBtn.focus();
 		fireEvent.click(deleteBtn);

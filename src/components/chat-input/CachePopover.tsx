@@ -93,10 +93,10 @@ export function CachePopover({ open, metrics, triggerRef, onClose }: CachePopove
 			const vpWidth = viewport?.width ?? (document.documentElement.clientWidth || window.innerWidth || 1024);
 			const vpHeight = viewport?.height ?? (document.documentElement.clientHeight || window.innerHeight || 768);
 			const margin = 8;
-			const width = Math.max(240, Math.min(300, vpWidth - margin * 2));
+			const width = Math.max(240, Math.min(280, vpWidth - margin * 2));
 			const vpMaxHeight = Math.max(160, vpHeight - margin * 2);
 			const card = cardRef.current;
-			const measuredH = card?.offsetHeight || 240;
+			const measuredH = card?.offsetHeight || 200;
 			const hasTrigger = Boolean(triggerRect && (triggerRect.width > 0 || triggerRect.height > 0));
 			const spaceAbove = hasTrigger ? triggerRect!.top - vpTop : 0;
 			const spaceBelow = hasTrigger ? vpTop + vpHeight - triggerRect!.bottom : 0;
@@ -173,7 +173,7 @@ export function CachePopover({ open, metrics, triggerRef, onClose }: CachePopove
 	const cardStyle: CSSProperties = {
 		top: pos?.top ?? 8,
 		left: pos?.left ?? 8,
-		width: pos ? pos.width : "min(300px, calc(100vw - 16px))",
+		width: pos ? pos.width : "min(280px, calc(100vw - 16px))",
 		maxHeight: pos ? pos.maxHeight : "calc(100vh - 16px)",
 		visibility: pos ? "visible" : "hidden",
 		transformOrigin: pos?.placement === "down" ? "top right" : "bottom right",

@@ -22,7 +22,7 @@ describe("resource navigation without built-in business extensions", () => {
 	it("keeps application settings separate from resource installation", () => {
 		vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, data: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 10000 }, compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 } } }) })));
 		render(<SettingsPanel open onClose={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "通用设置" })).toBeTruthy(); expect(screen.getByRole("button", { name: "模型" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "通用设置" })).toBeTruthy(); expect(screen.getByRole("button", { name: "模型配置" })).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "技能" })).toBeNull(); expect(screen.queryByRole("button", { name: /^(?:插件|扩展)$/ })).toBeNull();
 	});
 });

@@ -40,7 +40,7 @@ function setup(usagePayload: unknown, providerId = "deepseek", providerName = "D
 	});
 	vi.stubGlobal("fetch", fetchMock);
 	render(<SettingsPanel open onClose={vi.fn()} />);
-	fireEvent.click(screen.getByRole("button", { name: "模型" }));
+	fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 	return fetchMock;
 }
 

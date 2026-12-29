@@ -87,7 +87,7 @@ function setup({ builtin = false, conflict = false, catalog, extraProviders = []
 	vi.stubGlobal("fetch", fetchMock);
 	const panelProps = { onClose: vi.fn(), onModelsChanged };
 	const mounted = render(<SettingsPanel open {...panelProps} />);
-	fireEvent.click(screen.getByRole("button", { name: "模型" }));
+	fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 	return { writes, keys, fetchMock, mounted, panelProps, saved: () => saved };
 }
 function response(data: unknown) { return { ok: true, status: 200, json: async () => ({ success: true, data }) }; }
@@ -107,7 +107,7 @@ describe("SettingsPanel model round trip and revision", () => {
 		expect(saved().providers.gateway.models[1]).toMatchObject({ contextWindow: 256000, maxTokens: 32000, reasoning: true });
 		cleanup();
 		render(<SettingsPanel open onClose={vi.fn()} />);
-		fireEvent.click(screen.getByRole("button", { name: "模型" }));
+		fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 		await screen.findByRole("button", { name: "编辑" });
 		expect(screen.queryByTestId("model-audit")).toBeNull();
 		expect(fetchMock.mock.calls.filter(([, init]) => String(init?.body).includes("resolveCapabilities"))).toHaveLength(1);
@@ -183,7 +183,7 @@ describe("SettingsPanel model round trip and revision", () => {
 		expect(saved().providers.gateway.models).toEqual([originalModel, { ...originalModel, id: "undeclared", maxTokens: 16384 }]);
 		cleanup();
 		render(<SettingsPanel open onClose={vi.fn()} />);
-		fireEvent.click(screen.getByRole("button", { name: "模型" }));
+		fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 		await screen.findByRole("button", { name: "编辑" });
 		expect(screen.queryByTestId("model-audit")).toBeNull();
 	});
@@ -228,7 +228,7 @@ describe("SettingsPanel model round trip and revision", () => {
 		expect(saved().providers.gateway.models[1]).toMatchObject({ contextWindow: 256000, maxTokens: 32000, input: ["text"], reasoning: false });
 		cleanup();
 		render(<SettingsPanel open onClose={vi.fn()} />);
-		fireEvent.click(screen.getByRole("button", { name: "模型" }));
+		fireEvent.click(screen.getByRole("button", { name: "模型配置" }));
 		await screen.findByRole("button", { name: "编辑" });
 		expect(screen.queryByTestId("model-audit")).toBeNull();
 	});

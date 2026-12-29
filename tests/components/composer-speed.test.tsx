@@ -494,15 +494,15 @@ describe("SpeedPopover 交互、定位、降级与多语测试", () => {
 			fireEvent.click(trigger);
 			const popover = await screen.findByTestId("speed-popover");
 			expect(popover.getAttribute("data-placement")).toBe("up");
-			expect(parseFloat(popover.style.width)).toBe(354);
-			expect(parseFloat(popover.style.left) + 354).toBeLessThanOrEqual(1280 - 8);
+			expect(parseFloat(popover.style.width)).toBe(300);
+			expect(parseFloat(popover.style.left) + 300).toBeLessThanOrEqual(1280 - 8);
 
 			// 窄屏 320px + resize：不超出左右边界
 			setViewport(320, 568);
 			mockRect = { left: 210, right: 290, top: 510, bottom: 532, width: 80, height: 22, x: 210, y: 510, toJSON: () => {} };
 			fireEvent(window, new Event("resize"));
 			await waitFor(() => {
-				expect(parseFloat(popover.style.width)).toBe(304);
+				expect(parseFloat(popover.style.width)).toBe(300);
 				expect(parseFloat(popover.style.left)).toBeGreaterThanOrEqual(8);
 				expect(parseFloat(popover.style.left) + parseFloat(popover.style.width)).toBeLessThanOrEqual(312);
 			});

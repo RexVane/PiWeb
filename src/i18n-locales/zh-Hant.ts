@@ -625,7 +625,7 @@ export const zhHant: Dict = {
 	decode: "解碼",
 	inspector: "記錄詳細資料",
 	setGeneral: "一般設定",
-	setModels: "模型",
+	setModels: "模型配置",
 	enterBehavior: "忙碌時 Enter 鍵行為",
 	enterBehaviorDesc: "僅在 pi 執行時生效；Ctrl/Cmd+Enter 會以另一種方式傳送",
 	enterQueue: "排隊：本輪結束後傳送",

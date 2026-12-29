@@ -1,6 +1,6 @@
 /* ============================================================
    输入框托盘「输出速度」浮窗（SpeedPopover）
-   - 约 354px 宽 × ~420px 高的柔和圆角面板，紧贴小速度按钮向上弹出；
+   - 约 300px 宽 × ~340px 高的紧凑圆角面板，紧贴小速度按钮向上弹出（密度参考 Kettu）；
    - 深浅主题与全站外观令牌（--dsw-*）自适应；
    - 窄屏缩窄至 calc(100vw - 16px) 防止裁切；尊重 prefers-reduced-motion。
    ============================================================ */
@@ -16,11 +16,11 @@
 	display: flex;
 	flex-direction: column;
 	box-sizing: border-box;
-	width: 354px;
+	width: 300px;
 	max-width: calc(100vw - 16px);
-	padding: 16px 18px;
+	padding: 12px 14px;
 	border: 1px solid var(--dsw-border-l2);
-	border-radius: 18px;
+	border-radius: 14px;
 	background: var(--dsw-glass-popover, var(--dsw-layer-2));
 	backdrop-filter: blur(20px) saturate(1.18);
 	-webkit-backdrop-filter: blur(20px) saturate(1.18);
@@ -79,12 +79,12 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	margin-bottom: 10px;
+	margin-bottom: 4px;
 }
 
 .title {
 	margin: 0;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 600;
 	color: var(--dsw-label-primary);
 	letter-spacing: -0.01em;
@@ -94,8 +94,8 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 24px;
-	height: 24px;
+	width: 22px;
+	height: 22px;
 	margin-right: -4px;
 	border: 0;
 	border-radius: 7px;
@@ -118,8 +118,8 @@
 }
 
 .infoBox {
-	margin-bottom: 10px;
-	padding: 8px 10px;
+	margin-bottom: 6px;
+	padding: 6px 8px;
 	border: 1px solid var(--dsw-border-l1);
 	border-radius: 10px;
 	background: var(--dsw-hover);
@@ -135,11 +135,12 @@
 	display: flex;
 	align-items: baseline;
 	gap: 5px;
+	margin-top: 4px;
 	font-variant-numeric: tabular-nums;
 }
 
 .heroValue {
-	font-size: 32px;
+	font-size: 28px;
 	font-weight: 700;
 	line-height: 1.05;
 	letter-spacing: -0.025em;
@@ -147,38 +148,44 @@
 }
 
 .heroUnit {
-	font-size: 14px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--dsw-label-tertiary);
 }
 
 .turnSubtitle {
-	margin-top: 5px;
-	font-size: 12px;
+	margin-top: 4px;
+	font-size: 11.5px;
 	color: var(--dsw-label-tertiary);
 	font-variant-numeric: tabular-nums;
 }
 
 .reasonNote {
-	margin-top: 4px;
-	font-size: 11.5px;
+	margin-top: 3px;
+	font-size: 11px;
 	line-height: 1.4;
 	color: var(--dsw-label-caption);
+}
+
+.reasonNoteEllipsis {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 /* ---------- 迷你柱状图（最近 12 次请求） ---------- */
 
 .chartBlock {
-	margin-top: 10px;
+	margin-top: 6px;
 }
 
 .barDetailRow {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	min-height: 18px;
-	margin-bottom: 6px;
-	font-size: 11px;
+	min-height: 16px;
+	margin-bottom: 4px;
+	font-size: 10.5px;
 	line-height: 1.3;
 	color: var(--dsw-label-caption);
 	font-variant-numeric: tabular-nums;
@@ -194,11 +201,11 @@
 
 .chartPlot {
 	position: relative;
-	height: 64px;
+	height: 44px;
 	display: flex;
 	align-items: flex-end;
-	gap: 5px;
-	padding-top: 4px;
+	gap: 4px;
+	padding-top: 2px;
 }
 
 .avgLine {
@@ -214,7 +221,7 @@
 	position: relative;
 	z-index: 1;
 	flex: 1 1 0;
-	max-width: 22px;
+	max-width: 20px;
 	height: 100%;
 	display: flex;
 	align-items: flex-end;
@@ -253,11 +260,11 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	height: 54px;
-	padding: 0 10px;
-	border-radius: 10px;
+	height: 44px;
+	padding: 0 8px;
+	border-radius: 8px;
 	background: var(--dsw-hover);
-	font-size: 11.5px;
+	font-size: 11px;
 	color: var(--dsw-label-caption);
 	text-align: center;
 }
@@ -267,8 +274,8 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	margin-top: 8px;
-	font-size: 11.5px;
+	margin-top: 5px;
+	font-size: 11px;
 	color: var(--dsw-label-caption);
 }
 
@@ -291,7 +298,7 @@
 .divider {
 	flex: none;
 	height: 1px;
-	margin: 13px 0;
+	margin: 10px 0;
 	background: var(--dsw-border-l1);
 }
 
@@ -301,32 +308,32 @@
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 10px;
+	gap: 8px;
 	font-variant-numeric: tabular-nums;
 }
 
 .sectionTitle {
-	font-size: 12.5px;
+	font-size: 12px;
 	font-weight: 600;
 	color: var(--dsw-label-primary);
 	white-space: nowrap;
 }
 
 .rowLabel {
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--dsw-label-secondary);
 	white-space: nowrap;
 }
 
 .rowValue {
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--dsw-label-tertiary);
 	text-align: right;
 	white-space: nowrap;
 }
 
 .rowValueStrong {
-	font-size: 12.5px;
+	font-size: 12px;
 	font-weight: 600;
 	color: var(--dsw-label-primary);
 	text-align: right;
@@ -337,8 +344,8 @@
 	display: flex;
 	align-items: stretch;
 	gap: 2px;
-	height: 6px;
-	margin: 10px 0 8px;
+	height: 5px;
+	margin: 8px 0 6px;
 	border-radius: 999px;
 	background: var(--dsw-hover);
 	overflow: hidden;
@@ -368,7 +375,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	font-size: 12px;
+	font-size: 11.5px;
 	color: var(--dsw-label-secondary);
 	font-variant-numeric: tabular-nums;
 }
@@ -398,18 +405,19 @@
 }
 
 .decodeRow {
-	margin-top: 8px;
+	margin-top: 6px;
 }
 
 .sessionRows {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 }
 
 .subMuted {
-	margin-top: 4px;
-	font-size: 11.5px;
+	margin-top: 2px;
+	font-size: 11px;
+	line-height: 1.35;
 	color: var(--dsw-label-caption);
 }
 

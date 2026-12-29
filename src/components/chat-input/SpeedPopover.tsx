@@ -2,7 +2,7 @@
 
 /**
  * 输入框底部「输出速度」详情浮窗（参考 Kettu）：
- * - 紧贴速度胶囊向上弹出（空间不足自动翻下），354px 宽 × ~420px 高；
+ * - 紧贴速度胶囊向上弹出（空间不足自动翻下），300px 宽 × ~340px 高；
  * - 本轮总速率（含首字等待） + 近 12 次请求柱图（悬浮/点击/方向键查看单次）+ 均速虚线；
  * - 最近一次请求（tokens · 用时、黄蓝等待/生成比例条、只算生成）；
  * - 本会话均速 + 平均等首 token；缺失项全部显示 — 与原因，绝不混算或伪造分段。
@@ -118,10 +118,10 @@ export function SpeedPopover({ open, metrics, triggerRef, onClose }: SpeedPopove
 			const vpWidth = viewport?.width ?? (document.documentElement.clientWidth || window.innerWidth || 1024);
 			const vpHeight = viewport?.height ?? (document.documentElement.clientHeight || window.innerHeight || 768);
 			const margin = 8;
-			const width = Math.max(240, Math.min(354, vpWidth - margin * 2));
+			const width = Math.max(240, Math.min(300, vpWidth - margin * 2));
 			const vpMaxHeight = Math.max(160, vpHeight - margin * 2);
 			const card = cardRef.current;
-			const measuredH = card?.offsetHeight || 420;
+			const measuredH = card?.offsetHeight || 340;
 			const hasTrigger = Boolean(triggerRect && (triggerRect.width > 0 || triggerRect.height > 0));
 			const spaceAbove = hasTrigger ? triggerRect!.top - vpTop : 0;
 			const spaceBelow = hasTrigger ? vpTop + vpHeight - triggerRect!.bottom : 0;
@@ -245,7 +245,7 @@ export function SpeedPopover({ open, metrics, triggerRef, onClose }: SpeedPopove
 	const cardStyle: CSSProperties = {
 		top: pos?.top ?? 8,
 		left: pos?.left ?? 8,
-		width: pos ? pos.width : "min(354px, calc(100vw - 16px))",
+		width: pos ? pos.width : "min(300px, calc(100vw - 16px))",
 		maxHeight: pos ? pos.maxHeight : "calc(100vh - 16px)",
 		visibility: pos ? "visible" : "hidden",
 		transformOrigin: pos?.placement === "down" ? "top right" : "bottom right",
@@ -447,7 +447,10 @@ export function SpeedPopover({ open, metrics, triggerRef, onClose }: SpeedPopove
 							</div>
 						</>
 					) : (
-						<div className={css.reasonNote}>
+						<div
+							className={`${css.reasonNote} ${css.reasonNoteEllipsis}`}
+							title={`${t.speedWaitFirstToken} / ${t.speedDecodeDuration} — ${latestReasonText(latest.splitReason)}`}
+						>
 							{t.speedWaitFirstToken} / {t.speedDecodeDuration} — {latestReasonText(latest.splitReason)}
 						</div>
 					)
