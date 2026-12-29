@@ -1,9 +1,9 @@
 {
 	"name": "@rexvane/piweb",
-	"version": "0.4.1",
+	"version": "0.4.0",
 	"license": "MIT",
 	"type": "module",
-	"description": "Self-hosted desktop & mobile web UI for Pi Coding Agent: AI coding chat, session overview & integrated PTY terminal, file diffs, Git growth tree, MCP, session import (Claude Code, Codex, OpenCode), and Cloudflare QR tunnel.",
+	"description": "Self-hosted desktop & mobile web UI for Pi Coding Agent: AI coding chat, project board, Git workbench, PTY terminal, Pi usage & quotas, file diffs, MCP, session import, and Cloudflare QR tunnel.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/RexVane/PiWeb.git"
