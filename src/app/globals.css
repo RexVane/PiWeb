@@ -128,6 +128,7 @@
 	--dsh-chat-content-width: min(max(480px, 100% - 64px), clamp(580px, 66%, 760px));
 	--dsh-composer-default-width: clamp(700px, 84%, 1024px);
 	--dsh-composer-card-max-width: var(--dsh-composer-default-width);
+	--dsh-hero-composer-max-width: 720px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -5821,56 +5822,42 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 	box-shadow: var(--pw-shadow-card);
 }
 
-/* 5. Bencho Slingshot Jump Button (.pw-slingshot-btn) */
+/* 5. Back-to-bottom floating button (.pw-slingshot-btn) */
 .pw-slingshot-btn {
-	background: var(--dsw-label-primary);
-	color: var(--dsw-bg-base);
-	border: none;
-	box-shadow:
-		0 0 0 5px color-mix(in srgb, var(--dsw-label-primary) 10%, transparent),
-		0 6px 20px rgba(0, 0, 0, 0.26);
+	border-radius: 9999px;
+	corner-shape: round;
+	background: var(--dsw-bg-elevated);
+	color: var(--dsw-label-secondary);
+	border: 1px solid var(--dsw-border-l2);
+	box-shadow: var(--pw-shadow-panel);
 	transition:
-		transform 240ms var(--pw-spring-snappy),
-		box-shadow 240ms var(--pw-spring-snappy),
-		background 180ms ease;
-}
-.pw-slingshot-btn .sls-svg {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	overflow: visible;
-	pointer-events: none;
-}
-.pw-slingshot-btn .sls-dust line {
-	stroke: var(--dsw-label-primary);
-	stroke-linecap: round;
-	opacity: 0;
-	transform-origin: center;
-	transition: opacity 200ms ease, transform 260ms var(--pw-spring-snappy);
+		transform 180ms var(--pw-spring-snappy),
+		box-shadow 180ms ease,
+		background-color 140ms ease,
+		border-color 140ms ease,
+		color 140ms ease;
 }
 .pw-slingshot-btn .sls-arrow {
 	display: block;
-	transition: transform 220ms var(--pw-spring-snappy);
+	transition: transform 180ms var(--pw-spring-snappy);
 }
 .pw-slingshot-btn:hover {
-	transform: translateY(-2px) scale(1.06);
-	box-shadow:
-		0 0 0 7px color-mix(in srgb, var(--dsw-label-primary) 14%, transparent),
-		0 10px 26px rgba(0, 0, 0, 0.34);
-}
-.pw-slingshot-btn:hover .sls-dust line {
-	opacity: 0.55;
-	transform: scale(1.08);
+	background: var(--dsw-btn-floating-hover);
+	border-color: var(--dsw-border-l3);
+	color: var(--dsw-label-primary);
+	transform: translateY(-1px);
+	box-shadow: var(--pw-shadow-floating);
 }
 .pw-slingshot-btn:hover .sls-arrow {
 	transform: translateY(1.5px);
 }
 .pw-slingshot-btn:active {
-	transform: translateY(2px) scale(0.91);
-	box-shadow:
-		0 0 0 3px color-mix(in srgb, var(--dsw-label-primary) 18%, transparent),
-		0 3px 10px rgba(0, 0, 0, 0.22);
+	transform: translateY(1px) scale(0.95);
+	box-shadow: var(--pw-shadow-card);
+}
+.pw-slingshot-btn:focus-visible {
+	outline: 2px solid var(--dsw-accent);
+	outline-offset: 2px;
 }
 
 /* 6. Bencho Notification Cards (.pw-toast-card) */

@@ -2052,7 +2052,7 @@ function Hero({
 			<div className="mb-5 flex items-center justify-center">
 				<PiMark size={40} />
 			</div>
-			<div data-hero-composer className="mx-auto flex w-full flex-col" style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}>
+			<div data-hero-composer className="mx-auto flex w-full flex-col" style={{ maxWidth: "var(--dsh-hero-composer-max-width)" }}>
 				<DraftChatInput
 					{...{ stats: null, onOpenWorkspaceFile }}
 					draftStore={draftStore}

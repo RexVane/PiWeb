@@ -347,7 +347,7 @@ function MessageActions({
 		<div className="msg-actions">
 			{clockStart && clock}
 			{onReedit && (
-				<button type="button" className="icon-btn msg-reedit-action" aria-label={t.reeditFromHere} onClick={onReedit}>
+				<button type="button" className="icon-btn msg-reedit-action" title={t.reeditFromHere} aria-label={t.reeditFromHere} onClick={onReedit}>
 					<ReeditIcon />
 				</button>
 			)}
@@ -1409,7 +1409,7 @@ const UserMessage = memo(function UserMessage({
 					clockStart={message.timestamp !== undefined}
 					time={message.timestamp}
 					onReedit={source && onReedit ? () => onReedit(source) : undefined}
-					onEdit={source && onEditMessage ? () => setEditing(true) : undefined}
+					onEdit={source && !onReedit && onEditMessage ? () => setEditing(true) : undefined}
 				/>
 			)}
 		</div>
@@ -2416,27 +2416,20 @@ export function ChatWindow({
 				loadingEarlier={loadingEarlier}
 				onLoadEarlier={onLoadEarlier}
 			/>
-			{/* 脱离底部时的“回到底部”浮钮（Bencho Slingshot 弹性光座 + 粒子微动效）：与输入框卡片同轴，挂在右上角顶部 */}
+			{/* 脱离底部时的“回到底部”浮钮：居中悬停于输入框上方 */}
 			{(unseen > 0 || awayFromBottom) && (
 				<div
-					className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto flex w-full justify-end"
+					data-testid="scroll-to-bottom-wrap"
+					className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto flex w-full justify-center"
 					style={{ maxWidth: "var(--dsh-composer-card-max-width)" }}
 				>
 					<button
 						type="button"
-						className="pw-slingshot-btn pointer-events-auto relative flex h-9 w-9 items-center justify-center rounded-full"
+						className="pw-slingshot-btn pointer-events-auto relative flex h-[34px] w-[34px] items-center justify-center rounded-full"
 						onClick={scrollToBottom}
 						title={t.backToBottom}
+						aria-label={t.backToBottom}
 					>
-						<svg className="sls-svg" viewBox="-12 -12 40 40" fill="none" aria-hidden="true">
-							<g className="sls-dust">
-								<line x1="8" y1="-6" x2="8" y2="-10" strokeWidth="1.4" />
-								<line x1="21" y1="-2" x2="24" y2="-5" strokeWidth="1.4" />
-								<line x1="-5" y1="-2" x2="-8" y2="-5" strokeWidth="1.4" />
-								<line x1="23" y1="8" x2="27" y2="8" strokeWidth="1.4" />
-								<line x1="-7" y1="8" x2="-11" y2="8" strokeWidth="1.4" />
-							</g>
-						</svg>
 						{/* 向下箭头 */}
 						<svg className="sls-arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
 							<path d="M8 3.5v9M4.5 9L8 12.5 11.5 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />

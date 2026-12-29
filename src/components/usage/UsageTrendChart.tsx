@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { usePlotSize } from "./usePlotSize";
 import type { UsageBucket, UsageStatsPayload } from "@/lib/contracts/kettu-refresh";
 import { fill, type UsageDict } from "@/i18n-usage";
@@ -87,7 +87,12 @@ export function UsageTrendChart({ payload, metric, t, lang }: UsageTrendChartPro
 	const { ref, width, height } = usePlotSize();
 	const [hover, setHover] = useState<number | null>(null);
 	const [selected, setSelected] = useState<number | null>(null);
-	useEffect(() => { setHover(null); setSelected(null); }, [payload, metric]);
+	const [resetKey, setResetKey] = useState(() => ({ payload, metric }));
+	if (resetKey.payload !== payload || resetKey.metric !== metric) {
+		setResetKey({ payload, metric });
+		if (hover !== null) setHover(null);
+		if (selected !== null) setSelected(null);
+	}
 
 	const values = buckets.map(bucket => valueOf(bucket, metric));
 	const total = valueOf(payload.totals, metric);

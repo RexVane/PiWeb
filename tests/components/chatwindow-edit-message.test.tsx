@@ -38,7 +38,8 @@ describe("user message edit affordance", () => {
 		const { container } = render(<ChatWindow messages={[message]} tools={{}} onReedit={takeBack} onEditMessage={resend} />);
 		const actions = container.querySelector('[data-role="user"] .msg-actions')!;
 		expect(actions.querySelector(".msg-clock")?.textContent).toBe("刚刚");
-		expect(Array.from(actions.querySelectorAll("button"), node => node.getAttribute("aria-label"))).toEqual(["从这里重新编辑", "复制", "编辑这条消息"]);
+		expect(Array.from(actions.querySelectorAll("button"), node => node.getAttribute("aria-label"))).toEqual(["从这里重新编辑", "复制"]);
+		expect(screen.getByRole("button", { name: "从这里重新编辑" }).getAttribute("title")).toBe("从这里重新编辑");
 		fireEvent.click(screen.getByRole("button", { name: "从这里重新编辑" }));
 		expect(takeBack).toHaveBeenCalledWith({ entryId: "entry-1", text: "hello world", images: [image] });
 		expect(resend).not.toHaveBeenCalled();
