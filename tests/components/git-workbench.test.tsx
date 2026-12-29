@@ -1494,7 +1494,8 @@ describe("GitWorkbench external commands (tab switch / commit locate / re-press)
 		await waitReady();
 		expect(screen.getByTestId("git-workbench-tab-pr").getAttribute("aria-selected")).toBe("true");
 		expect(screen.getByTestId("git-workbench-pane-pr").hasAttribute("hidden")).toBe(false);
-		expect(calls.some((c) => c.url.startsWith("/api/board"))).toBe(true);
+		// PR 页的 /api/board 在 useEffect 被动副作用里发起，晚于 topbar 的 MutationObserver 微任务
+		await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/board"))).toBe(true));
 
 		view.view.rerender(<GitWorkbench cwd={CWD} active command={{ id: 2, tab: "history" }} />);
 		expect(screen.getByTestId("git-workbench-tab-history").getAttribute("aria-selected")).toBe("true");

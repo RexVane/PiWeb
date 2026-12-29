@@ -231,6 +231,7 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	const [capabilityResolving, setCapabilityResolving] = useState(true);
 	const capabilityAttempts = useRef(new Set<string>());
 	const loadSequence = useRef(0);
+	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [secretProviderIds, setSecretProviderIds] = useState<Set<string>>(new Set());
 	const [secretHeaderKeys, setSecretHeaderKeys] = useState<Record<string, string[]>>({});
 	// 内置 provider → 目录里的模型 ID：编辑时同 ID 的行写 modelOverrides，「获取可用模型」里不再可选
@@ -370,6 +371,17 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 	useEffect(() => {
 		void load();
 	}, [load]);
+
+	useEffect(() => {
+		return () => {
+			// 卸载后作废在途 load 与 toast 定时器，避免 React 在环境销毁后再 setState
+			loadSequence.current += 1;
+			if (toastTimerRef.current) {
+				clearTimeout(toastTimerRef.current);
+				toastTimerRef.current = null;
+			}
+		};
+	}, []);
 
 	// OAuth 状态轮询
 	useEffect(() => {
@@ -511,7 +523,11 @@ export function ModelsSection({ onChanged, activeProviderId }: { onChanged?: () 
 
 	const notify = (ok: boolean, msg?: string) => {
 		setToast({ ok, msg: msg ?? (ok ? t.toastSaved : t.toastError) });
-		setTimeout(() => setToast(null), 2400);
+		if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+		toastTimerRef.current = setTimeout(() => {
+			toastTimerRef.current = null;
+			setToast(null);
+		}, 2400);
 	};
 
 	const request = async (body: Record<string, unknown>) => {
