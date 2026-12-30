@@ -210,6 +210,15 @@ export type WebEvent =
 	/** 发现终端写入后从磁盘重载：这条之后流会关闭，前端立刻重连拿新快照 */
 	| { type: "external_reload"; entries: number; at: number; ts: number }
 	| { type: "name"; name: string; ts: number }
+	/** Visible PTY terminal activity triggered by Pi agent tools so the UI can surface/retain the terminal stream even when the drawer is closed. */
+	| {
+			type: "terminal_activity";
+			terminalId: string;
+			scopeKey: string;
+			action: "opened" | "url_detected" | "waiting_input" | "exited";
+			url?: string;
+			ts: number;
+	  }
 	| { type: "tools"; active: string[]; all: string[]; ts: number }
 	/** 上下文分项变了（会话启动、工具 / 资源重载、压缩之后）：替换快照里的 contextBreakdown */
 	| { type: "context_breakdown"; breakdown: ContextBreakdown; ts: number }

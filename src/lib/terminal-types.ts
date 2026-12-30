@@ -13,6 +13,22 @@ export interface TerminalWindowsPty {
 	buildNumber?: number;
 }
 
+export interface TerminalLauncher {
+	kind: "user" | "agent";
+	label?: string;
+	provider?: string;
+	modelId?: string;
+}
+
+export interface TerminalDetectedUrl {
+	url: string;
+	display: string;
+	detectedAt: number;
+}
+
+export type TerminalPlacement = "side" | "bottom" | "floating";
+export const TERMINAL_PLACEMENT_STORAGE_KEY = "piweb.terminalPlacement.v1";
+
 export interface TerminalInfo {
 	id: string;
 	sessionPath: string;
@@ -32,6 +48,14 @@ export interface TerminalInfo {
 	startedAt?: number;
 	/** Host Windows PTY backend metadata so browser xterm matches server reflow semantics. */
 	windowsPty?: TerminalWindowsPty;
+	/** Who started this terminal (manual user click vs Pi agent visible-terminal tool). */
+	launchedBy?: TerminalLauncher;
+	/** Local HTTP(S) URLs auto-detected from terminal output (up to 3 most recent). */
+	urls?: TerminalDetectedUrl[];
+	/** Latest command launched by an agent into this terminal (summary for header/board). */
+	lastCommand?: string;
+	/** True when output appears to be waiting for interactive user input (e.g. password prompt). */
+	waitingForInput?: boolean;
 }
 
 /** 同名终端在终端条和右栏总览中始终使用相同的序号。 */
