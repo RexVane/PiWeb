@@ -47,7 +47,6 @@ import {
 	IconChevronRightOutline12,
 	IconFolderDashed16,
 	IconFolderSwap16,
-	IconImportTray16,
 	IconSidebarSplit16,
 } from "@/components/icons-kettu";
 import { useI18n } from "@/i18n";
@@ -551,10 +550,10 @@ function SessionSidebarImpl({
 	};
 
 	const workspaceNavItems: { id: Exclude<WorkspaceView, "chat">; label: string; icon: React.ReactNode; railIcon: React.ReactNode }[] = [
-		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={15} />, railIcon: <IconSkillOutline16 size={16} /> },
-		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={15} />, railIcon: <IconPluginOutline16 size={16} /> },
-		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={15} />, railIcon: <IconFileOutline16 size={16} /> },
-		{ id: "usage", label: shellT.usageNavLabel, icon: <IconDataOutline16 size={15} />, railIcon: <IconDataOutline16 size={16} /> },
+		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={20} />, railIcon: <IconSkillOutline16 size={20} /> },
+		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={20} />, railIcon: <IconPluginOutline16 size={20} /> },
+		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={20} />, railIcon: <IconFileOutline16 size={20} /> },
+		{ id: "usage", label: shellT.usageNavLabel, icon: <IconDataOutline16 size={20} />, railIcon: <IconDataOutline16 size={20} /> },
 	];
 
 	if (collapsed) {
@@ -571,14 +570,14 @@ function SessionSidebarImpl({
 					data-testid="sidebar-collapse-toggle"
 					onClick={onToggleCollapse}
 				>
-					<IconSidebarSplit16 size={16} />
+					<IconSidebarSplit16 size={20} />
 				</button>
 
 				<div className="rail-divider" aria-hidden />
 
 				<div className="flex flex-col items-center gap-1">
 					<button className="rail-btn rail-btn-primary" title={t.newChat} aria-label={t.newChat} onClick={onNew}>
-						<IconNewChatOutline16 size={16} />
+						<IconNewChatOutline16 size={20} />
 					</button>
 					{onSelectView &&
 						workspaceNavItems.map((item) => (
@@ -617,7 +616,7 @@ function SessionSidebarImpl({
 				<div className="flex-1" />
 
 				<button className="rail-btn" title={t.settings} aria-label={t.settings} onClick={onOpenSettings}>
-					<IconSettingsOutline16 size={16} />
+					<IconSettingsOutline16 size={20} />
 				</button>
 			</div>
 		);
@@ -952,19 +951,6 @@ function SessionSidebarImpl({
 							}}
 						/>
 						<MenuItem
-							icon={<IconImportTray16 size={14} />}
-							label={shellT.menuImportSessions}
-							onClick={(e) => {
-								e.stopPropagation();
-								setRowMenu(null);
-								if (typeof window !== "undefined") {
-									window.dispatchEvent(new CustomEvent("piweb:open-drawer-section", {
-										detail: { section: "import", projectFilter: g.cwd },
-									}));
-								}
-							}}
-						/>
-						<MenuItem
 							icon={<IconFolderSwap16 size={14} />}
 							label={shellT.menuChangeFolder}
 							onClick={(e) => {
@@ -1024,7 +1010,7 @@ function SessionSidebarImpl({
 										marginBottom: 2,
 									}}
 								>
-									<IconNewChatOutline16 size={14} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
+									<IconNewChatOutline16 size={19} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
 									<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-accent)" }}>
 										{t.newChat}
 									</span>
@@ -1045,13 +1031,13 @@ function SessionSidebarImpl({
 				<button
 					type="button"
 					className="icon-btn"
-					style={{ width: 28, height: 28 }}
+					style={{ width: 30, height: 30 }}
 					onClick={onToggleCollapse}
 					title={shellT.collapseSidebar}
 					aria-label={shellT.collapseSidebar}
 					data-testid="sidebar-collapse-toggle"
 				>
-					<IconSidebarSplit16 size={16} />
+					<IconSidebarSplit16 size={20} />
 				</button>
 				<div className={styles.brand} data-testid="sidebar-brand">
 					<BrandPi />
@@ -1061,7 +1047,7 @@ function SessionSidebarImpl({
 			{/* 新会话（Iconsax .button-gradient 光晕胶囊） */}
 			<div className="px-3 pt-1">
 				<button className="btn-new-session w-full" onClick={onNew}>
-					<IconNewChatOutline16 size={14} />
+					<IconNewChatOutline16 size={19} />
 					{t.newChat}
 				</button>
 			</div>
@@ -1101,7 +1087,7 @@ function SessionSidebarImpl({
 			{searchOpen ? (
 				<div className="px-3 pb-1 pt-3">
 					<div className="isx-search flex items-center gap-2 px-3 py-2">
-						<IconSearchOutline16 size={14} className="isx-search-icon" style={{ color: "var(--dsw-label-caption)", flex: "none" }} />
+						<IconSearchOutline16 size={16} className="isx-search-icon" style={{ color: "var(--dsw-label-caption)", flex: "none" }} />
 						<input
 							autoFocus
 							value={q}
@@ -1135,17 +1121,17 @@ function SessionSidebarImpl({
 						</span>
 					</span>
 					<div className="flex-1" />
-					<button className="icon-btn" style={{ width: 26, height: 26 }} title={t.search} onClick={() => setSearchOpen(true)}>
-						<IconSearchOutline16 size={14} />
+					<button className="icon-btn" style={{ width: 28, height: 28 }} title={t.search} onClick={() => setSearchOpen(true)}>
+						<IconSearchOutline16 size={17} />
 					</button>
 					<div className="relative" ref={viewMenu ? menuRef : undefined}>
 						<button
 							className="icon-btn"
-							style={{ width: 26, height: 26, background: viewMenu ? "var(--dsw-active)" : undefined, borderRadius: 8 }}
+							style={{ width: 28, height: 28, background: viewMenu ? "var(--dsw-active)" : undefined, borderRadius: 8 }}
 							title={t.groupBy}
 							onClick={() => setViewMenu((v) => !v)}
 						>
-							<IconPersonalizationOutline16 size={14} />
+							<IconPersonalizationOutline16 size={17} />
 						</button>
 						{viewMenu && (
 							<div className="popover absolute right-0 top-8 z-50 w-56 py-2">
@@ -1163,8 +1149,8 @@ function SessionSidebarImpl({
 							</div>
 						)}
 					</div>
-					<button className="icon-btn" style={{ width: 26, height: 26 }} title={t.addWorkspace} onClick={onAddWorkspace}>
-						<IconProjectAddOutline16 size={14} />
+					<button className="icon-btn" style={{ width: 28, height: 28 }} title={t.addWorkspace} onClick={onAddWorkspace}>
+						<IconProjectAddOutline16 size={17} />
 					</button>
 				</div>
 			)}
@@ -1254,7 +1240,7 @@ function SessionSidebarImpl({
 										marginBottom: 2,
 									}}
 								>
-									<IconNewChatOutline16 size={14} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
+									<IconNewChatOutline16 size={19} style={{ color: "var(--dsw-accent)", flex: "none", marginRight: 8 }} />
 									<span className="truncate" style={{ fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-accent)" }}>
 										{t.newChat}
 									</span>
@@ -1302,7 +1288,7 @@ function SessionSidebarImpl({
 					onClick={onOpenSettings}
 				>
 					<span className="isx-menu-icon" style={{ display: "inline-flex" }}>
-						<IconSettingsOutline16 size={16} />
+						<IconSettingsOutline16 size={20} />
 					</span>
 					<span className="isx-menu-shift" style={{ fontSize: "var(--dsh-content-font-size)" }}>{t.settings}</span>
 				</button>

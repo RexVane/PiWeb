@@ -25,7 +25,7 @@ import type { ComposerGitSummary } from "./useGitSummary";
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
 /** 双层缓存服务器图标：托盘缓存胶囊使用。 */
-function IconCacheServer16({ size = 13, ...rest }: IconProps) {
+function IconCacheServer16({ size = 17, ...rest }: IconProps) {
 	return (
 		<svg
 			width={size}
@@ -220,9 +220,9 @@ export function ComposerTray({
 				{projectPicker ?? (
 					<span className="pw-tray-project" data-testid="composer-tray-project" title={cwd || t.noProjectLabel}>
 						{projectName ? (
-							<IconFolderClose16 size={17} style={{ flex: "none" }} aria-hidden="true" />
+							<IconFolderClose16 size={19} style={{ flex: "none" }} aria-hidden="true" />
 						) : (
-							<IconFolderDashed16 size={17} style={{ flex: "none" }} aria-hidden="true" />
+							<IconFolderDashed16 size={19} style={{ flex: "none" }} aria-hidden="true" />
 						)}
 						<span className="pw-tray-project-name">{projectName ?? t.noProjectLabel}</span>
 					</span>
@@ -262,7 +262,7 @@ export function ComposerTray({
 								});
 							}}
 						>
-							<IconGauge16 size={13} style={{ flex: "none" }} aria-hidden="true" />
+							<IconGauge16 size={17} style={{ flex: "none" }} aria-hidden="true" />
 							<span className="pw-tray-speed-value">{pillRateText}</span>{" "}
 							<span className="pw-tray-speed-unit">tok/s</span>
 						</button>
@@ -298,7 +298,7 @@ export function ComposerTray({
 								});
 							}}
 						>
-							<IconCacheServer16 size={13} style={{ flex: "none" }} aria-hidden="true" />
+							<IconCacheServer16 size={17} style={{ flex: "none" }} aria-hidden="true" />
 							<span className="pw-tray-cache-value" data-testid="composer-tray-cache-value">
 								{cachePercentText}
 							</span>

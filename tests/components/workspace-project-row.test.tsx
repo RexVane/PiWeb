@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * 侧栏项目行：PiWeb 品牌 + 抽屉图标、项目计数、「无项目」虚线文件夹行、
- * 行尾 chevron/…/＋、5 项 … 菜单、更换文件夹 / 归档项目弹窗，以及悬浮信息卡。
+ * 行尾 chevron/…/＋、4 项 … 菜单、更换文件夹 / 归档项目弹窗，以及悬浮信息卡。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -168,11 +168,12 @@ describe("project row actions and menus", () => {
 		expect(onNewInWorkspace).toHaveBeenCalledWith("/work/proj");
 	});
 
-	it("lists exactly the five project menu items in order", () => {
+	it("lists exactly the four project menu items in order without the single-folder import action", () => {
 		renderSidebar();
 		const menu = openWorkspaceMenu();
 		const labels = within(menu).getAllByRole("button").map((button) => button.textContent?.trim());
-		expect(labels).toEqual(["重命名", "导入会话…", "更换文件夹…", "归档项目", "移除项目…"]);
+		expect(labels).toEqual(["重命名", "更换文件夹…", "归档项目", "移除项目…"]);
+		expect(within(menu).queryByText(/导入会话/)).toBeNull();
 		// 移除项目为危险项，且与上面有一道分隔线
 		expect(within(menu).getByRole("button", { name: "移除项目…" }).getAttribute("data-danger")).toBe("true");
 		expect(menu.querySelector(".h-px")).toBeTruthy();
@@ -182,17 +183,17 @@ describe("project row actions and menus", () => {
 		expect(screen.getByRole("dialog").textContent).toContain("重命名工作区");
 	});
 
-	it("dispatches the drawer import event for 导入会话…", () => {
+	it("does not dispatch a project-scoped import drawer event from the project menu", () => {
 		renderSidebar();
 		const listener = vi.fn();
 		window.addEventListener("piweb:open-drawer-section", listener);
 		try {
-			openWorkspaceMenu();
-			fireEvent.click(screen.getByRole("button", { name: "导入会话…" }));
-			expect(listener).toHaveBeenCalledTimes(1);
-			const event = listener.mock.calls[0][0] as CustomEvent;
-			expect(event.detail).toEqual({ section: "import", projectFilter: "/work/proj" });
-			expect(screen.queryByRole("dialog")).toBeNull();
+			const menu = openWorkspaceMenu();
+			expect(within(menu).queryByText(/导入会话/)).toBeNull();
+			for (const label of ["重命名", "更换文件夹…", "归档项目", "移除项目…"]) {
+				expect(within(menu).getByRole("button", { name: label })).toBeTruthy();
+			}
+			expect(listener).not.toHaveBeenCalled();
 		} finally {
 			window.removeEventListener("piweb:open-drawer-section", listener);
 		}

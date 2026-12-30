@@ -747,9 +747,9 @@ export const BranchSelector = memo(function BranchSelector({
 					onClick={() => setOpen(!open)}
 				>
 					{busy ? (
-						<IconRefreshOutline14 size={14} className="piweb-spin flex-none" aria-hidden="true" />
+						<IconRefreshOutline14 size={17} className="piweb-spin flex-none" aria-hidden="true" />
 					) : (
-						<IconBranchOutline16 size={14} className="flex-none" aria-hidden="true" />
+						<IconBranchOutline16 size={17} className="flex-none" aria-hidden="true" />
 					)}
 					<span className="pw-branch-pill-name">{currentLabel}</span>
 					{hasDiffStats ? (
@@ -795,12 +795,12 @@ export const BranchSelector = memo(function BranchSelector({
 					onClick={() => setOpen(!open)}
 				>
 					{busy ? (
-						<IconRefreshOutline14 size={14} className="piweb-spin flex-none" aria-hidden="true" />
+						<IconRefreshOutline14 size={17} className="piweb-spin flex-none" aria-hidden="true" />
 					) : (
-						<IconBranchOutline16 size={14} className="flex-none" aria-hidden="true" />
+						<IconBranchOutline16 size={17} className="flex-none" aria-hidden="true" />
 					)}
 					<span className="min-w-0 truncate">{currentLabel}</span>
-					<IconChevronDown14 size={12} className="flex-none opacity-70" aria-hidden="true" />
+					<IconChevronDown14 size={14} className="flex-none opacity-70" aria-hidden="true" />
 				</button>
 			)}
 
