@@ -63,8 +63,8 @@
 
 - **Chat and title menu** — Redesigned new-session start page (quick-start chips and recent sessions), streaming reasoning and tools, automatic coalescing of consecutive model switches, offline **KaTeX** and **Mermaid**, day-grouped timeline, session title dropdown (rename, pin, branch, archive, export), inline user-message edit or re-edit rewind keeping file changes, drafts, and redacted JSONL/HTML export.
 - **Composer and status tray** — Attach files, folders, and images inside the composer via `+`, `@`, paste, or drop. Below the composer sit independent clickable controls for project and **Git branch switching**, **output speed**, **cache hit rate**, and **context percentage**.
-- **Board, files, and right panel** — Top-right buttons open the **board**, **project files**, or **right panel**. Files opens the current workspace. Use the clock for session history and Git for working tree changes. Dock the board or float it beside chat, and reorder Git, agent activity, terminals, status, and outputs.
-- **Panel home and tools** — Open a **shared visible PTY terminal** (`node-pty` + `xterm`, shared with Pi, with `Ctrl+C` foreground interrupt, local URL detection, and side/bottom/floating docking), **Git** (staging, commit, history, GitHub PR drafts), **Artifacts** (session, project, and device file outputs with version history), or **session import** from the panel home or the 4-item `+` quick-add menu, with a tab overview menu and panel maximize. The file viewer adds per-round history, zoomable Markdown, inline/split diffs, and hunk staging.
+- **Board, files, and right panel** — Top-right buttons open the **board**, **project files**, or **right panel**. Files browses and searches the live workspace directory tree, while Git shows working-tree changes. Dock the board or float it beside chat, and reorder Git, agent activity, terminals, status, and outputs.
+- **Panel home and tools** — Open a **shared visible PTY terminal** (`node-pty` + `xterm`, shared with Pi, with `Ctrl+C` foreground interrupt, local URL detection, a streamlined single-terminal header, and configurable default shell in General settings), **Git** (staging, commit, history, GitHub PR drafts), **Artifacts** (current-session file outputs), or **session import** from the panel home or the 4-item `+` quick-add menu, with a tab overview menu and panel maximize. The file viewer adds zoomable Markdown, inline/split diffs, and hunk staging.
 - **Session import** — Read-only search and import from Claude Code, Codex, OpenCode, Cursor, Antigravity, Kimi Code, WorkBuddy, Qwen Code, Grok, ZCode, and dsh.
 - **Context inspector** — Click the context bar below the composer or the board ring to view usage, remaining capacity, and prompt-cache summary cards, switch between the **treemap** and **400-cell grid**, filter categories, inspect items, and adjust the context window.
 - **Pi usage and subscriptions** — First-screen summary with today/30-day totals and **subscription quota** windows (reset countdowns and provider switching), four clickable metrics, trend, breakdown, heatmap, and hourly charts, CSV/JSON export, and narrow-screen mobile layout.
@@ -72,7 +72,7 @@
 
 ## Install &amp; update
 
-Requires **Node.js ≥ 22.19.0** (Node 24 recommended; Git required for growth history). Ships with a sealed build, opens `http://127.0.0.1:30141` directly for local loopback requests (no login by default), and shares `~/.pi/agent` with the `pi` CLI.
+Requires **Node.js ≥ 22.19.0** (Node 24 recommended; Git required for the Git workbench). Ships with a sealed build, opens `http://127.0.0.1:30141` directly for local loopback requests (no login by default), and shares `~/.pi/agent` with the `pi` CLI.
 
 ```bash
 # Install & run
