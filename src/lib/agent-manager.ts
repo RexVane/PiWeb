@@ -45,6 +45,8 @@ import {
 } from "./pi";
 import { watchWorkspaceResources } from "./resource-fingerprint";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui";
+import { createPiTerminalExtension, PI_TERMINAL_TOOLS } from "./pi-terminal-extension";
+import { normalizeTerminalScopeKey } from "./terminal-types";
 import { createSessionModelRuntime, clearSessionModelProviders, releaseSessionModelRuntime } from "./session-model-runtime";
 import { createGrowthTracker, GROWTH_TRACKER_VERSION, type GrowthTracker } from "./growth-tracker";
 import { userTurnsFromEntries } from "./growth-turns";
@@ -149,6 +151,8 @@ export interface Managed {
 	/** Suppress transient SDK thinking_level_changed broadcasts while applying an atomic model/thinking update. */
 	suppressThinkingPublish?: boolean;
 	modelSelection?: Promise<CommandResult>;
+	/** 仅在下一条用户消息被受理时，把连续切换合并成一条时间线记录。 */
+	pendingModelChange?: { from: WebModelReference; to: WebModelReference };
 	compactionStartedAt?: number;
 	/** 正在流式生成、尚未进入 session.messages 的助手消息（SDK 的共享 partial 对象）；中途订阅的快照要带上它 */
 	inflight: unknown | null;
@@ -670,11 +674,24 @@ function publishModelState(m: Managed, session: AgentSession): void {
 	});
 }
 
-function recordModelChange(m: Managed, from: WebModelReference | undefined, to: WebModelReference | undefined): void {
-	if (!from || !to || (from.provider === to.provider && from.id === to.id)) return;
+function deferModelChange(m: Managed, previous: WebModelReference | undefined, to: WebModelReference | undefined, fresh?: boolean): void {
+	const from = m.pendingModelChange?.from ?? previous;
+	m.pendingModelChange = !fresh && from && to && (from.provider !== to.provider || from.id !== to.id)
+		? { from, to }
+		: undefined;
+}
+
+function recordModelChange(m: Managed, from: WebModelReference, to: WebModelReference): void {
 	const id = m.sm.appendCustomEntry(MODEL_CHANGE_ENTRY, { from, to });
 	const message = modelChangeMessage(m.sm.getEntry(id));
 	if (message) publish(m, { type: "message", phase: "end", message, ts: message.timestamp ?? Date.now() });
+}
+
+function flushPendingModelChange(m: Managed): void {
+	const change = m.pendingModelChange;
+	if (!change) return;
+	recordModelChange(m, change.from, change.to);
+	m.pendingModelChange = undefined;
 }
 
 /** 虚拟模型实际路由到的物理模型；不是虚拟模型 / 还没回过话时是 undefined */
@@ -1586,6 +1603,13 @@ function toolCatalog(m: Managed): CatalogTool[] {
 			/* 单个内置定义构造失败（例如平台不支持 powershell）就跳过 */
 		}
 	}
+	for (const definition of Object.values(PI_TERMINAL_TOOLS)) {
+		catalog.set(definition.name, {
+			name: definition.name,
+			description: definition.description,
+			readOnly: "annotations" in definition && definition.annotations.readOnlyHint,
+		});
+	}
 	let loader: AgentSession["resourceLoader"] | undefined;
 	try {
 		loader = m.session?.resourceLoader ?? peekResourceLoader(m.cwd) ?? getResourceLoader(m.cwd);
@@ -1856,7 +1880,12 @@ export async function ensureSession(m: Managed): Promise<AgentSession> {
 		await refreshSettingsManagerIfStale(m.cwd);
 		if (hadLoader) await refreshResourceLoaderIfStale(m.cwd, { fresh: true });
 		const settingsManager = getSettingsManager(m.cwd);
-		const loader = await createSessionResourceLoader(m.cwd);
+		const piTerminalExt = createPiTerminalExtension({
+			scopeKey: normalizeTerminalScopeKey(m.sessionPath, m.cwd),
+			cwd: m.cwd,
+			onActivity: (activity) => publish(m, { type: "terminal_activity", ...activity, ts: Date.now() }),
+		});
+		const loader = await createSessionResourceLoader(m.cwd, undefined, [piTerminalExt]);
 		let created: AgentSession | undefined;
 		let modelRuntime: AgentSession["modelRuntime"] | undefined;
 		try {
@@ -3097,7 +3126,7 @@ export interface CommandResult {
 	data?: Record<string, unknown>;
 }
 
-const GROWTH_MUTATING_TOOLS = new Set(["edit", "write", "bash", "powershell", "pwsh"]);
+const GROWTH_MUTATING_TOOLS = new Set(["edit", "write", "bash", "powershell", "pwsh", "terminal_run", "terminal_input"]);
 const GROWTH_PREPARE_TOOL_WAIT_MS = 2000;
 
 /**
@@ -3243,8 +3272,11 @@ async function submitPrompt(
 		const run = session.prompt(text, {
 			...options,
 			source: "rpc",
-			preflightResult: (success) => {
-				if (success) {
+			preflightResult: (disposition) => {
+				if (disposition) {
+					// Pi reports "started" before writing the user message, or "queued"
+					// after enqueueing it. An extension may consume an input as "handled".
+					if (!extensionCommand && disposition !== "handled") flushPendingModelChange(m);
 					accepted = true;
 					resolve({ ok: true, data: { accepted: true } });
 				}
@@ -3354,11 +3386,9 @@ async function selectModel(m: Managed, cmd: AgentCommand): Promise<CommandResult
 			m.sm.appendThinkingLevelChange(effective);
 			publish(m, { type: "model", provider: model.provider, model: model.id, thinkingLevel: effective, thinkingLevels: model.thinkingLevels, ts: Date.now() });
 			publishContextBreakdown(m);
-			if (!cmd.fresh && previous) {
-				const from = models.find((item) => item.provider === previous.provider && item.id === previous.modelId)
-					?? { provider: previous.provider, id: previous.modelId };
-				recordModelChange(m, modelReference(from), modelReference(model));
-			}
+			const from = previous && (models.find((item) => item.provider === previous.provider && item.id === previous.modelId)
+				?? { provider: previous.provider, id: previous.modelId });
+			deferModelChange(m, modelReference(from), modelReference(model), cmd.fresh);
 			return { ok: true, data: { thinkingLevel: effective, thinkingLevels: model.thinkingLevels } };
 		}
 	}
@@ -3376,7 +3406,7 @@ async function selectModel(m: Managed, cmd: AgentCommand): Promise<CommandResult
 		}
 		publishModelState(m, session);
 		publishContextBreakdown(m);
-		recordModelChange(m, from, modelReference(session.model));
+		deferModelChange(m, from, modelReference(session.model), cmd.fresh);
 		return { ok: true, data: { model: String(result.model.id ?? ""), thinkingLevel: session.thinkingLevel } };
 	}
 	const model = session.modelRuntime.getModels(cmd.provider).find((item) => item.id === cmd.modelId);
@@ -3392,7 +3422,7 @@ async function selectModel(m: Managed, cmd: AgentCommand): Promise<CommandResult
 	}
 	usageCache.delete(m);
 	publishModelState(m, session);
-	if (!cmd.fresh) recordModelChange(m, from, modelReference(session.model));
+	deferModelChange(m, from, modelReference(session.model), cmd.fresh);
 	publishUsage(m, true);
 	publishContextBreakdown(m);
 	return { ok: true, data: { thinkingLevel: session.thinkingLevel, thinkingLevels: safeThinkingLevels(session) } };
@@ -3463,13 +3493,17 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 			}
 			case "steer":
 			case "followUp": {
+				if (!cmd.text?.trim() && !cmd.images?.length) return { ok: false, error: "empty prompt" };
 				const busy = await claimSubmission(m);
 				if (busy) return { ok: false, error: busy };
 				try {
 					await m.modelSelection?.catch(() => undefined);
 					const session = await ensureSession(m);
+					if (m.disposed) throw new Error("session is disposed");
+					if (m.submissionCancelled) return { ok: false, error: "已停止，消息未发送。" };
 					if (m.resourceReloading || !session.isStreaming) return { ok: false, error: "session is not accepting queued messages" };
-					await session[cmd.cmd](cmd.text ?? "", cmd.images);
+					const disposition = await session[cmd.cmd](cmd.text ?? "", cmd.images);
+					if (disposition === "queued") flushPendingModelChange(m);
 					return { ok: true };
 				} finally { m.promptSubmitting = false; }
 			}
@@ -3503,6 +3537,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					await abortRunAndWaitIdle(m, session);
 					if (m.disposed) throw new Error("session is disposed");
 					kickoffGrowthPrepare(m);
+					// submitPrompt flushes the pending model change only if Pi accepts this queue.
 					const result = await submitPrompt(m, session, text, images.length ? { images } : {});
 					return result.ok ? result : { ...result, data: cleared };
 				} catch (error) {

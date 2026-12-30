@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WebEvent } from "../src/lib/types";
 import { recycleGeneratedFixture } from "./fixtures/system-trash";
@@ -249,10 +250,7 @@ describe("session model provider isolation", () => {
 			expect(await select("selected-model")).toMatchObject({ ok: true });
 			expect(await Promise.all([select("switched-model"), select("selected-model")])).toMatchObject([{ ok: true }, { ok: true }]);
 			const changes = events.flatMap((event) => event.type === "message" && event.message.role === "modelChange" ? [event.message] : []);
-			expect(changes).toMatchObject([
-				{ modelChange: { from: { name: "Selected" }, to: { name: "Switched" } } },
-				{ modelChange: { from: { name: "Switched" }, to: { name: "Selected" } } },
-			]);
+			expect(changes).toEqual([]);
 			expect((await manager.buildSnapshot(m)).messages.filter((message) => message.role === "modelChange")).toEqual(changes);
 
 			const coldSwitched = await manager.createNewSession(cwd, { provider: "selected-provider", modelId: "selected-model" });
@@ -262,13 +260,133 @@ describe("session model provider isolation", () => {
 			expect(await manager.execute(m2, { cmd: "setThinkingLevel", level: "medium" })).toMatchObject({ ok: true });
 			expect(m2.session).toBeNull();
 			const coldChanges = (await manager.buildSnapshot(m2)).messages.filter((message) => message.role === "modelChange");
-			expect(coldChanges).toMatchObject([{ modelChange: { from: { name: "Selected" }, to: { name: "Switched" } } }]);
+			expect(coldChanges).toEqual([]);
+			expect(m2.pendingModelChange).toMatchObject({ from: { name: "Selected" }, to: { name: "Switched" } });
 			const session2 = await manager.ensureSession(m2);
 			expect(session2.model).toMatchObject({ provider: "selected-provider", id: "switched-model" });
 			expect(session2.thinkingLevel).toBe("medium");
+			expect(m2.pendingModelChange).toMatchObject({ from: { name: "Selected" }, to: { name: "Switched" } });
 			expect((await manager.buildSnapshot(m2)).messages.filter((message) => message.role === "modelChange")).toEqual(coldChanges);
 		} finally {
 			await fs.writeFile(settingsFile, originalSettings);
+		}
+	});
+});
+
+describe("deferred model timeline", () => {
+	beforeAll(async () => {
+		const config = provider("timeline");
+		config.models = ["A", "B", "C"].map((id) => ({ ...config.models[0], id, name: id }));
+		await fs.writeFile(path.join(process.env.PI_CODING_AGENT_DIR!, "models.json"), JSON.stringify({ providers: { timeline: config } }));
+		await pi.refreshModelRuntime();
+	});
+
+	async function timeline(name: string) {
+		const cwd = path.join(root, name);
+		await fs.mkdir(path.join(cwd, ".pi", "extensions"), { recursive: true });
+		await fs.writeFile(path.join(cwd, ".pi", "extensions", "input.js"), [
+			"export default pi => {",
+			"  pi.registerCommand('skip', { handler: async () => {} });",
+			"  pi.on('input', event => event.text === 'handled' ? { action: 'handled' } : undefined);",
+			"}",
+		].join("\n"));
+		const { sessionPath } = await manager.createNewSession(cwd, { provider: "timeline", modelId: "A" });
+		const m = manager.getManaged(sessionPath);
+		managed.push(m);
+		const changes: WebEvent[] = [];
+		manager.observeManagedEvents(m, (event) => {
+			if (event.type === "message" && event.message.role === "modelChange") changes.push(event);
+		});
+		const select = (modelId: string) => manager.execute(m, { cmd: "setModel", provider: "timeline", modelId });
+		const entries = () => m.sm.getBranch().filter((entry) => entry.type === "custom" && entry.customType === "piweb-model-change");
+		const start = async () => {
+			const session = await manager.ensureSession(m);
+			session.agent.streamFunction = (model) => {
+				const stream = createAssistantMessageEventStream();
+				const message: AssistantMessage = {
+					role: "assistant", content: [{ type: "text", text: "done" }], timestamp: Date.now(), stopReason: "stop",
+					api: model.api, provider: model.provider, model: model.id,
+					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				};
+				stream.push({ type: "done", reason: "stop", message });
+				return stream;
+			};
+			return session;
+		};
+		return { m, changes, entries, select, start };
+	}
+
+	it("keeps A → B → C silent until acceptance, then records A → C once before the user message", async () => {
+		const { m, changes, entries, select, start } = await timeline("timeline-cold");
+		expect(await Promise.all([select("B"), select("C")])).toMatchObject([{ ok: true }, { ok: true }]);
+		expect(m.session).toBeNull();
+		expect(entries()).toEqual([]);
+		expect(changes).toEqual([]);
+		const session = await start();
+		expect(session.model?.id).toBe("C");
+		expect(await manager.execute(m, { cmd: "prompt", text: " " })).toMatchObject({ ok: false });
+		expect(await manager.execute(m, { cmd: "sendQueueNow" })).toMatchObject({ data: { skipped: true } });
+		expect(await manager.execute(m, { cmd: "prompt", text: "/skip" })).toMatchObject({ data: { command: true } });
+		await vi.waitFor(() => expect(m.commandRunning).toBe(false));
+		expect(await manager.execute(m, { cmd: "prompt", text: "handled" })).toMatchObject({ ok: true });
+		const reject = vi.spyOn(session, "prompt").mockRejectedValueOnce(new Error("preflight rejected"));
+		expect(await manager.execute(m, { cmd: "prompt", text: "rejected" })).toMatchObject({ ok: false });
+		reject.mockRestore();
+		expect(entries()).toEqual([]);
+		expect(changes).toEqual([]);
+		for (const text of ["send", "again"]) {
+			expect(await manager.execute(m, { cmd: "prompt", text })).toMatchObject({ ok: true });
+			await session.waitForIdle();
+		}
+		const change = { from: { provider: "timeline", id: "A" }, to: { provider: "timeline", id: "C" } };
+		expect(changes).toMatchObject([{ message: { modelChange: change } }]);
+		expect(entries()).toMatchObject([{ data: change }]);
+		expect(m.pendingModelChange).toBeUndefined();
+		const snapshot = await manager.buildSnapshot(m);
+		expect(snapshot.messages.filter((item) => item.role === "modelChange" || item.role === "user").map((item) => item.role))
+			.toEqual(["modelChange", "user", "user"]);
+	});
+
+	it("discards a warm A → B → A round trip even after sending", async () => {
+		const { m, changes, entries, select, start } = await timeline("timeline-warm");
+		const session = await start();
+		expect(await Promise.all([select("B"), select("A")])).toMatchObject([{ ok: true }, { ok: true }]);
+		expect(await manager.execute(m, { cmd: "prompt", text: "send" })).toMatchObject({ ok: true });
+		await session.waitForIdle();
+		expect(changes).toEqual([]);
+		expect(entries()).toEqual([]);
+	});
+
+	it("merges cycling with a warm selection and flushes on immediate queue submission", async () => {
+		const { m, changes, entries, select, start } = await timeline("timeline-immediate");
+		const session = await start();
+		session.setScopedModels(["A", "B", "C"].map((id) => ({ model: session.modelRuntime.getModel("timeline", id)! })));
+		expect(await manager.execute(m, { cmd: "cycleModel" })).toMatchObject({ ok: true, data: { model: "B" } });
+		expect(await select("C")).toMatchObject({ ok: true });
+		expect(entries()).toEqual([]);
+		await session.followUp("queued");
+		expect(await manager.execute(m, { cmd: "sendQueueNow" })).toMatchObject({ ok: true });
+		await session.waitForIdle();
+		expect(changes).toHaveLength(1);
+		expect(entries()).toMatchObject([{ data: { from: { id: "A" }, to: { id: "C" } } }]);
+	});
+
+	it.each(["steer", "followUp"] as const)("flushes only when Pi queues a real %s message", async (cmd) => {
+		const { m, entries, select, start } = await timeline("timeline-" + cmd);
+		const session = await start();
+		expect(await select("B")).toMatchObject({ ok: true });
+		expect(await manager.execute(m, { cmd, text: "idle" })).toMatchObject({ ok: false });
+		const streaming = vi.spyOn(session, "isStreaming", "get").mockReturnValue(true);
+		try {
+			expect(await manager.execute(m, { cmd, text: "  " })).toMatchObject({ ok: false });
+			expect(await manager.execute(m, { cmd, text: "/skip" })).toMatchObject({ ok: false });
+			expect(await manager.execute(m, { cmd, text: "handled" })).toMatchObject({ ok: true });
+			expect(entries()).toEqual([]);
+			expect(await manager.execute(m, { cmd, text: "accepted" })).toMatchObject({ ok: true });
+			expect(entries()).toMatchObject([{ data: { from: { id: "A" }, to: { id: "B" } } }]);
+		} finally {
+			streaming.mockRestore();
+			session.clearQueue();
 		}
 	});
 });
