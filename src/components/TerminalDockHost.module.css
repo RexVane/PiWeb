@@ -1,0 +1,203 @@
+/* 终端三态停靠宿主：右侧抽屉内联 / 底部停靠（可拖高）/ 悬浮窗口（可拖动 + 缩放）。 */
+
+.side {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+}
+
+.bottom {
+	position: fixed;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 45;
+	display: flex;
+	flex-direction: column;
+	min-height: 180px;
+	max-height: 70vh;
+	overflow: hidden;
+	background: var(--dsw-bg-base);
+	border-top: 1px solid var(--dsw-border-l3);
+	box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.18);
+}
+
+.bottomHandle {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 11px;
+	background: var(--dsw-layer-2);
+	border-bottom: 1px solid var(--dsw-border-l2);
+	cursor: ns-resize;
+	touch-action: none;
+}
+
+.bottomHandle:hover .bottomGrip,
+.bottomHandle:focus-visible .bottomGrip {
+	background: var(--dsw-label-tertiary);
+}
+
+.bottomHandle:focus-visible {
+	outline: 2px solid var(--dsw-accent);
+	outline-offset: -2px;
+}
+
+.bottomGrip {
+	width: 38px;
+	height: 4px;
+	border-radius: 999px;
+	background: var(--dsw-border-l3);
+	transition: background-color 140ms var(--isx-ease);
+}
+
+.bottomBody {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+}
+
+.floating {
+	position: fixed;
+	z-index: 46;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--dsw-bg-base);
+	border: 1px solid var(--dsw-border-l3);
+	border-radius: 14px;
+	box-shadow: var(--pw-shadow-floating);
+}
+
+.floatHeader {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 10px;
+	background: var(--dsw-layer-2);
+	border-bottom: 1px solid var(--dsw-border-l2);
+	color: var(--dsw-label-secondary);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+}
+
+.floatHeader:active {
+	cursor: grabbing;
+}
+
+.floatTitle {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.floatBody {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+}
+
+.resizeHandle {
+	position: absolute;
+	z-index: 5;
+	touch-action: none;
+}
+
+.resizeHandle[data-dir="n"] {
+	top: 0;
+	right: 12px;
+	left: 12px;
+	height: 6px;
+	cursor: ns-resize;
+}
+
+.resizeHandle[data-dir="s"] {
+	right: 12px;
+	bottom: 0;
+	left: 12px;
+	height: 6px;
+	cursor: ns-resize;
+}
+
+.resizeHandle[data-dir="e"] {
+	top: 12px;
+	right: 0;
+	bottom: 12px;
+	width: 6px;
+	cursor: ew-resize;
+}
+
+.resizeHandle[data-dir="w"] {
+	top: 12px;
+	bottom: 12px;
+	left: 0;
+	width: 6px;
+	cursor: ew-resize;
+}
+
+.resizeHandle[data-dir="nw"] {
+	top: 0;
+	left: 0;
+	width: 12px;
+	height: 12px;
+	cursor: nwse-resize;
+}
+
+.resizeHandle[data-dir="ne"] {
+	top: 0;
+	right: 0;
+	width: 12px;
+	height: 12px;
+	cursor: nesw-resize;
+}
+
+.resizeHandle[data-dir="se"] {
+	right: 0;
+	bottom: 0;
+	width: 14px;
+	height: 14px;
+	cursor: nwse-resize;
+}
+
+.resizeHandle[data-dir="sw"] {
+	bottom: 0;
+	left: 0;
+	width: 12px;
+	height: 12px;
+	cursor: nesw-resize;
+}
+
+.resizeHandle[data-dir="se"]::after {
+	position: absolute;
+	right: 3px;
+	bottom: 3px;
+	width: 7px;
+	height: 7px;
+	border-right: 1.5px solid var(--dsw-border-l3);
+	border-bottom: 1.5px solid var(--dsw-border-l3);
+	border-bottom-right-radius: 2px;
+	content: "";
+	pointer-events: none;
+}
+
+@media (max-width: 640px) {
+	.floating {
+		border-radius: 10px;
+	}
+}
