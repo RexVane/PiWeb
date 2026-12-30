@@ -16,6 +16,8 @@ import type { PiSettings } from "@/lib/pi-settings";
 import { Row, SelectOption } from "./SharedControls";
 import { TypographyTable } from "./TypographyTable";
 import { useComposerT } from "@/i18n-composer-kettu";
+import { loadPreferredTerminalShell, resolvePreferredTerminalShell, savePreferredTerminalShell } from "@/lib/terminal-client";
+import { TERMINAL_DEFAULT_SHELL_STORAGE_KEY, type TerminalShell } from "@/lib/terminal-types";
 
 // ---------- General ----------
 
@@ -49,6 +51,9 @@ export function GeneralSection({
 	const [maxRetriesDraft, setMaxRetriesDraft] = useState("");
 	const [textDrafts, setTextDrafts] = useState({ httpProxy: "" });
 	const [logoutError, setLogoutError] = useState("");
+	const [terminalShells, setTerminalShells] = useState<TerminalShell[]>([]);
+	const [defaultTerminalShell, setDefaultTerminalShell] = useState<TerminalShell | null>(null);
+	const [preferredShell, setPreferredShell] = useState("");
 
 	const loadRemoteSettings = async () => {
 		const requestId = ++settingsRequest.current;
@@ -96,14 +101,30 @@ export function GeneralSection({
 		syncThemeState();
 		setEnterBehavior(getEnterBehavior());
 		setNotifySupport(attentionNotifySupport());
+		setPreferredShell(loadPreferredTerminalShell());
 		void loadRemoteSettings();
+		let cancelled = false;
+		void fetch("/api/terminal")
+			.then((response) => (response.ok ? response.json() : null))
+			.then((json: { success?: boolean; data?: { shells?: TerminalShell[]; defaultShell?: TerminalShell | null } } | null) => {
+				if (cancelled || !json?.success || !Array.isArray(json.data?.shells)) return;
+				setTerminalShells(json.data.shells);
+				setDefaultTerminalShell(json.data.defaultShell ?? null);
+			})
+			.catch(() => null);
 		const onStorage = (event: StorageEvent) => {
 			if (event.key === null || event.key === "piweb.pebrelTheme" || event.key === "piweb.theme" || event.key === "piweb.pebrelThemeModes") {
 				syncThemeState();
 			}
+			if (event.key === null || event.key === TERMINAL_DEFAULT_SHELL_STORAGE_KEY) {
+				setPreferredShell(loadPreferredTerminalShell());
+			}
 		};
 		window.addEventListener("storage", onStorage);
-		return () => window.removeEventListener("storage", onStorage);
+		return () => {
+			cancelled = true;
+			window.removeEventListener("storage", onStorage);
+		};
 	}, []);
 
 	const pickTheme = (p: PebrelTheme) => {
@@ -273,6 +294,23 @@ export function GeneralSection({
 				<div style={{ fontSize: "var(--dsh-content-font-size)", fontWeight: 400 }}>{t.fontGroup}</div>
 				<TypographyTable />
 			</div>
+			{terminalShells.length > 0 && (
+				<Row title={t.terminalDefaultShell}>
+					<SelectOption
+						label={t.terminalDefaultShell}
+						value={
+							terminalShells.some((sh) => sh.path === preferredShell)
+								? preferredShell
+								: resolvePreferredTerminalShell(terminalShells, defaultTerminalShell) ?? terminalShells[0]!.path
+						}
+						options={terminalShells.map((sh) => ({ value: sh.path, label: sh.name }))}
+						onChange={(value) => {
+							setPreferredShell(value);
+							savePreferredTerminalShell(value);
+						}}
+					/>
+				</Row>
+			)}
 			<div role="group" aria-label={t.enterBehavior} className="hairline-b flex min-w-0 flex-col gap-4 pb-5">
 				<div className="flex items-center justify-between gap-6">
 					<div className="min-w-0 flex-1">

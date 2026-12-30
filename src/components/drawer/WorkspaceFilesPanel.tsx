@@ -111,23 +111,23 @@ export const WorkspaceFilesPanel = memo(function WorkspaceFilesPanel({
 	return (
 		<div className="pw-project flex h-full min-h-0 flex-1 flex-col" style={{ borderRight: "none" }} data-testid="project-panel">
 			<div className="flex items-center gap-1 px-3 pt-2 pb-1.5">
-				<span className="min-w-0 flex-1 truncate" style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: 600 }} title={cwd}>
+				<span className="min-w-0 flex-1 truncate" style={{ fontSize: "var(--dsh-ui-font-135)", fontWeight: 600 }} title={cwd}>
 					{workspaceName || t.projectPanel}
 				</span>
 				{onHistory && <button type="button" className="icon-btn" title={t.workspaceFileHistory} aria-label={t.workspaceFileHistory} onClick={onHistory}>
 					<IconClockOutline16 size={15} />
 				</button>}
 				<button type="button" className="icon-btn" title={t.panelRefresh} aria-label={t.panelRefresh} disabled={!cwd || busy} onClick={reload}>
-					<IconRefreshOutline14 size={14} className={busy ? "piweb-spin" : undefined} />
+					<IconRefreshOutline14 size={16} className={busy ? "piweb-spin" : undefined} />
 				</button>
 				<button type="button" className="icon-btn" title={t.close} aria-label={t.close} onClick={onClose}>
-					<IconCloseOutline14 size={14} />
+					<IconCloseOutline14 size={16} />
 				</button>
 			</div>
-			<div className="mx-3 mb-1.5 flex items-center gap-1.5 rounded-lg px-2" style={{ background: "var(--dsw-hover)", height: 28 }}>
-				<IconSearchOutline16 size={13} style={{ flex: "none", color: "var(--dsw-label-caption)" }} />
+			<div className="mx-3 mb-1.5 flex items-center gap-1.5 rounded-lg px-2" style={{ background: "var(--dsw-hover)", height: 32 }}>
+				<IconSearchOutline16 size={15} style={{ flex: "none", color: "var(--dsw-label-caption)" }} />
 				<input value={filter} onChange={(event) => setFilter(event.target.value)} aria-label={t.workspaceFileSearch}
-					placeholder={t.workspaceFileSearch} className="min-w-0 flex-1 bg-transparent" style={{ fontSize: "var(--dsh-ui-font-xs)" }}
+					placeholder={t.workspaceFileSearch} className="min-w-0 flex-1 bg-transparent" style={{ fontSize: "var(--dsh-ui-font-sm)" }}
 					onKeyDown={(event) => {
 						if (event.key === "Escape" && filter && !event.nativeEvent.isComposing) {
 							event.stopPropagation();

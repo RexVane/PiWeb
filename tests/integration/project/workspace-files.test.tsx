@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectPanel } from "@/components/ProjectPanel";
 import { useGrowth } from "@/hooks/useGrowth";
@@ -59,13 +59,8 @@ it("opens the current disk tree without change controls, diff data or recorded d
 	expect(open).not.toHaveBeenCalled();
 	fireEvent.click(row);
 	expect(open).toHaveBeenCalledWith(expect.objectContaining({ path: "current.txt", lazy: true }));
-	fireEvent.click(screen.getByRole("button", { name: "会话历史" }));
-	await screen.findByTestId("growth-timeline");
-	await waitFor(() => expect(requests.some((url) => url.searchParams.has("list"))).toBe(true));
-	expect(screen.getByText("记录项目变更")).toBeTruthy();
-	fireEvent.click(screen.getByRole("button", { name: "返回文件" }));
-	await screen.findByTitle("current.txt");
-	expect(screen.queryByTestId("growth-timeline")).toBeNull();
+	expect(screen.queryByRole("button", { name: "会话历史" })).toBeNull();
+	expect(requests.some((url) => url.pathname === "/api/growth")).toBe(false);
 });
 
 it("expands folders with the keyboard and refreshes their live contents without reading history", async () => {

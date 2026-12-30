@@ -231,17 +231,17 @@ export const DrawerTabs = memo(function DrawerTabs({
 	const iconOf = (id: DrawerTabId): ReactNode => {
 		switch (id) {
 			case "project":
-				return <IconFolderOpenOutline16 size={13} />;
+				return <IconFolderOpenOutline16 size={16} />;
 			case "board":
-				return <IconOverviewOutline16 size={13} />;
+				return <IconOverviewOutline16 size={16} />;
 			case "import":
-				return <IconDownloadOutline16 size={13} />;
+				return <IconDownloadOutline16 size={16} />;
 			case "terminal":
-				return <IconTerminalOutline16 size={13} />;
+				return <IconTerminalOutline16 size={16} />;
 			case "git":
-				return <IconGitOutline16 size={13} />;
+				return <IconGitOutline16 size={16} />;
 			case "artifacts":
-				return <IconArtifacts size={14} />;
+				return <IconArtifacts size={16} />;
 		}
 	};
 
@@ -389,7 +389,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 					aria-label={t("drawerBackHome")}
 					onClick={onGoHome}
 				>
-					<IconChevronLeft14 size={14} aria-hidden="true" />
+					<IconChevronLeft14 size={16} aria-hidden="true" />
 				</button>
 			)}
 			<div ref={scrollRef} className={css.tabsScroll} role="tablist" aria-label={t("drawerTabsLabel")} data-testid="drawer-tablist">
@@ -465,7 +465,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 				}}
 				onKeyDown={handleAddButtonKeyDown}
 			>
-				<IconPlusOutline16 size={14} aria-hidden="true" />
+				<IconPlusOutline16 size={16} aria-hidden="true" />
 			</button>
 			{addMenuPresent && typeof document !== "undefined" && createPortal(
 				<div
@@ -542,7 +542,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 				title={t("drawerCollapsePanel")}
 				onClick={onCollapse}
 			>
-				<IconPanelRightOutline16 size={14} aria-hidden="true" />
+				<IconPanelRightOutline16 size={16} aria-hidden="true" />
 			</button>
 		</div>
 	);

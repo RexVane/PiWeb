@@ -275,7 +275,7 @@ describe("prompt acceptance boundary", () => {
 		expect(m.promptSubmitting).toBe(false);
 	});
 
-	it("accepts prompts immediately while growth.prepare is stalled, delaying only mutating tools", async () => {
+	it("accepts prompts immediately and runs read/edit tools without triggering or waiting on growth.prepare", async () => {
 		const prepareDeferred = deferred();
 		const { m, session } = fixture(async (_text, opts) => {
 			opts.preflightResult(true);
@@ -289,25 +289,15 @@ describe("prompt acceptance boundary", () => {
 
 		(m.growth!.prepare as ReturnType<typeof vi.fn>).mockReturnValueOnce(prepareDeferred.promise);
 
-		// 1. prompt returns accepted immediately without waiting for stalled growth.prepare
 		const result = await execute(m, { cmd: "prompt", text: "立刻发送" });
 		expect(result).toEqual({ ok: true, data: { accepted: true } });
+		expect(m.growth!.prepare).not.toHaveBeenCalled();
 
-		// 2. read tool does NOT block on growthPrepare
 		await (readTool.execute as (...args: any[]) => Promise<unknown>)("tc-read", { path: "README.md" });
 		expect(rawReadExec).toHaveBeenCalledTimes(1);
 
-		// 3. mutating tool (edit) waits briefly for growthPrepare before running
-		let editSettled = false;
-		const editPromise = (editTool.execute as (...args: any[]) => Promise<unknown>)("tc-edit", { path: "a.txt" }).then(() => { editSettled = true; });
-		await Promise.resolve();
-		await Promise.resolve();
-		expect(rawEditExec).not.toHaveBeenCalled();
-		expect(editSettled).toBe(false);
-
-		prepareDeferred.resolve();
-		await editPromise;
+		await (editTool.execute as (...args: any[]) => Promise<unknown>)("tc-edit", { path: "a.txt" });
 		expect(rawEditExec).toHaveBeenCalledTimes(1);
-		expect(editSettled).toBe(true);
+		prepareDeferred.resolve();
 	});
 });

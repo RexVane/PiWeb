@@ -1,13 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CustomSelect } from "@/components/CustomSelect";
 import {
 	IconCloseOutline14,
 	IconGlobeOutline14,
 	IconPanelRightOutline16,
 	IconPlusOutline16,
-	IconStopFill16,
 	IconTerminalOutline16,
 } from "@/components/icons";
 import { TerminalTab } from "@/components/TerminalTab";
@@ -18,6 +16,7 @@ import {
 	createTerminalTab,
 	interruptTerminal,
 	refreshTerminalState,
+	resolvePreferredTerminalShell,
 	retainTerminalStream,
 	setActiveTerminalId,
 	terminalsForScope,
@@ -63,6 +62,8 @@ export interface TerminalPanelProps {
 	onError?: (message: string) => void;
 	placement?: TerminalPlacement;
 	onPlacementChange?: (next: TerminalPlacement) => void;
+	/** Embedded inside the right drawer: hide the inner tab strip unless 2+ terminals are open. */
+	embedded?: boolean;
 }
 
 /**
@@ -78,6 +79,7 @@ export function TerminalPanel({
 	onError,
 	placement = "side",
 	onPlacementChange,
+	embedded = false,
 }: TerminalPanelProps) {
 	const { t } = useI18n();
 	const state = useTerminalStore();
@@ -92,7 +94,6 @@ export function TerminalPanel({
 
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
-	const [selectedShellPath, setSelectedShellPath] = useState("");
 	const [panelError, setPanelError] = useState<string | null>(null);
 	const [interruptingId, setInterruptingId] = useState<string | null>(null);
 	const [now, setNow] = useState(() => Date.now());
@@ -121,7 +122,7 @@ export function TerminalPanel({
 				cwd,
 				cols,
 				rows,
-				shellPath: shellOverride || selectedShellPath || state.defaultShell?.path || undefined,
+				shellPath: shellOverride || resolvePreferredTerminalShell(state.shells, state.defaultShell),
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : t.terminalFailed;
@@ -130,7 +131,7 @@ export function TerminalPanel({
 		} finally {
 			setCreating(false);
 		}
-	}, [cwd, scopeKey, sessionPath, selectedShellPath, state.defaultShell?.path, t.terminalFailed]);
+	}, [cwd, scopeKey, sessionPath, state.defaultShell, state.shells, t.terminalFailed]);
 
 	useEffect(() => {
 		setInterruptingId(null);
@@ -143,11 +144,8 @@ export function TerminalPanel({
 		setPanelError(null);
 		void (async () => {
 			try {
-				const data = await refreshTerminalState({ sessionPath, cwd, scopeKey });
+				await refreshTerminalState({ sessionPath, cwd, scopeKey });
 				if (cancelled) return;
-				if (data.defaultShell?.path) {
-					setSelectedShellPath((prev) => prev || data.defaultShell!.path);
-				}
 			} catch (error) {
 				if (!cancelled) {
 					const message = error instanceof Error ? error.message : t.terminalFailed;
@@ -198,7 +196,7 @@ export function TerminalPanel({
 	}, [scopeKey, spawnTerminal]);
 
 	const unavailable = state.support !== null && !state.support.available;
-	const shellOptions = state.shells;
+	const showInnerHeader = !embedded || terminals.length > 1;
 	const displayCwd = activeTerminal?.cwd || cwd;
 	const cwdParts = displayCwd ? displayCwd.split(/[\\/]/).filter(Boolean) : [];
 	const shortCwd = cwdParts.length > 0 ? cwdParts.slice(-2).join("/") : displayCwd;
@@ -228,96 +226,155 @@ export function TerminalPanel({
 
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-testid="terminal-panel" data-placement={placement}>
-			<div className="hairline-b flex shrink-0 items-center gap-1.5 px-4 py-2.5">
-				<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-					<span className="flex-none" style={{ fontSize: 13.5, fontWeight: 600 }}>
-						{t.terminalPanel}
-					</span>
-				</div>
-				{onPlacementChange && (
-					<div
-						className="flex flex-none items-center gap-0.5 rounded-lg p-0.5"
-						role="group"
-						aria-label={t.terminalPlacementGroup}
-						data-testid="terminal-placement-switcher"
-						style={{ background: "var(--dsw-hover)" }}
-					>
-						{PLACEMENT_OPTIONS.map((option) => {
-							const active = placement === option;
-							const label = placementLabels[option];
-							return (
+			{showInnerHeader && (
+				<div className="hairline-b flex min-h-[36px] shrink-0 items-center gap-1.5 px-2.5 py-1.5" data-testid="terminal-inner-header">
+					<div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+						{terminals.length > 0 ? (
+							<div
+								className="flex min-w-0 items-center gap-1"
+								role="tablist"
+								aria-label={t.terminalPanel}
+								data-testid="terminal-tabs"
+							>
+								{terminals.map((term, index) => {
+									const active = activeTerminal?.id === term.id;
+									const label = terminalTabLabel(terminals, index, t.terminalPanel);
+									return (
+										<div
+											key={term.id}
+											className="group inline-flex max-w-[180px] shrink-0 items-center gap-1.5 rounded-lg pl-2 pr-1 py-1 transition-colors"
+											style={{
+												background: active ? "var(--dsw-active)" : "transparent",
+												color: active ? "var(--dsw-label-primary)" : "var(--dsw-label-secondary)",
+												fontSize: "var(--dsh-ui-font-125)",
+											}}
+										>
+											<button
+												type="button"
+												role="tab"
+												aria-selected={active}
+												data-testid={`terminal-tab-${term.id}`}
+												title={`${term.shell.path} · ${term.cwd}`}
+												onClick={() => setActiveTerminalId(scopeKey, term.id)}
+												className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+											>
+												<IconTerminalOutline16 size={15} aria-hidden="true" className="shrink-0 opacity-75" />
+												<span className="truncate font-medium">{label}</span>
+												<span
+													className="h-1.5 w-1.5 flex-none rounded-full"
+													style={{
+														background: term.state === "running"
+															? "var(--dsw-success)"
+															: term.state === "failed"
+																? "var(--dsw-danger)"
+																: "var(--dsw-label-caption)",
+													}}
+												/>
+											</button>
+											<button
+												type="button"
+												data-testid={`terminal-tab-close-${term.id}`}
+												aria-label={t.terminalCloseTab}
+												title={t.terminalCloseTab}
+												onClick={(e) => {
+													e.stopPropagation();
+													void handleCloseTab(term.id);
+												}}
+												className="icon-btn flex-none opacity-65 hover:opacity-100"
+												style={{ width: 18, height: 18 }}
+											>
+												<IconCloseOutline14 size={10} />
+											</button>
+										</div>
+									);
+								})}
+							</div>
+						) : (
+							<span className="flex-none pl-1" style={{ fontSize: 12.5, fontWeight: 500, color: "var(--dsw-label-secondary)" }}>
+								{t.terminalPanel}
+							</span>
+						)}
+						<button
+							type="button"
+							className="icon-btn flex-none"
+							style={{ width: 24, height: 24 }}
+							disabled={!cwd || unavailable || creating}
+							title={t.terminalNew}
+							aria-label={t.terminalNew}
+							data-testid="terminal-new-btn"
+							onClick={() => void spawnTerminal()}
+						>
+							<IconPlusOutline16 size={14} />
+						</button>
+					</div>
+					{(onPlacementChange || placement !== "side") && (
+						<div className="flex flex-none items-center gap-1">
+							{onPlacementChange && (
+								<div
+									className="flex flex-none items-center gap-0.5 rounded-lg p-0.5"
+									role="group"
+									aria-label={t.terminalPlacementGroup}
+									data-testid="terminal-placement-switcher"
+									style={{ background: "var(--dsw-hover)" }}
+								>
+									{PLACEMENT_OPTIONS.map((option) => {
+										const active = placement === option;
+										const label = placementLabels[option];
+										return (
+											<button
+												key={option}
+												type="button"
+												className="icon-btn flex-none"
+												data-testid={`terminal-placement-${option}`}
+												data-active={active ? "true" : "false"}
+												aria-pressed={active}
+												aria-label={label}
+												title={label}
+												style={{
+													width: 24,
+													height: 24,
+													background: active ? "var(--dsw-active)" : "transparent",
+													color: active ? "var(--dsw-label-primary)" : "var(--dsw-label-tertiary)",
+												}}
+												onClick={() => onPlacementChange(option)}
+											>
+												<PlacementIcon placement={option} />
+											</button>
+										);
+									})}
+								</div>
+							)}
+							{placement !== "side" && (
 								<button
-									key={option}
 									type="button"
 									className="icon-btn flex-none"
-									data-testid={`terminal-placement-${option}`}
-									data-active={active ? "true" : "false"}
-									aria-pressed={active}
-									aria-label={label}
-									title={label}
-									style={{
-										width: 24,
-										height: 24,
-										background: active ? "var(--dsw-active)" : "transparent",
-										color: active ? "var(--dsw-label-primary)" : "var(--dsw-label-tertiary)",
-									}}
-									onClick={() => onPlacementChange(option)}
+									style={{ width: 24, height: 24 }}
+									title={t.close}
+									aria-label={t.close}
+									data-testid="terminal-panel-close"
+									onClick={onClose}
 								>
-									<PlacementIcon placement={option} />
+									<IconCloseOutline14 size={13} />
 								</button>
-							);
-						})}
-					</div>
-				)}
-				{shellOptions.length > 1 && cwd && !unavailable && (
-					<CustomSelect
-						aria-label={t.terminalDefaultShell}
-						data-testid="terminal-shell-select"
-						size="xs"
-						align="right"
-						value={selectedShellPath || state.defaultShell?.path || shellOptions[0]!.path}
-						onChange={setSelectedShellPath}
-						options={shellOptions.map((sh) => ({ value: sh.path, label: sh.name }))}
-						className="max-w-[96px] shrink-0"
-					/>
-				)}
-				<button
-					type="button"
-					className="icon-btn flex-none"
-					style={{ width: 26, height: 26 }}
-					disabled={!cwd || unavailable || creating}
-					title={t.terminalNew}
-					aria-label={t.terminalNew}
-					data-testid="terminal-new-btn"
-					onClick={() => void spawnTerminal()}
-				>
-					<IconPlusOutline16 size={14} />
-				</button>
-				<button
-					type="button"
-					className="icon-btn flex-none"
-					style={{ width: 26, height: 26 }}
-					title={t.close}
-					aria-label={t.close}
-					data-testid="terminal-panel-close"
-					onClick={onClose}
-				>
-					<IconCloseOutline14 size={14} />
-				</button>
-			</div>
+							)}
+						</div>
+					)}
+				</div>
+			)}
 
 			{activeTerminal && (
 				<div
-					className="hairline-b flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5"
+					className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5"
 					data-testid="terminal-meta-bar"
-					style={{ fontSize: 11, color: "var(--dsw-label-caption)" }}
+					style={{ fontSize: "var(--dsh-ui-font-125)", color: "var(--dsw-label-caption)" }}
 				>
-					<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+					<div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 						<span
 							data-testid="terminal-launcher"
 							title={attribution}
 							className="min-w-0 truncate whitespace-nowrap"
 							style={{
+								flex: "0 1 auto",
 								color: launchedByAgent ? "var(--dsw-label-secondary)" : "var(--dsw-label-caption)",
 								fontWeight: launchedByAgent ? 500 : 400,
 							}}
@@ -325,24 +382,21 @@ export function TerminalPanel({
 							{launchedByAgent && (
 								<span
 									aria-hidden="true"
-									className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
+									className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle"
 									style={{ background: "var(--dsw-accent)" }}
 								/>
 							)}
 							{attribution}
 						</span>
 						{shortCwd && (
-							<>
-								<span aria-hidden="true" style={{ opacity: 0.55 }}>·</span>
-								<span
-									data-testid="terminal-cwd"
-									title={displayCwd}
-									className="min-w-0 truncate font-mono"
-									style={{ fontSize: 10.5, color: "var(--dsw-label-caption)" }}
-								>
-									{shortCwd}
-								</span>
-							</>
+							<span
+								data-testid="terminal-cwd"
+								title={displayCwd}
+								className="min-w-0 truncate font-mono"
+								style={{ flex: "0 10 auto", fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)", opacity: 0.78 }}
+							>
+								{shortCwd}
+							</span>
 						)}
 						{activeTerminal.waitingForInput && (
 							<span
@@ -351,7 +405,7 @@ export function TerminalPanel({
 								style={{
 									background: "color-mix(in srgb, var(--dsw-warning, #eb9346) 16%, transparent)",
 									color: "var(--dsw-warning-text, var(--dsw-warning, #b45309))",
-									fontSize: 10.5,
+									fontSize: "var(--dsh-ui-font-2xs)",
 									fontWeight: 600,
 								}}
 							>
@@ -360,37 +414,42 @@ export function TerminalPanel({
 							</span>
 						)}
 					</div>
-					{detectedUrls.length > 0 && (
-						<div className="flex min-w-0 flex-wrap items-center gap-1" data-testid="terminal-urls">
-							{detectedUrls.map((url, index) => (
-								<a
-									key={`${url.url}-${index}`}
-									href={url.url}
-									target="_blank"
-									rel="noopener noreferrer"
-									data-testid="terminal-url-pill"
-									title={url.url}
-									className="inline-flex max-w-[160px] items-center gap-1 rounded-full px-2 py-0.5 no-underline transition-opacity hover:opacity-80"
-									style={{ background: "var(--dsw-hover)", color: "var(--dsw-accent)", fontSize: 11 }}
-								>
-									<IconGlobeOutline14 size={11} aria-hidden="true" className="shrink-0" />
-									<span className="truncate">{url.display}</span>
-								</a>
-							))}
-						</div>
-					)}
-					<div className="flex flex-none items-center gap-1">
+					<div className="flex flex-none items-center gap-2">
+						{detectedUrls.length > 0 && (
+							<div className="flex flex-none items-center gap-2" data-testid="terminal-urls">
+								{detectedUrls.map((url, index) => (
+									<a
+										key={`${url.url}-${index}`}
+										href={url.url}
+										target="_blank"
+										rel="noopener noreferrer"
+										data-testid="terminal-url-pill"
+										title={url.url}
+										className="inline-flex max-w-[160px] items-center gap-1 no-underline transition-colors hover:text-[var(--dsw-label-primary)]"
+										style={{ color: "var(--dsw-label-secondary)", fontSize: "var(--dsh-ui-font-xs)" }}
+									>
+										<IconGlobeOutline14 size={12} aria-hidden="true" className="shrink-0" />
+										<span className="truncate">{url.display}</span>
+									</a>
+								))}
+							</div>
+						)}
 						<button
 							type="button"
 							data-testid="terminal-stop-btn"
 							disabled={activeTerminal.state !== "running" || interruptingId === activeTerminal.id}
 							title={t.terminalStopHint}
-							className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 transition-colors disabled:cursor-default disabled:opacity-45"
-							style={{ background: "var(--dsw-hover)", color: "var(--dsw-label-secondary)", fontSize: 11, fontWeight: 500 }}
+							className="inline-flex h-6 cursor-pointer items-center rounded-md px-2.5 transition-colors hover:bg-[var(--dsw-hover)] disabled:cursor-default disabled:opacity-45"
+							style={{
+								border: "1px solid var(--dsw-border-l2)",
+								background: "transparent",
+								color: "var(--dsw-label-secondary)",
+								fontSize: "var(--dsh-ui-font-xs)",
+								fontWeight: 500,
+							}}
 							onClick={() => void handleInterrupt(activeTerminal.id)}
 						>
-							<IconStopFill16 size={9} aria-hidden="true" />
-							<span>{interruptingId === activeTerminal.id ? t.terminalInterrupting : t.terminalStop}</span>
+							{interruptingId === activeTerminal.id ? t.terminalInterrupting : t.terminalStop}
 						</button>
 					</div>
 				</div>
@@ -398,10 +457,10 @@ export function TerminalPanel({
 
 			{panelError && activeTerminal && (
 				<div
-					className="hairline-b flex shrink-0 items-center justify-between gap-2 px-4 py-1.5"
+					className="hairline-b flex shrink-0 items-center justify-between gap-2 px-3 py-1.5"
 					data-testid="terminal-panel-error"
 					role="alert"
-					style={{ color: "var(--dsw-danger)", fontSize: 11 }}
+					style={{ color: "var(--dsw-danger)", fontSize: "var(--dsh-ui-font-xs)" }}
 				>
 					<span className="min-w-0 truncate">{panelError}</span>
 					<button
@@ -414,67 +473,6 @@ export function TerminalPanel({
 					>
 						<IconCloseOutline14 size={10} />
 					</button>
-				</div>
-			)}
-
-			{terminals.length > 0 && (
-				<div
-					className="hairline-b flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1"
-					role="tablist"
-					aria-label={t.terminalPanel}
-					data-testid="terminal-tabs"
-				>
-					{terminals.map((term, index) => {
-						const active = activeTerminal?.id === term.id;
-						const label = terminalTabLabel(terminals, index, t.terminalPanel);
-						return (
-							<div
-								key={term.id}
-								className="group inline-flex max-w-[160px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 py-1 transition-colors"
-								style={{
-									background: active ? "var(--dsw-active)" : "transparent",
-									color: active ? "var(--dsw-label-primary)" : "var(--dsw-label-secondary)",
-									fontSize: 12,
-								}}
-							>
-								<button
-									type="button"
-									role="tab"
-									aria-selected={active}
-									data-testid={`terminal-tab-${term.id}`}
-									title={`${term.shell.path} · ${term.cwd}`}
-									onClick={() => setActiveTerminalId(scopeKey, term.id)}
-									className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-								>
-									<span
-										className="h-1.5 w-1.5 flex-none rounded-full"
-										style={{
-											background: term.state === "running"
-												? "var(--dsw-success)"
-												: term.state === "failed"
-													? "var(--dsw-danger)"
-													: "var(--dsw-label-caption)",
-										}}
-									/>
-									<span className="truncate font-medium">{label}</span>
-								</button>
-								<button
-									type="button"
-									data-testid={`terminal-tab-close-${term.id}`}
-									aria-label={t.terminalCloseTab}
-									title={t.terminalCloseTab}
-									onClick={(e) => {
-										e.stopPropagation();
-										void handleCloseTab(term.id);
-									}}
-									className="icon-btn flex-none opacity-70 hover:opacity-100"
-									style={{ width: 18, height: 18 }}
-								>
-									<IconCloseOutline14 size={10} />
-								</button>
-							</div>
-						);
-					})}
 				</div>
 			)}
 

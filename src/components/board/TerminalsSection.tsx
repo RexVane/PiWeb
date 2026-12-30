@@ -7,7 +7,6 @@ import {
 	IconCloseOutline14,
 	IconGlobeOutline14,
 	IconRefreshOutline14,
-	IconStopFill16,
 	IconTerminalOutline14,
 } from "@/components/icons";
 import { useI18n } from "@/i18n";
@@ -309,37 +308,15 @@ export const TerminalsSection = memo(function TerminalsSection({
 		const isAgent = launcher?.kind === "agent";
 		if (urls.length === 0 && !isAgent) return undefined;
 		return (
-			<div
-				data-testid={`board-term-meta-${term.id}`}
-				style={{
-					position: "relative",
-					zIndex: 2,
-					display: "flex",
-					alignItems: "center",
-					gap: 5,
-					minWidth: 0,
-					pointerEvents: "auto",
-				}}
-			>
+			<div data-testid={`board-term-meta-${term.id}`} className={css.termMetaGroup}>
 				{isAgent && (
 					<span
 						data-testid={`board-term-agent-${term.id}`}
+						className={css.termAgentTag}
 						title={baseT.terminalLaunchedByAgent.replace("{label}", agentLabel || baseT.terminalAgentFallback)}
-						style={{
-							flex: "none",
-							display: "inline-flex",
-							alignItems: "center",
-							height: 16,
-							padding: "0 6px",
-							borderRadius: 999,
-							background: "color-mix(in srgb, var(--dsw-accent) 12%, transparent)",
-							color: "var(--dsw-accent)",
-							fontSize: 10,
-							fontWeight: 600,
-							whiteSpace: "nowrap",
-						}}
 					>
-						{agentLabel ? `${baseT.terminalAgentBadge} · ${agentLabel}` : baseT.terminalAgentBadge}
+						<span aria-hidden="true" className={css.termAgentDot} />
+						<span className={css.termAgentText}>{agentLabel || baseT.terminalAgentBadge}</span>
 					</span>
 				)}
 				{urls.map((url, index) => (
@@ -349,27 +326,12 @@ export const TerminalsSection = memo(function TerminalsSection({
 						target="_blank"
 						rel="noopener noreferrer"
 						data-testid={index === 0 ? `board-term-url-${term.id}` : `board-term-url-${term.id}-${index}`}
+						className={css.termUrlChip}
 						title={url.url}
 						onClick={(event) => event.stopPropagation()}
-						style={{
-							flex: "0 1 auto",
-							display: "inline-flex",
-							alignItems: "center",
-							gap: 3,
-							minWidth: 0,
-							maxWidth: "100%",
-							height: 16,
-							padding: "0 6px",
-							borderRadius: 999,
-							background: "var(--dsw-hover)",
-							color: "var(--dsw-accent)",
-							fontSize: 10.5,
-							textDecoration: "none",
-							whiteSpace: "nowrap",
-						}}
 					>
 						<IconGlobeOutline14 size={10} aria-hidden="true" style={{ flex: "none" }} />
-						<span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{url.display}</span>
+						<span className={css.termUrlText}>{url.display}</span>
 					</a>
 				))}
 			</div>
@@ -387,6 +349,7 @@ export const TerminalsSection = memo(function TerminalsSection({
 		const output = outputLines[term.id] ?? "";
 		const title = activeCmd && term.processName ? term.processName : term.title || term.shell.name;
 		const subtitleText = output || term.shell.name;
+		const meta = renderMeta(term);
 		return (
 			<StatusRow
 				key={term.id}
@@ -395,7 +358,6 @@ export const TerminalsSection = memo(function TerminalsSection({
 				iconTone={activeCmd ? "info" : "neutral"}
 				spin={activeCmd}
 				title={title}
-				subinfo={term.pid ? `PID ${term.pid}` : undefined}
 				metric={elapsed}
 				label={activeCmd ? t("termRunning") : t("termIdle")}
 				labelTone={activeCmd ? "info" : "neutral"}
@@ -408,67 +370,72 @@ export const TerminalsSection = memo(function TerminalsSection({
 						{subtitleText}
 					</span>
 				}
-				trailing={
-					isClosing ? (
-						<span className={css.stopNote} data-testid={`board-term-closing-${term.id}`}>
-							{baseT.terminalClosing}
-						</span>
-					) : (
-						<>
-							{isInterruptFailed ? (
-								<span
-									className={`${css.stopNote} ${css.stopNoteError}`}
-									data-testid={`board-term-stop-failed-${term.id}`}
-								>
-									{baseT.terminalStopFailed}
+				subother={
+					<div className={css.termFooter}>
+						<div className={css.termFooterMeta}>
+							{term.pid ? <span className={css.termPid}>{`PID ${term.pid}`}</span> : null}
+							{meta}
+						</div>
+						<div className={css.termActions}>
+							{isClosing ? (
+								<span className={css.stopNote} data-testid={`board-term-closing-${term.id}`}>
+									{baseT.terminalClosing}
 								</span>
 							) : (
-								<button
-									type="button"
-									className={css.stopBtn}
-									data-testid={`board-term-stop-${term.id}`}
-									data-stop-state={isInterrupting ? "stopping" : "idle"}
-									disabled={term.state !== "running" || isInterrupting}
-									aria-label={isInterrupting ? baseT.terminalInterrupting : `${baseT.terminalStop} ${title}`}
-									title={baseT.terminalStopHint}
-									onClick={(event) => {
-										event.stopPropagation();
-										handleInterruptClick(term);
-									}}
-								>
-									<IconStopFill16 size={9} aria-hidden="true" />
-									<span>{isInterrupting ? baseT.terminalInterrupting : baseT.terminalStop}</span>
-								</button>
+								<>
+									{isInterruptFailed ? (
+										<span
+											className={`${css.stopNote} ${css.stopNoteError}`}
+											data-testid={`board-term-stop-failed-${term.id}`}
+										>
+											{baseT.terminalStopFailed}
+										</span>
+									) : (
+										<button
+											type="button"
+											className={css.stopBtn}
+											data-testid={`board-term-stop-${term.id}`}
+											data-stop-state={isInterrupting ? "stopping" : "idle"}
+											disabled={term.state !== "running" || isInterrupting}
+											aria-label={isInterrupting ? baseT.terminalInterrupting : `${baseT.terminalStop} ${title}`}
+											title={baseT.terminalStopHint}
+											onClick={(event) => {
+												event.stopPropagation();
+												handleInterruptClick(term);
+											}}
+										>
+											{isInterrupting ? baseT.terminalInterrupting : baseT.terminalStop}
+										</button>
+									)}
+									{isCloseFailed ? (
+										<span
+											className={`${css.stopNote} ${css.stopNoteError}`}
+											data-testid={`board-term-close-failed-${term.id}`}
+										>
+											{baseT.terminalCloseFailed}
+										</span>
+									) : (
+										<button
+											type="button"
+											className={css.stopBtn}
+											data-testid={`board-term-close-${term.id}`}
+											data-stop-state={isCloseArmed ? "armed" : "idle"}
+											data-close-state={isCloseArmed ? "armed" : "idle"}
+											aria-label={isCloseArmed ? baseT.terminalCloseConfirmTip : `${baseT.terminalCloseTab} ${title}`}
+											title={isCloseArmed ? baseT.terminalCloseConfirmTip : baseT.terminalCloseTab}
+											onClick={(event) => {
+												event.stopPropagation();
+												handleCloseClick(term);
+											}}
+										>
+											{isCloseArmed ? baseT.terminalCloseConfirm : baseT.terminalCloseAction}
+										</button>
+									)}
+								</>
 							)}
-							{isCloseFailed ? (
-								<span
-									className={`${css.stopNote} ${css.stopNoteError}`}
-									data-testid={`board-term-close-failed-${term.id}`}
-								>
-									{baseT.terminalCloseFailed}
-								</span>
-							) : (
-								<button
-									type="button"
-									className={css.stopBtn}
-									data-testid={`board-term-close-${term.id}`}
-									data-stop-state={isCloseArmed ? "armed" : "idle"}
-									data-close-state={isCloseArmed ? "armed" : "idle"}
-									aria-label={isCloseArmed ? baseT.terminalCloseConfirmTip : `${baseT.terminalCloseTab} ${title}`}
-									title={isCloseArmed ? baseT.terminalCloseConfirmTip : baseT.terminalCloseTab}
-									onClick={(event) => {
-										event.stopPropagation();
-										handleCloseClick(term);
-									}}
-								>
-									<IconCloseOutline14 size={9} aria-hidden="true" />
-									<span>{isCloseArmed ? baseT.terminalCloseConfirm : baseT.terminalCloseAction}</span>
-								</button>
-							)}
-						</>
-					)
+						</div>
+					</div>
 				}
-				subother={renderMeta(term)}
 				onClick={onOpenTerminal ? () => onOpenTerminal(term.id) : undefined}
 				clickLabel={`${t("openTerminal")}: ${title}`}
 			/>
@@ -484,6 +451,7 @@ export const TerminalsSection = memo(function TerminalsSection({
 					: t("statusDone")
 				: t("statusFailed");
 		const title = term.title || term.shell.name;
+		const meta = renderMeta(term);
 		return (
 			<StatusRow
 				key={term.id}
@@ -491,7 +459,6 @@ export const TerminalsSection = memo(function TerminalsSection({
 				icon={failed ? <IconAlertCircle14 size={12} /> : <IconCheckOutline14 size={12} />}
 				iconTone={failed ? "danger" : "neutral"}
 				title={title}
-				subinfo={term.pid ? `PID ${term.pid}` : undefined}
 				label={label}
 				labelTone={failed ? "danger" : "neutral"}
 				subtitle={
@@ -499,7 +466,16 @@ export const TerminalsSection = memo(function TerminalsSection({
 						{term.error || term.cwd || term.shell.name}
 					</span>
 				}
-				subother={renderMeta(term)}
+				subother={
+					term.pid || meta ? (
+						<div className={css.termFooter}>
+							<div className={css.termFooterMeta}>
+								{term.pid ? <span className={css.termPid}>{`PID ${term.pid}`}</span> : null}
+								{meta}
+							</div>
+						</div>
+					) : undefined
+				}
 				onClick={onOpenTerminal ? () => onOpenTerminal(term.id) : undefined}
 				clickLabel={`${t("openTerminal")}: ${title}`}
 			/>

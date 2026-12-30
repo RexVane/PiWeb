@@ -25,9 +25,10 @@ import { utf8Prefix } from "./text-sanitize";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { enableGrowthActivity, resolveGrowthAttribution, completeGrowthRun, type GrowthAttribution } from "./growth-activity";
 import { gitRecords } from "./git-records";
-import { gitEnv } from "./child-process-env";
+import { gitChildEnv, parseNumstat, resolveGitBin } from "./git-bin";
 import { comparable, isPathInside, samePath } from "./path-boundary";
 export { beginGrowthRun, finishGrowthRun, completeGrowthRun } from "./growth-activity";
+export { parseNumstat, resolveGitBin };
 import type { GrowthChange, GrowthRound, GrowthRoundKind, GrowthRoundStatus } from "./types";
 
 /** Larger files retain a metadata entry; their contents never enter the object database. */
@@ -95,8 +96,6 @@ interface Registry {
 	gitOk?: Promise<boolean>;
 	/** git 不可用的上次确认时间（否定结果短缓存，避免重复探测超时） */
 	gitFailedAt?: number;
-	/** 解析后的 git 可执行文件（macOS GUI PATH 兜底） */
-	gitBin?: string;
 }
 // 键名带 Rounds：dev 热更新后不复用旧版（快照 + 账本）结构的工作区状态
 const globalForGrowth = globalThis as typeof globalThis & { __piWebGrowthRounds?: Registry };
@@ -220,49 +219,6 @@ function runGit(
 				else child.stdin.end();
 			}),
 	);
-}
-
-/**
- * git 子进程环境（A6/G3）：`gitEnv` 返回纯 string 映射，spawn 的类型要求 NodeJS.ProcessEnv
- * （Next 把 NODE_ENV 声明成必填）。清洗规则见 child-process-env.ts。
- */
-function gitChildEnv(extra: Env = {}): NodeJS.ProcessEnv {
-	return gitEnv({ GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C", ...extra }) as NodeJS.ProcessEnv;
-}
-
-/**
- * 解析 git 可执行文件：macOS GUI/launchd 启动的进程 PATH 常不含 Homebrew，
- * spawn("git") 会 ENOENT → 生长快照整体误判不可用。PATH 找不到时退回常见安装位置。
- * 只在非 Windows 生效；结果缓存到 registry（成功后不再变）。git-service 也用它。
- */
-export async function resolveGitBin(): Promise<string> {
-	if (registry.gitBin) return registry.gitBin;
-	let bin = "git";
-	if (process.platform !== "win32") {
-		const candidates = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git", "/usr/local/git/bin/git"];
-		// A6/G3：探测进程也不继承凭据类变量；PATH 保留，找不到 git 时仍能按 PATH 判定。
-		const probeEnv = gitChildEnv();
-		const inPath = await new Promise<boolean>((resolve) => {
-			const child = spawn("git", ["--version"], { stdio: "ignore", env: probeEnv });
-			child.on("error", () => resolve(false));
-			child.on("close", (code) => resolve(code === 0));
-		});
-		if (!inPath) {
-			for (const candidate of candidates) {
-				const ok = await new Promise<boolean>((resolve) => {
-					const child = spawn(candidate, ["--version"], { stdio: "ignore", env: probeEnv });
-					child.on("error", () => resolve(false));
-					child.on("close", (code) => resolve(code === 0));
-				});
-				if (ok) {
-					bin = candidate;
-					break;
-				}
-			}
-		}
-	}
-	registry.gitBin = bin;
-	return bin;
 }
 
 /** git 不可用时短时间缓存否定结果：避免每个会话重复 30s 超时把 UI 拖死 */
@@ -529,33 +485,6 @@ export function parseNameStatus(raw: string): GrowthChange[] {
 		if (p === undefined) break;
 		if (letter === "A" || letter === "M" || letter === "D") out.push({ status: letter, path: p });
 		else if (letter === "T") out.push({ status: "M", path: p });
-	}
-	return out;
-}
-
-/** `diff-tree -r -M --numstat -z` 输出 → path → {add, del, binary}（重命名按新路径记） */
-export function parseNumstat(raw: string): Map<string, { add: number; del: number; binary: boolean }> {
-	const tokens = raw.split("\0");
-	const out = new Map<string, { add: number; del: number; binary: boolean }>();
-	for (let i = 0; i < tokens.length; i += 1) {
-		const t = tokens[i];
-		if (!t) continue;
-		const first = t.indexOf("\t");
-		const second = t.indexOf("\t", first + 1);
-		if (first < 0 || second < 0) continue;
-		const a = t.slice(0, first);
-		const d = t.slice(first + 1, second);
-		const rest = t.slice(second + 1);
-		const binary = a === "-" || d === "-";
-		const entry = { add: binary ? 0 : Number(a) || 0, del: binary ? 0 : Number(d) || 0, binary };
-		if (rest === undefined || rest === "") {
-			// 重命名：路径在后两个 token（old, new）
-			const to = tokens[i + 2];
-			i += 2;
-			if (to !== undefined) out.set(to, entry);
-			continue;
-		}
-		out.set(rest, entry);
 	}
 	return out;
 }

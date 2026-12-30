@@ -5,6 +5,7 @@ import { safeLocalStorage } from "@/lib/browser-storage";
 import { clientFetch as fetch } from "@/lib/client-fetch";
 import { pollEventStream, usesEventPolling } from "@/lib/chat/event-stream";
 import {
+	TERMINAL_DEFAULT_SHELL_STORAGE_KEY,
 	TERMINAL_PLACEMENT_STORAGE_KEY,
 	type TerminalBusEvent,
 	type TerminalCleanupFailure,
@@ -319,6 +320,47 @@ export function saveTerminalPlacement(placement: TerminalPlacement): void {
 	}
 }
 
+/** Load the user's preferred default shell path from browser storage. */
+export function loadPreferredTerminalShell(): string {
+	try {
+		const stored = safeLocalStorage.getItem(TERMINAL_DEFAULT_SHELL_STORAGE_KEY);
+		return typeof stored === "string" ? stored.trim() : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Persist the user's preferred default shell path (empty string clears override). */
+export function savePreferredTerminalShell(shellPath: string): void {
+	const trimmed = shellPath.trim();
+	try {
+		if (trimmed) safeLocalStorage.setItem(TERMINAL_DEFAULT_SHELL_STORAGE_KEY, trimmed);
+		else safeLocalStorage.removeItem(TERMINAL_DEFAULT_SHELL_STORAGE_KEY);
+	} catch {
+		// safeLocalStorage keeps a memory fallback; ignore unexpected storage errors.
+	}
+}
+
+function sameShellPath(a: string, b: string): boolean {
+	if (a === b) return true;
+	// Match Windows shell paths case-insensitively (e.g. C:\Windows vs c:\windows).
+	const isWin = /^[A-Za-z]:[\\/]/.test(a) || /^[A-Za-z]:[\\/]/.test(b);
+	return isWin && a.toLowerCase() === b.toLowerCase();
+}
+
+/** Resolve preferred shell against discovered shells, falling back to host default. */
+export function resolvePreferredTerminalShell(
+	shells: readonly TerminalShell[],
+	defaultShell: TerminalShell | null,
+): string | undefined {
+	const preferred = loadPreferredTerminalShell();
+	if (preferred) {
+		const matched = shells.find((item) => sameShellPath(item.path, preferred));
+		if (matched) return matched.path;
+	}
+	return defaultShell?.path ?? shells[0]?.path;
+}
+
 function extractTerminalInfo(data: unknown): TerminalInfo | null {
 	if (!data || typeof data !== "object") return null;
 	const record = data as Record<string, unknown>;
@@ -436,6 +478,7 @@ export async function createTerminalTab(input: {
 	rows: number;
 	shellPath?: string;
 }): Promise<TerminalInfo> {
+	const effectiveShellPath = input.shellPath || resolvePreferredTerminalShell(currentState.shells, currentState.defaultShell);
 	const res = await fetch("/api/terminal", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -444,7 +487,7 @@ export async function createTerminalTab(input: {
 			cwd: input.cwd,
 			cols: input.cols,
 			rows: input.rows,
-			...(input.shellPath ? { shellPath: input.shellPath } : {}),
+			...(effectiveShellPath ? { shellPath: effectiveShellPath } : {}),
 		}),
 	});
 	const { terminal } = await unwrapResponse<{ terminal: TerminalInfo }>(res);

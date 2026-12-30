@@ -110,9 +110,9 @@
 	--piweb-code-ligatures: none;
 
 	--dsh-content-font-size: 13px;
-	--dsh-content-font-delta: -1px;
+	--dsh-content-font-delta: 0px;
 	--dsh-content-font-size-secondary: calc(13px + var(--dsh-content-font-delta));
-	/* 界面分级字号：随通用设置「界面字体」联动缩放（基准 14px，默认 13px 时 delta = -1px） */
+	/* 界面分级字号：随通用设置「界面字体」联动缩放（默认 13px 时 delta = 0px） */
 	--dsh-ui-font-xl: calc(20px + var(--dsh-content-font-delta));
 	--dsh-ui-font-lg: calc(15px + var(--dsh-content-font-delta));
 	--dsh-ui-font-md: var(--dsh-content-font-size);
@@ -3815,20 +3815,20 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 	color: var(--dsw-label-primary);
 }
 
-/* 项目树：22px 紧凑行 */
+/* 项目树：26px 行高 */
 .pw-tree {
-	font-size: var(--dsh-ui-font-125);
-	line-height: 22px;
+	font-size: var(--dsh-ui-font-sm);
+	line-height: 26px;
 	user-select: none;
 }
 .pw-tree-row {
 	position: absolute;
 	left: 0;
 	right: 0;
-	height: var(--pw-tree-row-h, 22px);
+	height: var(--pw-tree-row-h, 26px);
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 	padding-right: 8px;
 	border-radius: 8px;
 	cursor: pointer;
@@ -3860,8 +3860,8 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 }
 .pw-tree-icon {
 	flex: none;
-	width: 16px;
-	height: 16px;
+	width: 18px;
+	height: 18px;
 	object-fit: contain;
 }
 .pw-tree-row > .pw-tree-icon {
@@ -3869,11 +3869,9 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 	transition: filter var(--ds-duration-fast) var(--ds-ease-in-out), opacity var(--ds-duration-fast) var(--ds-ease-in-out);
 }
 .pw-tree-row > .pw-tree-icon[data-kind="dir"] {
-	transform: translateY(-0.25px) scale(0.87);
 	opacity: 0.88;
 }
 .pw-tree-row > .pw-tree-icon[data-kind="file"] {
-	transform: scale(0.91);
 	opacity: 0.93;
 }
 .pw-tree-row:hover > .pw-tree-icon {
@@ -3886,8 +3884,8 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 	opacity: 0.92;
 }
 .pw-viewer .pw-tree .pw-tree-icon {
-	width: var(--pw-tree-icon-size, 16px);
-	height: var(--pw-tree-icon-size, 16px);
+	width: var(--pw-tree-icon-size, 18px);
+	height: var(--pw-tree-icon-size, 18px);
 }
 .pw-tree-name {
 	min-width: 0;

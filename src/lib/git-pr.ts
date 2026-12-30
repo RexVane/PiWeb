@@ -12,7 +12,7 @@ import path from "node:path";
 import type { BoardRefTone, BoardStatusItem } from "@/lib/contracts/kettu-refresh";
 import { gitEnv, scrubbedEnv } from "./child-process-env";
 import { parseGithubRemote } from "./github-identity";
-import { resolveGitBin } from "./growth-service";
+import { resolveGitBin } from "./git-bin";
 
 const CACHE_TTL_MS = 45_000;
 const GH_TIMEOUT_MS = 8_000;

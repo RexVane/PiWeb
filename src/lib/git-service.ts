@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { parseNumstat, resolveGitBin } from "./growth-service";
+import { parseNumstat, resolveGitBin } from "./git-bin";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { BoundaryError, isPathInside, resolveWorkspacePath } from "./path-security";
 import { gitRecords } from "./git-records";

@@ -11,7 +11,7 @@ import { useI18n } from "@/i18n";
 import { fileIconSrc, folderIconSrc } from "@/lib/file-icons";
 import { flattenTree, treeNodeKey, type FlatRow, type TreeNode } from "@/lib/growth-tree";
 
-const ROW_H = 22;
+const ROW_H = 26;
 const OVERSCAN = 12;
 
 export interface GrowthTreeProps {
@@ -164,10 +164,10 @@ export const GrowthTree = memo(function GrowthTree({
 	const visible = rows.slice(start, end);
 	const treeStyle = scale !== 1
 		? ({
-			fontSize: `calc(var(--dsh-ui-font-125) * ${scale})`,
+			fontSize: `calc(var(--dsh-ui-font-sm) * ${scale})`,
 			lineHeight: `${rowHeight}px`,
 			"--pw-tree-row-h": `${rowHeight}px`,
-			"--pw-tree-icon-size": `${Math.round(16 * scale)}px`,
+			"--pw-tree-icon-size": `${Math.round(18 * scale)}px`,
 		} as CSSProperties)
 		: undefined;
 
@@ -282,7 +282,7 @@ const TreeRow = memo(function TreeRow({
 			}}
 		>
 			<span className="pw-tree-chevron" aria-hidden>
-				{isDir && <IconTriangleRightFill14 size={10} style={{ transform: expanded ? "rotate(90deg)" : undefined, transition: "transform var(--ds-duration-fast)" }} />}
+				{isDir && <IconTriangleRightFill14 size={11} style={{ transform: expanded ? "rotate(90deg)" : undefined, transition: "transform var(--ds-duration-fast)" }} />}
 			</span>
 			<img className="pw-tree-icon" data-kind={node.kind} src={isDir ? folderIconSrc(node.name, expanded) : fileIconSrc(node.name)} alt="" draggable={false} />
 			<span className="pw-tree-name" style={{ color, textDecoration: node.status === "D" ? "line-through" : undefined }}>
@@ -299,7 +299,7 @@ const TreeRow = memo(function TreeRow({
 						<button
 							type="button"
 							className="icon-btn"
-							style={{ width: 18, height: 18, borderRadius: 5 }}
+							style={{ width: 22, height: 22, borderRadius: 5 }}
 							title={openFolderLabel}
 							aria-label={`${openFolderLabel}: ${node.path}`}
 							onClick={(e) => {
@@ -307,14 +307,14 @@ const TreeRow = memo(function TreeRow({
 								onOpenFolder(node);
 							}}
 						>
-							<IconFolderClose16 size={11} />
+							<IconFolderClose16 size={14} />
 						</button>
 					)}
 					{onReference && (
 						<button
 							type="button"
 							className="icon-btn"
-							style={{ width: 18, height: 18, borderRadius: 5 }}
+							style={{ width: 22, height: 22, borderRadius: 5 }}
 							title={referenceLabel}
 							onClick={(e) => {
 								e.stopPropagation();
@@ -322,21 +322,21 @@ const TreeRow = memo(function TreeRow({
 								onReference(isDir ? `${node.path.replace(/[\\/]+$/, "")}/` : node.path);
 							}}
 						>
-							<IconAtOutline16 size={11} />
+							<IconAtOutline16 size={14} />
 						</button>
 					)}
 					{!isDir && onOpenEditor && (
 						<button
 							type="button"
 							className="icon-btn"
-							style={{ width: 18, height: 18, borderRadius: 5 }}
+							style={{ width: 22, height: 22, borderRadius: 5 }}
 							title={editorLabel}
 							onClick={(e) => {
 								e.stopPropagation();
 								onOpenEditor(node.path);
 							}}
 						>
-							<IconFileOutline16 size={11} />
+							<IconFileOutline16 size={14} />
 						</button>
 					)}
 				</span>

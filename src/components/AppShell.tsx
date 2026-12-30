@@ -10,7 +10,6 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import shellStyles from "./AppShell.module.css";
 import { HeroStage, type HeroRecentSession } from "@/components/hero/HeroStage";
-import { TerminalDockHost } from "@/components/TerminalDockHost";
 import { ProjectPicker } from "@/components/chat-input/ProjectPicker";
 import { ChatInput, EMPTY_CHAT_DRAFT, type ChatDraft, type ChatDraftUpdate, type DraftStore } from "@/components/ChatInput";
 import { ErrorToast } from "@/components/ErrorToast";
@@ -25,8 +24,8 @@ import type { GitWorkbenchCommand, GitWorkbenchTab } from "@/components/git-work
 import { MessageEditor, type EditablePrompt } from "@/components/chat/MessageEditor";
 import { preserveChatReadingPosition } from "@/components/chat/reading-anchor";
 import { canonicalDraftPath, knownWorkspaceCwds, sameWorkspacePath } from "@/lib/workspace-path";
-import { loadTerminalPlacement, refreshTerminalState, saveTerminalPlacement, setActiveTerminalId } from "@/lib/terminal-client";
-import { normalizeTerminalScopeKey, type TerminalPlacement } from "@/lib/terminal-types";
+import { refreshTerminalState, setActiveTerminalId } from "@/lib/terminal-client";
+import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
 import {
 	RIGHT_DEFAULT_FALLBACK,
 	RIGHT_MIN,
@@ -340,10 +339,7 @@ export function AppShell() {
 	/** 右侧抽屉(最右一列):入口列表 + 内容 */
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [drawerMaximized, setDrawerMaximized] = useState(false);
-	const [terminalPlacement, setTerminalPlacement] = useState<TerminalPlacement>("side");
-	const [detachedTerminalOpen, setDetachedTerminalOpen] = useState(false);
 	const toggleDrawerMaximize = useCallback(() => setDrawerMaximized(value => !value), []);
-	const [fileHistoryOpen, setFileHistoryOpen] = useState(false);
 	const [heroCwd, setHeroCwd] = useState("");
 	heroStorage.current = { key: heroDraftKey, cwd: heroCwd };
 	const [heroModel, setHeroModel] = useState<{ provider: string; id: string } | null>(null);
@@ -375,7 +371,6 @@ export function AppShell() {
 		});
 		setSidebarWidth(initialWidths.sidebarWidth);
 		setRightWidth(initialWidths.rightWidth);
-		setTerminalPlacement(loadTerminalPlacement());
 		setSidebarCollapsed(safeLocalStorage.getItem("piweb.sidebarCollapsed") === "1");
 		const wasOpen = safeLocalStorage.getItem("piweb.drawerOpen") === "1";
 		safeLocalStorage.removeItem("piweb.overviewOpen");
@@ -1208,17 +1203,13 @@ export function AppShell() {
 	const viewerCwd = currentPath ? snapshot?.cwd || currentSession?.cwd || "" : panelCwd;
 	const viewer = useFileViewer({ sessionPath: currentPath, cwd: viewerCwd });
 	const { open: viewerOpen, openStatic: viewerOpenStatic } = viewer;
-	const filesVisible = drawerOpen && drawerSection === "project" && !selected && activeView === "chat";
-	useEffect(() => { setFileHistoryOpen(false); }, [filesVisible, panelCwd, currentPath]);
-	const viewerTab = viewer.state.tabs.find((tab) => tab.path === viewer.state.active);
-	const viewerNeedsHistory = viewer.state.open && Boolean(viewerCwd) && !viewerTab?.lazy && !viewerTab?.git && viewerTab?.kind !== "upload";
 	const growth = useGrowth({
 		cwd: panelCwd,
 		sessionPath: currentPath,
 		liveRounds: state.growth.rounds,
 		runtimeError: state.growth.error,
-		active: (filesVisible && fileHistoryOpen) || viewerNeedsHistory,
-		watchRounds: Boolean(currentPath),
+		active: false,
+		watchRounds: false,
 		connected: state.connected,
 	});
 	const openFileNode = useCallback((node: TreeNode) => viewerOpen(node.path, { from: node.from, lazy: node.lazy, kind: node.kind }), [viewerOpen]);
@@ -1319,35 +1310,13 @@ export function AppShell() {
 		void import("@/components/board/BoardPanel").catch(() => {});
 	}, []);
 
-	const effectiveTerminalPlacement: TerminalPlacement = isNarrow ? "side" : terminalPlacement;
-	const handleTerminalPlacementChange = useCallback((next: TerminalPlacement) => {
-		saveTerminalPlacement(next);
-		setTerminalPlacement(next);
-		if (next === "side") {
-			setDetachedTerminalOpen(false);
-			openDrawerSection("terminal");
-		} else {
-			setDetachedTerminalOpen(true);
-			if (drawerOpen && !selected && drawerSection === "terminal") toggleDrawer(false);
-		}
-	}, [drawerOpen, drawerSection, openDrawerSection, selected, toggleDrawer]);
-	const openDetachedTerminal = useCallback(() => {
-		setDetachedTerminalOpen(true);
-	}, []);
-	const closeDetachedTerminal = useCallback(() => {
-		setDetachedTerminalOpen(false);
-	}, []);
 	const openOverviewTerminal = useCallback((terminalId?: string) => {
 		if (terminalId) {
 			const scopeKey = normalizeTerminalScopeKey(currentPath ?? "", panelCwd);
 			if (scopeKey) setActiveTerminalId(scopeKey, terminalId);
 		}
-		if (effectiveTerminalPlacement !== "side") {
-			setDetachedTerminalOpen(true);
-		} else {
-			openDrawerSection("terminal");
-		}
-	}, [currentPath, effectiveTerminalPlacement, openDrawerSection, panelCwd]);
+		openDrawerSection("terminal");
+	}, [currentPath, openDrawerSection, panelCwd]);
 	useEffect(() => {
 		const onTerminalActivity = (event: Event) => {
 			const detail = (event as CustomEvent<{
@@ -1363,13 +1332,12 @@ export function AppShell() {
 			void refreshTerminalState({ sessionPath: currentPath ?? "", cwd: panelCwd, scopeKey }).catch(() => {});
 			setActiveTerminalId(scopeKey, detail.terminalId);
 			if (detail.action === "opened" || detail.action === "waiting_input") {
-				if (effectiveTerminalPlacement !== "side") setDetachedTerminalOpen(true);
-				else openDrawerSection("terminal");
+				openDrawerSection("terminal");
 			}
 		};
 		window.addEventListener("piweb:terminal-activity", onTerminalActivity);
 		return () => window.removeEventListener("piweb:terminal-activity", onTerminalActivity);
-	}, [currentPath, effectiveTerminalPlacement, openDrawerSection, panelCwd]);
+	}, [currentPath, openDrawerSection, panelCwd]);
 
 	const focusAttentionDialog = useCallback(() => {
 		setDrawerMaximized(false);
@@ -1575,8 +1543,6 @@ export function AppShell() {
 					onToggleMaximize={toggleDrawerMaximize}
 					onClose={closeDrawer}
 					growth={growth}
-					fileHistoryOpen={fileHistoryOpen}
-					onFileHistoryChange={setFileHistoryOpen}
 					workspaceName={panelCwd ? getWorkspaceName(panelCwd) : ""}
 					hasSession={Boolean(currentPath)}
 					running={isStreaming}
@@ -1600,9 +1566,6 @@ export function AppShell() {
 					gitCommand={gitCommand}
 					knownCwds={knownCwds}
 					boardPlacement={boardPlacement}
-					terminalPlacement={effectiveTerminalPlacement}
-					onTerminalPlacementChange={handleTerminalPlacementChange}
-					onOpenDetachedTerminal={openDetachedTerminal}
 					onOpenArtifact={openArtifact}
 				/>
 			)}
@@ -1924,31 +1887,11 @@ export function AppShell() {
 							}
 						</>
 					)}
-				{activeView === "chat" && effectiveTerminalPlacement === "bottom" && detachedTerminalOpen && (
-					<TerminalDockHost
-						cwd={panelCwd}
-						sessionPath={currentPath ?? ""}
-						placement="bottom"
-						onPlacementChange={handleTerminalPlacementChange}
-						onClose={closeDetachedTerminal}
-						onError={setError}
-					/>
-				)}
 				</div>
 				{activeView === "chat" && boardPlacement === "floating" && (
 					<BoardFloatingRail {...boardPanelBaseProps} open={floatingBoardOpen} />
 				)}
 			</div>
-			{activeView === "chat" && effectiveTerminalPlacement === "floating" && detachedTerminalOpen && (
-				<TerminalDockHost
-					cwd={panelCwd}
-					sessionPath={currentPath ?? ""}
-					placement="floating"
-					onPlacementChange={handleTerminalPlacementChange}
-					onClose={closeDetachedTerminal}
-					onError={setError}
-				/>
-			)}
 
 			{/* 同一个抽屉在宽屏占列、窄屏覆盖；改变屏宽不会卸载其中的表单。 */}
 			{showRightColumn ? rightColumn : <div className={shellStyles.rightPlaceholder} aria-hidden="true" />}

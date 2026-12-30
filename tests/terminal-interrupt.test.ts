@@ -180,6 +180,15 @@ describe("shared PTY", () => {
 		expect(await closing).toMatchObject({ reason: "exited", info: { state: "exited" } });
 	});
 
+	it("ignores xterm-256color placeholder reported by Windows ConPTY as processName", () => {
+		const { manager, proc } = fixture();
+		(proc as PtyProcess & { process?: string }).process = "xterm-256color";
+		const info = manager.create(input);
+		expect(info.processName).toBeUndefined();
+		(proc as PtyProcess & { process?: string }).process = "node";
+		expect(manager.list("/s")[0]?.processName).toBe("node");
+	});
+
 	it("validates creation and scope in the POST routes and ignores browser-supplied launcher and command", async () => {
 		const { manager, proc } = fixture();
 		const key = Symbol.for("piweb.terminalManager");

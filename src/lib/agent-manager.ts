@@ -48,7 +48,7 @@ import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui"
 import { createPiTerminalExtension, PI_TERMINAL_TOOLS } from "./pi-terminal-extension";
 import { normalizeTerminalScopeKey } from "./terminal-types";
 import { createSessionModelRuntime, clearSessionModelProviders, releaseSessionModelRuntime } from "./session-model-runtime";
-import { createGrowthTracker, GROWTH_TRACKER_VERSION, type GrowthTracker } from "./growth-tracker";
+import type { GrowthTracker } from "./growth-tracker";
 import { userTurnsFromEntries } from "./growth-turns";
 import { historyPage, previewMessage, recentTrajectory, MAX_VISIBLE_MESSAGES, type HistoryPage } from "./chat/web-history";
 import { recycleTemporaryDirectory } from "./recycle-temporary";
@@ -61,7 +61,7 @@ import { isClaudeTaskNotification } from "./chat/task-notification";
 import { SessionDiskTracker } from "./session-disk-sync";
 import { BoundaryError, resolveModelPath, resolveSessionPath } from "./path-security";
 import { clampThinkingLevelTo, newSessionThinkingLevel } from "./thinking-level";
-import { canonicalWorkspacePath, getGrowthInitConsent, setGrowthInitConsent } from "./workspace-store";
+import { canonicalWorkspacePath, setGrowthInitConsent } from "./workspace-store";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { onThinkingCapabilitiesChanged } from "./automatic-thinking";
 import { editSessionQueue, sessionQueueState, QueueEditError } from "./session-queue";
@@ -1138,7 +1138,6 @@ export function trackAgentBudget(m: Managed, event: { type: string; message?: un
 
 function translate(m: Managed, evt: AgentSessionEvent): void {
 	m.ledger.onEvent(evt);
-	growthOf(m).onEvent(evt);
 	const now = Date.now();
 	trackAgentBudget(m, evt as { type: string; message?: unknown }, now);
 	switch (evt.type) {
@@ -1343,46 +1342,24 @@ function translate(m: Managed, evt: AgentSessionEvent): void {
 	publishTraj(m);
 }
 
-// ---------- 项目生长 ----------
+// ---------- 项目生长（已停用每轮后台自动快照） ----------
 
-function growthOf(m: Managed): GrowthTracker {
-	if (m.growth && m.growth.version !== GROWTH_TRACKER_VERSION) {
-		m.growth.dispose();
-		m.growth = null;
-	}
-	return (m.growth ??= createGrowthTracker({
-		cwd: m.cwd,
-		sessionPath: m.sessionPath,
-		publish: (evt) => publish(m, evt),
-		entries: () => m.sm.getEntries() as never,
-		consent: () => getGrowthInitConsent(m.cwd),
-	}));
-}
-
-/** 立即记录（项目栏按钮）：把当前改动提交为「你的修改」，同时广播给本会话的订阅者 */
+/** 自动影子快照已停用，保留接口兼容既有路由。 */
 export async function growthRecord(m: Managed): Promise<GrowthRound | null> {
 	touch(m);
-	return growthOf(m).recordNow();
+	return null;
 }
 
-/**
- * 兼容旧客户端的记录开关接口：选择按工作区记住，同一工作区的其他会话同步开关。
- * 开启时由发起的会话立即拍基线（返回这一笔）。
- */
+/** 自动影子快照已停用，保留接口兼容既有路由并仅持久化偏好。 */
 export async function growthConsent(m: Managed, allow: boolean): Promise<GrowthRound | null> {
 	touch(m);
 	await setGrowthInitConsent(m.cwd, allow);
-	const same = (p: string) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
-	for (const other of sessions.values()) {
-		if (other !== m && other.growth && same(other.cwd) === same(m.cwd)) await other.growth.consentAnswered(allow, false);
-	}
-	return growthOf(m).consentAnswered(allow);
+	return null;
 }
 
-/** 工作区开关同时更新已创建的 tracker，不依赖面板是否带当前会话。 */
-export async function updateRecordingForWorkspace(cwd: string, allow: boolean): Promise<void> {
-	const key = (value: string) => process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
-	for (const m of sessions.values()) if (m.growth && key(m.cwd) === key(cwd)) await m.growth.consentAnswered(allow, false);
+/** 自动影子快照已停用，保留空实现兼容既有调用方。 */
+export async function updateRecordingForWorkspace(_cwd: string, _allow: boolean): Promise<void> {
+	// No-op: automatic background growth snapshots are disabled.
 }
 
 // ---------- 会话生命周期 ----------
@@ -2047,7 +2024,6 @@ function guardGrowthTools(m: Managed, session: AgentSession): void {
 		const execute = tool.execute;
 		tool.execute = async (...args) => {
 			if (m.disposed) throw new Error("Session is disposed");
-			if (GROWTH_MUTATING_TOOLS.has(tool.name.toLowerCase())) await awaitGrowthPrepareBriefly(m);
 			return execute.call(tool, ...args);
 		};
 		guardedTools.add(tool);
@@ -3126,38 +3102,6 @@ export interface CommandResult {
 	data?: Record<string, unknown>;
 }
 
-const GROWTH_MUTATING_TOOLS = new Set(["edit", "write", "bash", "powershell", "pwsh", "terminal_run", "terminal_input"]);
-const GROWTH_PREPARE_TOOL_WAIT_MS = 2000;
-
-/**
- * 在后台给生长记录拍基线，避免把提问送出卡在同步 git 探测上；
- * 改动工作区文件的工具执行前再短暂等它收尾。
- */
-function kickoffGrowthPrepare(m: Managed): void {
-	if (m.disposed) return;
-	if (m.session) guardGrowthTools(m, m.session);
-	if (m.growthPrepare) return;
-	const pending = growthOf(m)
-		.prepare()
-		.catch(() => undefined)
-		.finally(() => {
-			if (m.growthPrepare === pending) m.growthPrepare = undefined;
-		});
-	m.growthPrepare = pending;
-}
-
-async function awaitGrowthPrepareBriefly(m: Managed): Promise<void> {
-	const pending = m.growthPrepare;
-	if (!pending) return;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		await Promise.race([
-			pending,
-			new Promise<void>((resolve) => { timer = setTimeout(resolve, GROWTH_PREPARE_TOOL_WAIT_MS); timer.unref?.(); }),
-		]);
-	} finally { clearTimeout(timer); }
-}
-
 type PromptImages = NonNullable<NonNullable<Parameters<AgentSession["prompt"]>[1]>["images"]>;
 
 /** 被编辑的那条用户消息里的图片：编辑只改文字，图片原样带进重发（编辑框里也照样显示它们） */
@@ -3475,12 +3419,10 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				if (busy) return { ok: false, error: busy };
 				try {
 					await m.modelSelection?.catch(() => undefined);
-					if (!cmd.behavior && !m.runActive && !m.session?.isStreaming) kickoffGrowthPrepare(m);
 					const session = await ensureSession(m);
 					if (m.disposed) throw new Error("session is disposed");
 					// 只有用户显式选择 steer/followUp 才排队；旧的普通提交不能悄悄成为 steering。
 					if ((session.isStreaming || m.runActive) && !cmd.behavior) return { ok: false, error: "session is busy; choose steer or followUp" };
-					if (!session.isStreaming && !cmd.behavior) kickoffGrowthPrepare(m);
 					if (m.disposed) throw new Error("session is disposed");
 					if (m.submissionCancelled) return { ok: false, error: "已停止，消息未发送。" };
 					return await submitPrompt(m, session, text, { images: cmd.images, streamingBehavior: cmd.behavior });
@@ -3536,7 +3478,6 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					if (!text && images.length === 0) return { ok: true, data: { skipped: true } };
 					await abortRunAndWaitIdle(m, session);
 					if (m.disposed) throw new Error("session is disposed");
-					kickoffGrowthPrepare(m);
 					// submitPrompt flushes the pending model change only if Pi accepts this queue.
 					const result = await submitPrompt(m, session, text, images.length ? { images } : {});
 					return result.ok ? result : { ...result, data: cleared };
@@ -3656,7 +3597,6 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					if (m.disposed) throw new Error("session is disposed");
 					const moved = await session.navigateTree(entryId);
 					if (moved?.cancelled) return { ok: false, error: "edit cancelled" };
-					kickoffGrowthPrepare(m);
 					// 与普通 prompt 一样在受理时就返回：等整轮跑完的话，这期间 promptSubmitting 一直为真，
 					// 插话 / 排队 / 新消息全被拒，HTTP 请求也一直挂着
 					return await submitPrompt(m, session, text, images.length ? { images } : {});

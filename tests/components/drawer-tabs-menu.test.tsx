@@ -283,8 +283,8 @@ describe("Track 5 CSS contracts", () => {
 		expect(active).toMatch(/font-size:\s*13\.5px/);
 		expect(active).toMatch(/font-weight:\s*600/);
 
-		expect(source).toMatch(/\.tabIcon\s*\{[^}]*width:\s*15px/);
-		expect(source).toMatch(/\.tabIcon svg\s*\{[^}]*width:\s*15px/);
+		expect(source).toMatch(/\.tabIcon\s*\{[^}]*width:\s*16px/);
+		expect(source).toMatch(/\.tabIcon svg\s*\{[^}]*width:\s*16px/);
 		expect(block(".tabDot")).toMatch(/width:\s*7px/);
 		expect(block(".stripAction")).toMatch(/width:\s*30px/);
 		expect(block(".stripAction")).toMatch(/height:\s*30px/);

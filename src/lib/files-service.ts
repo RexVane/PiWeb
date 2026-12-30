@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { BoundaryError, isPathInside, resolveWorkspacePath, samePath } from "./path-security";
 import { getAgentDir } from "./agent-paths";
-import { resolveGitBin } from "./growth-service";
+import { resolveGitBin } from "./git-bin";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { StringDecoder } from "node:string_decoder";
 import { recoverableRemove } from "./recoverable-remove";

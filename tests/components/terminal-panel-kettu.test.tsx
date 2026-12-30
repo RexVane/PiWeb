@@ -13,6 +13,7 @@ import { TerminalsSection } from "@/components/board/TerminalsSection";
 import type { BoardSectionShellProps } from "@/components/board/BoardSection";
 import { TerminalDockHost, clampTerminalFloatBounds, loadTerminalFloatBounds } from "@/components/TerminalDockHost";
 import { TerminalPanel } from "@/components/TerminalPanel";
+import { GeneralSection } from "@/components/settings/GeneralSection";
 import { partitionTerminals, type TerminalPartitionResult } from "@/lib/kettu-board-client";
 import {
 	getTerminalClientState,
@@ -23,7 +24,7 @@ import {
 	saveTerminalPlacement,
 	terminalsForScope,
 } from "@/lib/terminal-client";
-import { TERMINAL_PLACEMENT_STORAGE_KEY, type TerminalInfo } from "@/lib/terminal-types";
+import { TERMINAL_DEFAULT_SHELL_STORAGE_KEY, TERMINAL_PLACEMENT_STORAGE_KEY, type TerminalInfo } from "@/lib/terminal-types";
 import { TYPOGRAPHY_CHANGED_EVENT } from "@/lib/typography-contract";
 
 interface MockXtermInstance {
@@ -406,6 +407,82 @@ describe("TerminalPanel Kettu metadata bar", () => {
 
 		render(<TerminalPanel cwd="/workspace/demo" sessionPath="/session-1" onClose={() => {}} placement="floating" />);
 		expect(screen.queryByTestId("terminal-placement-switcher")).toBeNull();
+	});
+
+	it("hides the inner header in embedded mode for 0 or 1 terminal and shows it for 2+ terminals", async () => {
+		const { rerender } = render(<TerminalPanel embedded cwd="/workspace/demo" sessionPath="/session-1" onClose={() => {}} />);
+		await screen.findByTestId("terminal-empty");
+		expect(screen.queryByTestId("terminal-inner-header")).toBeNull();
+		expect(screen.queryByTestId("terminal-shell-select")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("terminal-empty-new-btn"));
+		await screen.findByTestId("terminal-meta-bar");
+		expect(screen.queryByTestId("terminal-inner-header")).toBeNull();
+		expect(screen.queryByTestId("terminal-shell-select")).toBeNull();
+
+		seedTerminal({ id: "term-second", title: "pwsh" });
+		await refreshTerminalState({ sessionPath: "/session-1", cwd: "/workspace/demo", scopeKey: "/session-1" });
+		rerender(<TerminalPanel embedded cwd="/workspace/demo" sessionPath="/session-1" onClose={() => {}} />);
+		await screen.findByTestId("terminal-inner-header");
+		expect(screen.getByTestId("terminal-tabs")).toBeTruthy();
+		expect(screen.queryByTestId("terminal-shell-select")).toBeNull();
+	});
+});
+
+describe("GeneralSection default shell setting", () => {
+	it("loads host shells from /api/terminal and persists selection to localStorage", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL) => {
+				const url = String(input);
+				if (url === "/api/terminal") {
+					return {
+						ok: true,
+						status: 200,
+						json: async () => ({
+							success: true,
+							data: {
+								shells: [
+									{ path: "C:\\Windows\\System32\\cmd.exe", name: "cmd", args: [] },
+									{ path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", name: "powershell", args: [] },
+								],
+								defaultShell: { path: "C:\\Windows\\System32\\cmd.exe", name: "cmd", args: [] },
+							},
+						}),
+					};
+				}
+				if (url === "/api/pi-settings") {
+					return {
+						ok: true,
+						status: 200,
+						json: async () => ({
+							success: true,
+							data: {
+								compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 },
+								retry: { enabled: true, maxRetries: 5 },
+								steeringMode: "one-at-a-time",
+								followUpMode: "one-at-a-time",
+								httpProxy: "",
+							},
+						}),
+					};
+				}
+				if (url === "/api/version") {
+					return { ok: true, status: 200, json: async () => ({ success: true, data: { piWeb: "0.4.0", piEngine: "1.12.0" } }) };
+				}
+				if (url === "/api/web-auth") {
+					return { ok: true, status: 200, json: async () => ({ success: true, data: { enabled: false, authenticated: true, localBypass: true } }) };
+				}
+				return { ok: true, status: 200, json: async () => ({ success: true, data: { sans: [], cjk: [], mono: [], source: "fallback" } }) };
+			}),
+		);
+		render(<GeneralSection lang="zh" setLang={() => {}} />);
+		const trigger = await screen.findByRole("button", { name: "默认 Shell" });
+		expect(trigger.textContent).toContain("cmd");
+		fireEvent.click(trigger);
+		const listbox = await screen.findByRole("listbox");
+		fireEvent.click(within(listbox).getByRole("option", { name: "powershell" }));
+		expect(localStorage.getItem(TERMINAL_DEFAULT_SHELL_STORAGE_KEY)).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
 	});
 });
 

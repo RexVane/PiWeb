@@ -240,7 +240,7 @@ describe("drawer home (tool cards)", () => {
 		expect(open.getAttribute("aria-keyshortcuts")).toBe("A");
 		fireEvent.click(open);
 		expect(await screen.findByTestId("drawer-tab-artifacts")).toBeTruthy();
-		expect(screen.getByTestId("artifacts-scope-session")).toBeTruthy();
+		expect(screen.getByTestId("artifacts-panel").getAttribute("data-scope")).toBe("session");
 		fireEvent.click(screen.getByTestId("drawer-tab-close-artifacts"));
 		fireEvent.keyDown(document, { key: "a" });
 		expect(screen.getAllByTestId("drawer-tab-artifacts")).toHaveLength(1);

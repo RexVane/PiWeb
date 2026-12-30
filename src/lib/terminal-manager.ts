@@ -999,6 +999,8 @@ function readForegroundProcess(record: TerminalRecord): string | undefined {
 		const raw = record.proc.process;
 		if (typeof raw !== "string") return undefined;
 		const trimmed = raw.trim();
+		// Windows ConPTY often reports the terminal type instead of the foreground command.
+		if (/^xterm(?:-256color)?$/i.test(trimmed)) return undefined;
 		return trimmed.length > 0 ? trimmed.slice(0, 120) : undefined;
 	} catch {
 		return undefined;

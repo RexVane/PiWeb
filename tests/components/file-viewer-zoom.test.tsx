@@ -220,7 +220,7 @@ describe("FileViewer standalone zoom shortcuts and controls", () => {
 			/>,
 		);
 		const tree = screen.getByRole("tree");
-		expect(tree.style.getPropertyValue("--pw-tree-row-h")).toBe("26px");
+		expect(tree.style.getPropertyValue("--pw-tree-row-h")).toBe("31px");
 
 		// Remounting preserves stored zoom
 		view.unmount();

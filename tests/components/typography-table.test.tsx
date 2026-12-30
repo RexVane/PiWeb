@@ -70,7 +70,7 @@ describe("4-tier typography persistence & CSS variables in theme.ts", () => {
 
 		applyTypography(undefined, { notify: false });
 		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-size")).toBe("15px");
-		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("1px");
+		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("2px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-chat-font-size")).toBe("19px");
 	});
 
@@ -93,7 +93,7 @@ describe("4-tier typography persistence & CSS variables in theme.ts", () => {
 
 		const style = document.documentElement.style;
 		expect(style.getPropertyValue("--dsh-content-font-size")).toBe("13px");
-		expect(style.getPropertyValue("--dsh-content-font-delta")).toBe("-1px");
+		expect(style.getPropertyValue("--dsh-content-font-delta")).toBe("0px");
 		expect(style.getPropertyValue("--piweb-chat-font-size")).toBe("16px");
 		expect(style.getPropertyValue("--piweb-code-font-size")).toBe("14px");
 		expect(style.getPropertyValue("--piweb-terminal-font-size")).toBe("15px");
@@ -116,7 +116,7 @@ describe("4-tier typography persistence & CSS variables in theme.ts", () => {
 	it("applies defaults and saved preferences in buildTypographyBootScript() without flash", () => {
 		new Function(buildTypographyBootScript())();
 		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-size")).toBe("13px");
-		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("-1px");
+		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("0px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-chat-font-size")).toBe("15px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-code-font-size")).toBe("12px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-terminal-font-size")).toBe("13px");
@@ -136,7 +136,7 @@ describe("4-tier typography persistence & CSS variables in theme.ts", () => {
 		document.documentElement.removeAttribute("style");
 		new Function(buildTypographyBootScript())();
 		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-size")).toBe("16px");
-		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("2px");
+		expect(document.documentElement.style.getPropertyValue("--dsh-content-font-delta")).toBe("3px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-chat-font-size")).toBe("18px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-code-font-size")).toBe("14px");
 		expect(document.documentElement.style.getPropertyValue("--piweb-terminal-font-size")).toBe("15px");

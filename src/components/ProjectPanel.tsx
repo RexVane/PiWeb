@@ -105,23 +105,16 @@ function growthFailureMessage(message: string, lang: Lang): string {
 }
 
 export function ProjectPanel({
-	active, historyOpen, onHistoryChange, refreshKey, ...props
+	active, refreshKey, ...props
 }: ProjectPanelProps & {
 	active: boolean;
 	historyOpen?: boolean;
 	onHistoryChange?: (open: boolean) => void;
 	refreshKey?: number | string;
 }) {
-	const { cwd, hasSession, onClose, onOpenFile, onReference, onOpenEditor, workspaceName, growth } = props;
-	if (historyOpen && hasSession && onHistoryChange) {
-		return <ProjectHistoryPanel {...props} onBack={() => onHistoryChange(false)} />;
-	}
+	const { cwd, onClose, onOpenFile, onReference, onOpenEditor, workspaceName } = props;
 	return <WorkspaceFilesPanel key={cwd} cwd={cwd} workspaceName={workspaceName} active={active} refreshKey={refreshKey}
-		onOpenFile={onOpenFile} onReference={onReference} onOpenEditor={onOpenEditor} onClose={onClose}
-		onHistory={hasSession && onHistoryChange ? () => {
-			growth.selectLatest();
-			onHistoryChange(true);
-		} : undefined} />;
+		onOpenFile={onOpenFile} onReference={onReference} onOpenEditor={onOpenEditor} onClose={onClose} />;
 }
 
 interface ProjectPanelProps {

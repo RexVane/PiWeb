@@ -18,7 +18,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { resolveGitBin } from "./growth-service";
+import { resolveGitBin } from "./git-bin";
 import { getAgentDir } from "./agent-paths";
 
 const exec = promisify(execFile);

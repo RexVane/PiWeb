@@ -211,16 +211,16 @@ function TurnMetaPill({ durationMs, usage, provider, model, t }: { durationMs?: 
 				ref={triggerRef}
 				type="button"
 				className="flex items-center gap-1 rounded-full px-2"
-				style={{ height: 22, fontSize: "var(--piweb-chat-font-xs)", color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}
+				style={{ height: 26, fontSize: "var(--dsh-ui-font-sm)", color: "var(--dsw-label-caption)", fontVariantNumeric: "tabular-nums" }}
 				title={t.turnUsageTitle}
 				aria-haspopup="dialog"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 			>
 				{durationMs !== undefined ? (
-					<IconClockOutline16 size={13} style={{ flex: "none" }} />
+					<IconClockOutline16 size={15} style={{ flex: "none" }} />
 				) : (
-					<IconDatabaseOutline16 size={13} style={{ flex: "none" }} />
+					<IconDatabaseOutline16 size={15} style={{ flex: "none" }} />
 				)}
 				<span style={{ whiteSpace: "nowrap" }}>{pillLabel}</span>
 			</button>
@@ -365,13 +365,13 @@ function MessageActions({
 						});
 					}}
 				>
-					{copied ? <IconCheckOutline14 size={14} /> : <IconCopyOutline16 size={14} />}
+					{copied ? <IconCheckOutline14 size={16} /> : <IconCopyOutline16 size={16} />}
 				</button>
 			)}
 			{copyFailed && <span role="alert" style={{ fontSize: 11, color: "var(--dsw-danger)" }}>{t.copyFailed}</span>}
 			{onEdit && (
 				<button className="icon-btn" title={t.editMessage} aria-label={t.editMessage} onClick={onEdit}>
-					<IconEditOutline16 size={14} />
+					<IconEditOutline16 size={16} />
 				</button>
 			)}
 			{onFork && (
@@ -389,7 +389,7 @@ function MessageActions({
 					}}
 				>
 					<span className={forking ? "piweb-spin" : undefined} style={{ display: "inline-flex" }}>
-						<IconBranchOutline16 size={14} />
+						<IconBranchOutline16 size={16} />
 					</span>
 				</button>
 			)}

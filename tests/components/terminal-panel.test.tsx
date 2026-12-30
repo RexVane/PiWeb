@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TerminalPanel } from "@/components/TerminalPanel";
-import { resetTerminalClientState, writeTerminalInput } from "@/lib/terminal-client";
+import { resetTerminalClientState, savePreferredTerminalShell, writeTerminalInput } from "@/lib/terminal-client";
 
 const xtermMocks = vi.hoisted(() => ({
 	instances: [] as Array<{
@@ -209,6 +209,7 @@ describe("TerminalPanel", () => {
 
 	afterEach(() => {
 		cleanup();
+		localStorage.clear();
 		vi.unstubAllGlobals();
 	});
 
@@ -225,10 +226,9 @@ describe("TerminalPanel", () => {
 		expect(firstTab.textContent).toContain("zsh");
 		await waitFor(() => expect(xtermMocks.instances[0]?.written.join("")).toContain("prompt:term-1$"));
 
-		// Select bash via custom popover menu before creating second terminal tab
-		fireEvent.click(screen.getByTestId("terminal-shell-select"));
-		const listbox = await screen.findByRole("listbox", { name: "默认 Shell" });
-		fireEvent.click(within(listbox).getByRole("option", { name: "bash" }));
+		// Shell selection now lives in Settings; creating a new tab honors the saved preference.
+		expect(screen.queryByTestId("terminal-shell-select")).toBeNull();
+		savePreferredTerminalShell("/bin/bash");
 		fireEvent.click(screen.getByTestId("terminal-new-btn"));
 		expect(await screen.findByTestId("terminal-tab-term-2")).toBeTruthy();
 		expect(createBodies[1]?.shellPath).toBe("/bin/bash");

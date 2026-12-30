@@ -28,6 +28,7 @@ export interface TerminalDetectedUrl {
 
 export type TerminalPlacement = "side" | "bottom" | "floating";
 export const TERMINAL_PLACEMENT_STORAGE_KEY = "piweb.terminalPlacement.v1";
+export const TERMINAL_DEFAULT_SHELL_STORAGE_KEY = "piweb.terminalDefaultShell.v1";
 
 export interface TerminalInfo {
 	id: string;

@@ -150,16 +150,16 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 15px;
-	height: 15px;
+	width: 16px;
+	height: 16px;
 	color: currentColor;
 	opacity: 0.9;
 }
 
 .tabIcon svg {
 	display: block;
-	width: 15px;
-	height: 15px;
+	width: 16px;
+	height: 16px;
 }
 
 .tabLabel {
