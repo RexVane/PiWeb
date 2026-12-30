@@ -261,18 +261,18 @@ describe("DrawerPanel + GitWorkbench draft preservation", () => {
 		expect(gitSlotCount()).toBe(1);
 		expect(screen.getAllByTestId("git-workbench")).toHaveLength(1);
 
-		// 打开「终端」标签（经 ＋ 首页卡片）：Git 仍保持挂载但隐藏
+		// 打开「终端」标签（经 ＋ 菜单）：Git 仍保持挂载但隐藏
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		expect(screen.getByTestId("drawer-home")).toBeTruthy();
-		fireEvent.click(screen.getByTestId("drawer-home-card-terminal"));
+		expect(screen.getByTestId("drawer-add-tool-menu")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
 		expect(screen.getByTestId("terminal-body")).toBeTruthy();
 		expect(screen.getByTestId("drawer-slot-git").getAttribute("data-active")).toBe("false");
 		expect(gitSlotCount()).toBe(1);
 		expect(screen.getAllByTestId("git-workbench")).toHaveLength(1);
 		expect((screen.getByTestId("git-workbench-commit-message") as HTMLTextAreaElement).value).toBe("同一项目要保留的提交说明");
 
-		// 点「＋」回首页（工具卡片），再从首页 Git 卡片回到 Git
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		// 点返回按钮回首页（工具卡片），再从首页 Git 卡片回到 Git
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 		expect(screen.getByTestId("drawer-home")).toBeTruthy();
 		expect(screen.getByTestId("drawer-slot-git").getAttribute("data-active")).toBe("false");
 		fireEvent.click(screen.getByTestId("drawer-home-card-git"));
@@ -308,7 +308,7 @@ describe("DrawerPanel + GitWorkbench draft preservation", () => {
 		}
 		for (let i = 0; i < 2; i += 1) {
 			fireEvent.click(screen.getByTestId("drawer-add-tool"));
-			fireEvent.click(screen.getByTestId("drawer-home-card-git"));
+			fireEvent.click(screen.getByTestId("drawer-add-tool-git"));
 		}
 		expect(gitSlotCount()).toBe(1);
 		expect(screen.getAllByTestId("git-workbench")).toHaveLength(1);

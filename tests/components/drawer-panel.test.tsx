@@ -382,18 +382,18 @@ describe("drawer home (tool cards)", () => {
 
 		fireEvent.keyDown(document, { key: "t" });
 		expect(sectionAttr()).toBe("terminal");
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 		expect(sectionAttr()).toBe("home");
 
 		fireEvent.keyDown(document, { key: "g" });
 		expect(sectionAttr()).toBe("git");
 		expect(screen.getByTestId("git-body")).toBeTruthy();
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 		expect(sectionAttr()).toBe("home");
 
 		fireEvent.keyDown(document, { key: "I" });
 		expect(sectionAttr()).toBe("import");
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 
 		// 修饰键不触发
 		for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]) {
@@ -435,19 +435,14 @@ describe("drawer home (tool cards)", () => {
 		expect(screen.getByTestId("terminal-body")).toBeTruthy();
 
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		const gitCard = screen.getByTestId("drawer-home-card-git");
-		gitCard.focus();
-		expect(document.activeElement).toBe(gitCard);
-		fireEvent.click(gitCard);
+		expect(screen.getByTestId("drawer-add-tool-menu")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("drawer-add-tool-git"));
 		expect(sectionAttr()).toBe("git");
 		expect(screen.getByTestId("git-body")).toBeTruthy();
 		expect(tabIds()).toEqual(["terminal", "git"]);
 
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		const importCard = screen.getByTestId("drawer-home-card-import");
-		importCard.focus();
-		expect(document.activeElement).toBe(importCard);
-		fireEvent.click(importCard);
+		fireEvent.click(screen.getByTestId("drawer-add-tool-import"));
 		expect(sectionAttr()).toBe("import");
 		expect(screen.getByTestId("import-body")).toBeTruthy();
 	});
@@ -467,23 +462,23 @@ describe("dynamic tabs", () => {
 		expect(screen.getByTestId("terminal-body")).toBeTruthy();
 		expect(screen.queryByTestId("drawer-home")).toBeNull();
 
-		// ＋ 回 home：不清空旧标签
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		// 返回首页按钮回 home：不清空旧标签；＋ 弹出添加工具菜单
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 		expect(sectionAttr()).toBe("home");
 		expect(screen.getByTestId("drawer-home")).toBeTruthy();
 		expect(tabIds()).toEqual(["terminal"]);
 		expect(screen.getByTestId("drawer-tab-terminal").getAttribute("aria-selected")).toBe("false");
 
-		// 点 Git 卡片 → 追加第二个标签
+		// 通过 ＋ 菜单添加 Git 标签 → 追加第二个标签
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-git"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-git"));
 		expect(sectionAttr()).toBe("git");
 		expect(tabIds()).toEqual(["terminal", "git"]);
 		expect(screen.getByTestId("git-body")).toBeTruthy();
 
-		// 点导入会话卡片 → 追加第三个标签
+		// 通过 ＋ 菜单添加导入会话标签 → 追加第三个标签
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-import"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-import"));
 		expect(sectionAttr()).toBe("import");
 		expect(tabIds()).toEqual(["terminal", "git", "import"]);
 		expect(screen.getByTestId("import-body")).toBeTruthy();
@@ -517,9 +512,9 @@ describe("dynamic tabs", () => {
 		expect(tabIds()).toEqual(["project"]);
 
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-import"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-import"));
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-terminal"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
 		expect(tabIds()).toEqual(["project", "import", "terminal"]);
 		expect(sectionAttr()).toBe("terminal");
 
@@ -547,9 +542,9 @@ describe("dynamic tabs", () => {
 	it("selects the right neighbor first, then the left neighbor, when closing the active tab", () => {
 		renderHarness({ initial: "project" });
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-import"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-import"));
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-terminal"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
 		expect(tabIds()).toEqual(["project", "import", "terminal"]);
 
 		fireEvent.click(screen.getByTestId("drawer-tab-import"));
@@ -715,7 +710,7 @@ describe("panel state preservation and hidden isolation", () => {
 		expect(screen.getByTestId("drawer-slot-terminal")).toBeTruthy();
 
 		// 切回首页：终端视图卸载（不保留隐藏 xterm / 心跳），但标签仍在
-		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-back-home"));
 		expect(screen.queryByTestId("terminal-body")).toBeNull();
 		expect(screen.queryByTestId("drawer-slot-terminal")).toBeNull();
 		expect(screen.getByTestId("drawer-tab-terminal")).toBeTruthy();
@@ -824,9 +819,9 @@ describe("tab persistence and scope isolation", () => {
 		const first = renderHarness({ initial: "project", sessionPath: "/s/a.jsonl", cwd: "/w" });
 		first.setSection("import");
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-git"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-git"));
 		fireEvent.click(screen.getByTestId("drawer-add-tool"));
-		fireEvent.click(screen.getByTestId("drawer-home-card-terminal"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
 		expect(tabIds()).toEqual(["project", "import", "git", "terminal"]);
 		first.view.unmount();
 

@@ -49,7 +49,7 @@ import type { TreeNode } from "@/lib/growth-tree";
 import type { OverviewToolSnapshot } from "@/lib/overview-data";
 import { isTerminalOngoing } from "@/lib/session-island";
 import { refreshTerminalState, retainTerminalStream, terminalsForScope, useTerminalStore } from "@/lib/terminal-client";
-import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
+import { normalizeTerminalScopeKey, type TerminalPlacement } from "@/lib/terminal-types";
 import type { WebMessage, WebSnapshot } from "@/lib/types";
 import css from "@/components/drawer/Drawer.module.css";
 
@@ -118,6 +118,9 @@ export const DrawerPanel = memo(function DrawerPanel({
 	knownCwds = EMPTY_WORKSPACES,
 	onOpenArtifact,
 	boardPlacement,
+	terminalPlacement = "side",
+	onTerminalPlacementChange,
+	onOpenDetachedTerminal,
 	gitCommand = null,
 }: {
 	cwd: string;
@@ -166,6 +169,11 @@ export const DrawerPanel = memo(function DrawerPanel({
 	knownCwds?: readonly string[];
 	onOpenArtifact?: (cwd: string, path: string, tree?: string) => void;
 	boardPlacement?: BoardPanelProps["placement"];
+	/** 终端三态停靠位置与切换回调（桌面端支持 side / bottom / floating）。 */
+	terminalPlacement?: TerminalPlacement;
+	onTerminalPlacementChange?: (next: TerminalPlacement) => void;
+	/** 当终端处于底部或悬浮窗时，从 `+` 菜单直接唤醒独立终端容器。 */
+	onOpenDetachedTerminal?: () => void;
 	/** 来自 AppShell（piweb:open-drawer-section）的 Git 切页 / 定位指令 */
 	gitCommand?: GitWorkbenchCommand | null;
 }) {
@@ -363,6 +371,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 				onToggleMaximize={onToggleMaximize}
 				onSelect={handleSelectTab}
 				onCloseTab={handleCloseTab}
+				onNewTerminal={terminalPlacement !== "side" ? onOpenDetachedTerminal : undefined}
 				onGoHome={handleGoHome}
 				onCollapse={onClose}
 			/>
@@ -466,7 +475,28 @@ export const DrawerPanel = memo(function DrawerPanel({
 
 				{activeTool === "terminal" && (
 					<div key={`${scopeKey}:terminal`} className={css.slot} data-testid="drawer-slot-terminal" data-active="true">
-						<TerminalPanel cwd={cwd} sessionPath={sessionPath} onClose={onClose} onError={onError} />
+						{terminalPlacement === "side" ? (
+							<TerminalPanel
+								cwd={cwd}
+								sessionPath={sessionPath}
+								placement="side"
+								onPlacementChange={onTerminalPlacementChange}
+								onClose={onClose}
+								onError={onError}
+							/>
+						) : (
+							<div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center" data-testid="terminal-detached-notice" style={{ color: "var(--dsw-label-caption)", fontSize: "var(--dsh-ui-font-sm)" }}>
+								<span>{terminalPlacement === "bottom" ? t.terminalPlacementBottom : t.terminalPlacementFloating}</span>
+								<button
+									type="button"
+									className="pw-chip cursor-pointer px-3 py-1.5"
+									style={{ fontSize: 12.5 }}
+									onClick={() => onTerminalPlacementChange?.("side")}
+								>
+									{t.terminalPlacementSide}
+								</button>
+							</div>
+						)}
 					</div>
 				)}
 			</div>

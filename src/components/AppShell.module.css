@@ -99,12 +99,18 @@
 	justify-self: end;
 	width: calc(var(--pw-drawer-width) - 5px);
 	--drawer-offset: 22px;
-	background: var(--dsw-drawer-fill, var(--dsw-sidebar-fill));
-	backdrop-filter: blur(18px);
-	-webkit-backdrop-filter: blur(18px);
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	margin: 0 5px 2px 0;
+	overflow: visible;
+}
+
+.trajCard {
+	background: var(--dsw-bg-base);
 	border: 1px solid var(--dsw-border-l1);
 	border-radius: 12px;
-	margin: 4px 5px 2px 0;
+	margin-top: 5px;
 	overflow: hidden;
 }
 
@@ -114,6 +120,7 @@
 	margin: 0;
 	border-radius: 0;
 	background: var(--dsw-bg-base);
+	overflow: hidden;
 }
 
 .shell .mobileMenu,

@@ -191,7 +191,7 @@ export const SessionIslandToggle = forwardRef<HTMLButtonElement, SessionIslandTo
 			onClick={onToggle}
 		>
 			<Collapse shown={!summarized} className={css.glyph}>
-				<IconBoardGrid16 size={17} />
+				<IconBoardGrid16 size={19} />
 			</Collapse>
 			{parts.map((part) => {
 				const partShown = summarized && part.count > 0;

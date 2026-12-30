@@ -16,7 +16,8 @@
 	align-items: center;
 	gap: 5px;
 	min-width: 0;
-	padding: 7px 8px;
+	min-height: 44px;
+	padding: 5px 6px 5px 2px;
 	/* 供窄宽紧凑规则查询（只影响标签条内的按钮，不做布局包含以免影响固定定位浮层）。 */
 	container-type: inline-size;
 	container-name: drawerStrip;
@@ -444,6 +445,25 @@
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
+	background: var(--dsw-bg-base);
+	border: 1px solid var(--dsw-border-l1);
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+:global([data-maximized="true"]) .panels {
+	border: 0;
+	border-radius: 0;
+}
+
+@media (max-width: 840px) {
+	.strip {
+		padding: 6px 8px;
+	}
+	.panels {
+		border: 0;
+		border-radius: 0;
+	}
 }
 
 .slot {

@@ -6,6 +6,7 @@ import { I18nProvider } from "@/i18n";
 import { loadLocaleDict } from "@/lib/i18n-loader";
 import { htmlLangOf, isLang } from "@/lib/lang";
 import { buildThemeBootScript } from "@/lib/ink-fox-css";
+import { buildTypographyBootScript } from "@/lib/theme";
 import { SmoothCaret } from "@/components/SmoothCaret";
 
 export const metadata: Metadata = {
@@ -32,7 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	const language = htmlLangOf(initialLang ?? "zh");
 	return (
 		<html lang={language} suppressHydrationWarning>
-			<head><script dangerouslySetInnerHTML={{ __html: buildThemeBootScript() }} /></head>
+			<head><script dangerouslySetInnerHTML={{ __html: buildThemeBootScript() + buildTypographyBootScript() }} /></head>
 			<body suppressHydrationWarning>
 				<I18nProvider initialLang={initialLang} initialDict={initialDict}>{children}</I18nProvider>
 				{/* 全局滑行光标：所有文本输入框共用这一个 */}

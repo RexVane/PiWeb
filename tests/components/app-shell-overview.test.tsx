@@ -140,10 +140,10 @@ describe("AppShell board integration", () => {
 		expect(boardBtn.getAttribute("aria-label")).toBe("看板");
 		expect(filesBtn.getAttribute("aria-label")).toBe("文件");
 		expect(drawerBtn.getAttribute("aria-label")).toBe("右侧抽屉");
-		expect(filesBtn.style.width).toBe("32px");
-		expect(filesBtn.style.height).toBe("32px");
-		expect(drawerBtn.style.width).toBe("32px");
-		expect(drawerBtn.style.height).toBe("32px");
+		expect(filesBtn.style.width).toBe("34px");
+		expect(filesBtn.style.height).toBe("34px");
+		expect(drawerBtn.style.width).toBe("34px");
+		expect(drawerBtn.style.height).toBe("34px");
 		// 第三个开关有状态图标变化：关闭时只有外框+分割线，展开时多出右栏填充块
 		expect(drawerBtn.querySelectorAll("rect")).toHaveLength(1);
 		fireEvent.click(drawerBtn);
@@ -189,7 +189,7 @@ describe("AppShell board integration", () => {
 		fireEvent.click(boardBtn);
 		expect(await screen.findByTestId("drawer-panel")).toBeTruthy();
 		expect(screen.getByTestId("drawer-panel").getAttribute("data-section")).toBe("board");
-		expect(shell.style.getPropertyValue("--pw-right-width")).toBe("360px");
+		expect(shell.style.getPropertyValue("--pw-right-width")).toBe("380px");
 		expect(boardBtn.getAttribute("aria-expanded")).toBe("true");
 		expect(drawerBtn.getAttribute("aria-expanded")).toBe("true");
 		expect(localStorage.getItem("piweb.drawerSection")).toBe("board");

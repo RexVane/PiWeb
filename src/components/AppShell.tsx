@@ -9,7 +9,8 @@ import { clientFetch as fetch } from "@/lib/client-fetch";
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import shellStyles from "./AppShell.module.css";
-import { PiMark } from "@/components/PiMark";
+import { HeroStage, type HeroRecentSession } from "@/components/hero/HeroStage";
+import { TerminalDockHost } from "@/components/TerminalDockHost";
 import { ProjectPicker } from "@/components/chat-input/ProjectPicker";
 import { ChatInput, EMPTY_CHAT_DRAFT, type ChatDraft, type ChatDraftUpdate, type DraftStore } from "@/components/ChatInput";
 import { ErrorToast } from "@/components/ErrorToast";
@@ -24,8 +25,17 @@ import type { GitWorkbenchCommand, GitWorkbenchTab } from "@/components/git-work
 import { MessageEditor, type EditablePrompt } from "@/components/chat/MessageEditor";
 import { preserveChatReadingPosition } from "@/components/chat/reading-anchor";
 import { canonicalDraftPath, knownWorkspaceCwds, sameWorkspacePath } from "@/lib/workspace-path";
-import { setActiveTerminalId } from "@/lib/terminal-client";
-import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
+import { loadTerminalPlacement, refreshTerminalState, saveTerminalPlacement, setActiveTerminalId } from "@/lib/terminal-client";
+import { normalizeTerminalScopeKey, type TerminalPlacement } from "@/lib/terminal-types";
+import {
+	RIGHT_DEFAULT_FALLBACK,
+	RIGHT_MIN,
+	SIDEBAR_DEFAULT_FALLBACK,
+	SIDEBAR_MAX,
+	SIDEBAR_MIN,
+	resolveInitialColumnWidths,
+	rightMaxForViewport,
+} from "@/lib/layout-defaults";
 import { getBoardStoreState, useBoardStore } from "@/lib/board-store";
 import { isDrawerTabId } from "@/components/drawer/drawer-tabs";
 import type { BoardExtraContextData, BoardPanelProps } from "@/lib/contracts/kettu-refresh";
@@ -98,16 +108,8 @@ function WorkspaceViewLoading() {
 /** 补全需要的资源清单；新会话页与冷会话都能从服务端单独发现，不必等快照 */
 type WorkspaceCommands = Pick<WebSnapshot, "skills" | "promptTemplates" | "extensionCommands">;
 
-// dsh ui-layout columns.ts 几何常量
-const SIDEBAR_MIN = 264;
-const SIDEBAR_MAX = 420;
-const SIDEBAR_DEFAULT = 280;
+// 布局列宽默认按 Kettu 20% : 48% : 32% 比例计算（见 @/lib/layout-defaults）。
 const SIDEBAR_COLLAPSED = 0;
-// 最右一列(网格列,不是浮层):轨迹详情 ⇄ 抽屉共用同一列,所以宽度也只有一套。
-// 下界取原抽屉(顶部入口列表 + 内容),上界取原详情栏(diff 与轨迹详情需要更宽)。
-const RIGHT_MIN = 320;
-const RIGHT_MAX = 760;
-const RIGHT_DEFAULT = 360;
 /** 稳定的空队列 / 思考档位兜底：流式期间不能每帧给输入区换新数组 */
 const EMPTY_SESSION_QUEUE: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
 const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
@@ -133,23 +135,6 @@ const DraftChatInput = memo(function DraftChatInput({
 });
 function persist(key: string, value: number) {
 	safeLocalStorage.setItem(key, String(value));
-}
-function restore(key: string, fallback: number): number {
-	const v = parseInt(safeLocalStorage.getItem(key) ?? "", 10);
-	return Number.isNaN(v) ? fallback : v;
-}
-/**
- * 最右一列的宽度:合并前有两个键(piweb.drawerW 抽屉 / piweb.detailsW 详情栏),
- * 现在同一列只写 piweb.drawerW(抽屉是这一列的常驻内容,详情栏已不再单独存在)。
- * 读取时先抽屉键、再回落到旧的详情栏键,最后夹到统一后的上下界——
- * 老用户拖过的那一列宽度不会被重置成默认值,两个键都写过时以较新的抽屉键为准。
- */
-function restoreRightWidth(): number {
-	for (const key of ["piweb.drawerW", "piweb.detailsW"]) {
-		const v = parseInt(safeLocalStorage.getItem(key) ?? "", 10);
-		if (!Number.isNaN(v)) return Math.max(RIGHT_MIN, Math.min(RIGHT_MAX, v));
-	}
-	return RIGHT_DEFAULT;
 }
 
 export function AppShell() {
@@ -215,10 +200,10 @@ export function AppShell() {
 		archiveWorkspaceProject,
 	} = usePiWeb();
 
-	const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+	const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_FALLBACK);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 	/** 最右一列(轨迹详情 / 抽屉共用)的宽度 */
-	const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT);
+	const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT_FALLBACK);
 	// Drafts are parent-owned data, never a replayable last insertion/upload event.
 	// A hero draft keeps its identity when newSession switches the rendered composer.
 	const composerDrafts = useRef(new Map<string, ChatDraft>());
@@ -355,6 +340,8 @@ export function AppShell() {
 	/** 右侧抽屉(最右一列):入口列表 + 内容 */
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [drawerMaximized, setDrawerMaximized] = useState(false);
+	const [terminalPlacement, setTerminalPlacement] = useState<TerminalPlacement>("side");
+	const [detachedTerminalOpen, setDetachedTerminalOpen] = useState(false);
 	const toggleDrawerMaximize = useCallback(() => setDrawerMaximized(value => !value), []);
 	const [fileHistoryOpen, setFileHistoryOpen] = useState(false);
 	const [heroCwd, setHeroCwd] = useState("");
@@ -366,11 +353,29 @@ export function AppShell() {
 	const [workspaceResources, setWorkspaceResources] = useState<Record<string, WorkspaceCommands>>({});
 	const [resourcesVersion, setResourcesVersion] = useState(0);
 	const [heroThinking, setHeroThinking] = useState("");
+	const heroRecentSessions = useMemo<HeroRecentSession[]>(() => {
+		const target = heroCwd && !isNoWorkspaceSentinel(heroCwd) ? heroCwd : "";
+		return sessions
+			.filter((s) => !archivedSessionPaths?.some((p) => samePath(p, s.path)))
+			.filter((s) => !target || samePath(s.cwd, target))
+			.slice(0, 3)
+			.map((s) => ({
+				path: s.path,
+				title: s.name || s.firstMessage || "(untitled)",
+				modified: s.modified,
+			}));
+	}, [sessions, archivedSessionPaths, heroCwd]);
 	const [isNarrow, setIsNarrow] = useState(false);
 	const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 	useEffect(() => {
-		setSidebarWidth(restore("piweb.sidebarW", SIDEBAR_DEFAULT));
-		setRightWidth(restoreRightWidth());
+		const initialWidths = resolveInitialColumnWidths(window.innerWidth, {
+			sidebar: safeLocalStorage.getItem("piweb.sidebarW"),
+			drawer: safeLocalStorage.getItem("piweb.drawerW"),
+			details: safeLocalStorage.getItem("piweb.detailsW"),
+		});
+		setSidebarWidth(initialWidths.sidebarWidth);
+		setRightWidth(initialWidths.rightWidth);
+		setTerminalPlacement(loadTerminalPlacement());
 		setSidebarCollapsed(safeLocalStorage.getItem("piweb.sidebarCollapsed") === "1");
 		const wasOpen = safeLocalStorage.getItem("piweb.drawerOpen") === "1";
 		safeLocalStorage.removeItem("piweb.overviewOpen");
@@ -672,7 +677,9 @@ export function AppShell() {
 			e.preventDefault();
 			const startX = e.clientX;
 			const startW = side === "sidebar" ? sidebarWidth : rightWidth;
-			const [min, max] = side === "sidebar" ? [SIDEBAR_MIN, SIDEBAR_MAX] : [RIGHT_MIN, RIGHT_MAX];
+			const [min, max] = side === "sidebar"
+				? [SIDEBAR_MIN, SIDEBAR_MAX]
+				: [RIGHT_MIN, rightMaxForViewport(typeof window !== "undefined" ? window.innerWidth : 0)];
 			// 最右一列:左缘往左拖是变宽(与原来的详情栏、抽屉同向)
 			const sign = side === "right" ? -1 : 1;
 			const commit = side === "sidebar" ? setSidebarWidth : setRightWidth;
@@ -1312,13 +1319,57 @@ export function AppShell() {
 		void import("@/components/board/BoardPanel").catch(() => {});
 	}, []);
 
+	const effectiveTerminalPlacement: TerminalPlacement = isNarrow ? "side" : terminalPlacement;
+	const handleTerminalPlacementChange = useCallback((next: TerminalPlacement) => {
+		saveTerminalPlacement(next);
+		setTerminalPlacement(next);
+		if (next === "side") {
+			setDetachedTerminalOpen(false);
+			openDrawerSection("terminal");
+		} else {
+			setDetachedTerminalOpen(true);
+			if (drawerOpen && !selected && drawerSection === "terminal") toggleDrawer(false);
+		}
+	}, [drawerOpen, drawerSection, openDrawerSection, selected, toggleDrawer]);
+	const openDetachedTerminal = useCallback(() => {
+		setDetachedTerminalOpen(true);
+	}, []);
+	const closeDetachedTerminal = useCallback(() => {
+		setDetachedTerminalOpen(false);
+	}, []);
 	const openOverviewTerminal = useCallback((terminalId?: string) => {
 		if (terminalId) {
 			const scopeKey = normalizeTerminalScopeKey(currentPath ?? "", panelCwd);
 			if (scopeKey) setActiveTerminalId(scopeKey, terminalId);
 		}
-		openDrawerSection("terminal");
-	}, [currentPath, openDrawerSection, panelCwd]);
+		if (effectiveTerminalPlacement !== "side") {
+			setDetachedTerminalOpen(true);
+		} else {
+			openDrawerSection("terminal");
+		}
+	}, [currentPath, effectiveTerminalPlacement, openDrawerSection, panelCwd]);
+	useEffect(() => {
+		const onTerminalActivity = (event: Event) => {
+			const detail = (event as CustomEvent<{
+				terminalId?: string;
+				scopeKey?: string;
+				action?: "opened" | "url_detected" | "waiting_input" | "exited";
+			}>).detail;
+			if (!detail?.terminalId) return;
+			const activeScope = normalizeTerminalScopeKey(currentPath ?? "", panelCwd);
+			if (detail.scopeKey && activeScope && detail.scopeKey !== activeScope) return;
+			const scopeKey = activeScope || detail.scopeKey || "";
+			if (!scopeKey) return;
+			void refreshTerminalState({ sessionPath: currentPath ?? "", cwd: panelCwd, scopeKey }).catch(() => {});
+			setActiveTerminalId(scopeKey, detail.terminalId);
+			if (detail.action === "opened" || detail.action === "waiting_input") {
+				if (effectiveTerminalPlacement !== "side") setDetachedTerminalOpen(true);
+				else openDrawerSection("terminal");
+			}
+		};
+		window.addEventListener("piweb:terminal-activity", onTerminalActivity);
+		return () => window.removeEventListener("piweb:terminal-activity", onTerminalActivity);
+	}, [currentPath, effectiveTerminalPlacement, openDrawerSection, panelCwd]);
 
 	const focusAttentionDialog = useCallback(() => {
 		setDrawerMaximized(false);
@@ -1453,28 +1504,28 @@ export function AppShell() {
 		<button
 			type="button"
 			className="icon-btn"
-			style={{ width: 32, height: 32, borderRadius: 10, background: filesDockedOpen ? "var(--dsw-active)" : undefined }}
+			style={{ width: 34, height: 34, borderRadius: 10, background: filesDockedOpen ? "var(--dsw-active)" : undefined }}
 			title={shellT.filesPanel}
 			aria-label={shellT.filesPanel}
 			aria-expanded={filesDockedOpen}
 			data-testid="files-toggle"
 			onClick={toggleFilesFromHeader}
 		>
-			{filesDockedOpen ? <IconFolderOpenOutline16 size={17} /> : <IconFolderClose16 size={17} />}
+			{filesDockedOpen ? <IconFolderOpenOutline16 size={19} /> : <IconFolderClose16 size={19} />}
 		</button>
 	);
 	const drawerToggle = (
 		<button
 			type="button"
 			className="icon-btn"
-			style={{ width: 32, height: 32, borderRadius: 10, background: rightColumnVisible ? "var(--dsw-active)" : undefined }}
+			style={{ width: 34, height: 34, borderRadius: 10, background: rightColumnVisible ? "var(--dsw-active)" : undefined }}
 			title={t.drawerPanel}
 			aria-label={t.drawerPanel}
 			aria-expanded={rightColumnVisible}
 			data-testid="drawer-toggle"
 			onClick={toggleRightColumnFromHeader}
 		>
-			<IconRightPane16 size={17} active={rightColumnVisible} />
+			<IconRightPane16 size={19} active={rightColumnVisible} />
 		</button>
 	);
 	const rightHeaderActions = (
@@ -1488,7 +1539,7 @@ export function AppShell() {
 		<button
 			type="button"
 			className="icon-btn flex-none"
-			style={{ width: 30, height: 30 }}
+			style={{ width: 32, height: 32 }}
 			title={shellT.expandSidebar}
 			aria-label={shellT.expandSidebar}
 			aria-expanded={false}
@@ -1496,7 +1547,7 @@ export function AppShell() {
 			data-testid="sidebar-expand-toggle"
 			onClick={toggleSidebar}
 		>
-			<IconSidebarSplit16 size={16} />
+			<IconSidebarSplit16 size={20} />
 		</button>
 	) : null;
 	// 最右一列(宽屏是网格列,窄屏是贴左右的 fixed 覆盖层):轨迹详情 ⇄ 抽屉互斥。
@@ -1511,7 +1562,9 @@ export function AppShell() {
 			aria-hidden={!rightColumnVisible || undefined}
 		>
 			{selected ? (
-				<TrajInspector entry={selected} onClose={closeSelected} contextLookup={contextLookup} />
+				<div className={`${shellStyles.trajCard} flex min-h-0 flex-1 flex-col`}>
+					<TrajInspector entry={selected} onClose={closeSelected} contextLookup={contextLookup} />
+				</div>
 			) : (
 				<DrawerPanel
 					cwd={panelCwd}
@@ -1547,6 +1600,9 @@ export function AppShell() {
 					gitCommand={gitCommand}
 					knownCwds={knownCwds}
 					boardPlacement={boardPlacement}
+					terminalPlacement={effectiveTerminalPlacement}
+					onTerminalPlacementChange={handleTerminalPlacementChange}
+					onOpenDetachedTerminal={openDetachedTerminal}
 					onOpenArtifact={openArtifact}
 				/>
 			)}
@@ -1720,6 +1776,8 @@ export function AppShell() {
 								onSelectHeroThinking={setHeroThinking}
 								gitRefreshKey={panelRefreshKey}
 								onBranchChanged={bumpGitRefresh}
+								recentSessions={heroRecentSessions}
+								onOpenSession={openSessionAndCloseMobileNav}
 							/>
 							{/* 草稿阶段的错误行内显示 */}
 							{state.error && (
@@ -1866,11 +1924,31 @@ export function AppShell() {
 							}
 						</>
 					)}
+				{activeView === "chat" && effectiveTerminalPlacement === "bottom" && detachedTerminalOpen && (
+					<TerminalDockHost
+						cwd={panelCwd}
+						sessionPath={currentPath ?? ""}
+						placement="bottom"
+						onPlacementChange={handleTerminalPlacementChange}
+						onClose={closeDetachedTerminal}
+						onError={setError}
+					/>
+				)}
 				</div>
 				{activeView === "chat" && boardPlacement === "floating" && (
 					<BoardFloatingRail {...boardPanelBaseProps} open={floatingBoardOpen} />
 				)}
 			</div>
+			{activeView === "chat" && effectiveTerminalPlacement === "floating" && detachedTerminalOpen && (
+				<TerminalDockHost
+					cwd={panelCwd}
+					sessionPath={currentPath ?? ""}
+					placement="floating"
+					onPlacementChange={handleTerminalPlacementChange}
+					onClose={closeDetachedTerminal}
+					onError={setError}
+				/>
+			)}
 
 			{/* 同一个抽屉在宽屏占列、窄屏覆盖；改变屏宽不会卸载其中的表单。 */}
 			{showRightColumn ? rightColumn : <div className={shellStyles.rightPlaceholder} aria-hidden="true" />}
@@ -1942,8 +2020,8 @@ export function AppShell() {
 				className={`${shellStyles.mobileMenu} pi-mobile-menu icon-btn fixed z-[70]`}
 				inert={maximized || undefined}
 				style={{
-					width: 30,
-					height: 30,
+					width: 32,
+					height: 32,
 					borderRadius: 999,
 					left: "calc(env(safe-area-inset-left, 0px) + 12px)",
 					top: "calc(env(safe-area-inset-top, 0px) + 12px)",
@@ -1955,7 +2033,7 @@ export function AppShell() {
 				aria-expanded={mobileSidebarOpen}
 				aria-controls="piweb-session-sidebar"
 			>
-				<IconPanelLeftOutline16 size={16} />
+				<IconPanelLeftOutline16 size={19} />
 			</button>
 			{mobileSidebarOpen && (
 				<button
@@ -2008,6 +2086,8 @@ function Hero({
 	onSelectHeroThinking,
 	gitRefreshKey,
 	onBranchChanged,
+	recentSessions,
+	onOpenSession,
 }: {
 	draftStore: DraftStore;
 	draftKey: string;
@@ -2042,14 +2122,23 @@ function Hero({
 	onSelectHeroThinking: (level: string) => void;
 	gitRefreshKey?: number;
 	onBranchChanged?: () => void;
+	recentSessions?: HeroRecentSession[];
+	onOpenSession?: (path: string) => void;
 }) {
 	const noFolderActive = isNoWorkspaceSentinel(cwd);
+	const workspaceName = cwd && !noFolderActive ? (getWorkspaceName ? getWorkspaceName(cwd) : undefined) : undefined;
 	return (
-		<div data-hero className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 sm:px-6">
-			<div className="mb-5 flex items-center justify-center">
-				<PiMark size={40} />
-			</div>
-			<div data-hero-composer className="mx-auto flex w-full flex-col" style={{ maxWidth: "var(--dsh-hero-composer-max-width)" }}>
+		<HeroStage
+			cwd={cwd}
+			workspaceName={workspaceName}
+			commands={commands}
+			recentSessions={recentSessions}
+			onOpenSession={onOpenSession}
+			onPickSuggestion={(prompt) => {
+				onDraftChange((prev) => ({ ...prev, text: prompt }));
+				requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer"] textarea')?.focus());
+			}}
+			composer={
 				<DraftChatInput
 					{...{ stats: null, onOpenWorkspaceFile }}
 					draftStore={draftStore}
@@ -2097,7 +2186,7 @@ function Hero({
 					gitRefreshKey={gitRefreshKey}
 					onBranchChanged={onBranchChanged}
 				/>
-			</div>
-		</div>
+			}
+		/>
 	);
 }

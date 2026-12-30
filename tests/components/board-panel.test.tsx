@@ -30,6 +30,17 @@ const terminalMock = vi.hoisted(() => ({
 		sequence: 1,
 	})),
 	closeTerminalTab: vi.fn(async () => true),
+	interruptTerminal: vi.fn(async (scopeKey: string, id: string) => ({
+		id,
+		sessionPath: scopeKey,
+		title: "dev",
+		shell: { path: "/bin/sh", name: "sh", args: [] },
+		cwd: "/repo/demo",
+		cols: 80,
+		rows: 24,
+		state: "running" as const,
+		exitCode: null,
+	})),
 }));
 
 vi.mock("@/lib/terminal-client", () => ({
@@ -39,6 +50,7 @@ vi.mock("@/lib/terminal-client", () => ({
 	refreshTerminalState: terminalMock.refreshTerminalState,
 	fetchTerminalSnapshot: terminalMock.fetchTerminalSnapshot,
 	closeTerminalTab: terminalMock.closeTerminalTab,
+	interruptTerminal: terminalMock.interruptTerminal,
 }));
 
 const CWD = "/repo/demo";
@@ -154,6 +166,7 @@ function resetTerminalMock() {
 	}));
 	terminalMock.closeTerminalTab.mockReset();
 	terminalMock.closeTerminalTab.mockResolvedValue(true);
+	terminalMock.interruptTerminal.mockClear();
 }
 
 function baseProps(overrides: Partial<BoardPanelProps> = {}): BoardPanelProps {
@@ -607,15 +620,19 @@ describe("BoardPanel", () => {
 		fireEvent.click(more);
 		expect(drawer.getAttribute("data-open")).toBe("true");
 
-		// 两击确认停止：第一次只进入 armed，第二次才调用 closeTerminalTab
+		// 「停止」发送 Ctrl+C 中断（不关闭终端）；「关闭」两击确认才调用 closeTerminalTab
 		const stop = screen.getByTestId("board-term-stop-t1");
 		expect(stop.textContent).toContain("停止");
 		fireEvent.click(stop);
-		expect(stop.getAttribute("data-stop-state")).toBe("armed");
-		expect(stop.textContent).toContain("确认");
+		await waitFor(() => expect(terminalMock.interruptTerminal).toHaveBeenCalledWith(SCOPE_KEY, "t1"));
 		expect(terminalMock.closeTerminalTab).not.toHaveBeenCalled();
 
-		fireEvent.click(stop);
+		const close = screen.getByTestId("board-term-close-t1");
+		fireEvent.click(close);
+		expect(close.getAttribute("data-close-state") ?? close.getAttribute("data-stop-state")).toBe("armed");
+		expect(terminalMock.closeTerminalTab).not.toHaveBeenCalled();
+
+		fireEvent.click(close);
 		await waitFor(() =>
 			expect(terminalMock.closeTerminalTab).toHaveBeenCalledWith(SCOPE_KEY, "t1", { optimistic: false }),
 		);

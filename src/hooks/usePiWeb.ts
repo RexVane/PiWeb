@@ -1333,6 +1333,12 @@ export function usePiWeb() {
 					if (target) openSessionRef.current?.(target);
 					return;
 				}
+				if (parsed.type === "terminal_activity") {
+					if (typeof window !== "undefined") {
+						window.dispatchEvent(new CustomEvent("piweb:terminal-activity", { detail: parsed }));
+					}
+					return;
+				}
 				if (parsed.type === "snapshot" && parsed.snapshot) {
 					if (typeof parsed.snapshot.cwd === "string" && parsed.snapshot.cwd && modelCwdRef.current !== parsed.snapshot.cwd) {
 						modelCwdRef.current = parsed.snapshot.cwd;
