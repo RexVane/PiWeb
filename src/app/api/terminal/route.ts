@@ -1,4 +1,4 @@
-import { jsonOk, jsonTerminalError, parseJsonBody, requireFiniteNumber, resolveTerminalScope } from "@/lib/terminal-http";
+import { jsonOk, jsonTerminalError, parseJsonBody, requireFiniteNumber, requireStringField, resolveTerminalScope } from "@/lib/terminal-http";
 import { getTerminalManager } from "@/lib/terminal-manager";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
 		});
 		const cols = requireFiniteNumber(body, "cols");
 		const rows = requireFiniteNumber(body, "rows");
+		const title = body.title === undefined ? undefined : requireStringField(body, "title");
 		const id = typeof body.id === "string" && body.id.trim() ? body.id.trim() : undefined;
 		const shellPath = typeof body.shellPath === "string" && body.shellPath.trim() ? body.shellPath.trim() : undefined;
 		const terminal = getTerminalManager().create({
@@ -43,6 +44,8 @@ export async function POST(req: Request) {
 			cols,
 			rows,
 			shellPath,
+			title,
+			launchedBy: { kind: "user" },
 		});
 		return jsonOk({ terminal }, 201);
 	} catch (error) {

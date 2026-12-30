@@ -12,11 +12,15 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import type { SerializeAddon as SerializeAddonType } from "@xterm/addon-serialize";
 import type { Terminal as HeadlessTerminalType } from "@xterm/headless";
 import { registerShutdownHook } from "@/lib/graceful-shutdown";
+import { redactSecrets } from "@/lib/secret-redaction";
+import { checkLocalUrlReachable, decodeTerminalChunk, detectLocalUrls, detectWaitingForInput, isPasswordPrompt, stripAnsi } from "@/lib/terminal-url-detector";
 import type {
 	TerminalBusEvent,
 	TerminalCleanupFailure,
+	TerminalDetectedUrl,
 	TerminalEnvironment,
 	TerminalInfo,
+	TerminalLauncher,
 	TerminalLifecycle,
 	TerminalShell,
 	TerminalSnapshot,
@@ -40,6 +44,9 @@ const EVENT_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_PENDING_CHARS = 512 * 1024;
 const MAX_QUEUED_OUTPUT_BYTES = 2 * 1024 * 1024;
 const CLOSED_ID_CAP = 1000;
+const OUTPUT_TAIL_CHARS = 8192;
+const USER_INPUT_GRACE_MS = 5000;
+const URL_RECHECK_MS = 400;
 
 export class TerminalError extends Error {
 	readonly status: number;
@@ -90,7 +97,19 @@ export interface CreateTerminalInput {
 	cols: number;
 	rows: number;
 	shellPath?: string;
+	title?: string;
+	launchedBy?: TerminalLauncher;
+	initialCommand?: string;
 }
+
+interface TerminalWaitOptions {
+	quietMs?: number;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	lines?: number;
+}
+
+type TerminalWaitReason = "quiet" | "exited" | "waiting_input" | "timeout" | "aborted";
 
 interface ScreenHandle {
 	screen: HeadlessTerminalType;
@@ -104,6 +123,7 @@ export interface TerminalManagerDeps {
 	idleTimeoutMs?: number;
 	reapIntervalMs?: number;
 	now?: () => number;
+	checkLocalUrlReachable?: typeof checkLocalUrlReachable;
 }
 
 interface TerminalRecord {
@@ -119,6 +139,15 @@ interface TerminalRecord {
 	readonly disposers: PtyDisposable[];
 	exitDisposer?: PtyDisposable;
 	title: string;
+	readonly launchedBy: TerminalLauncher;
+	urls: TerminalDetectedUrl[];
+	lastCommand?: string;
+	waitingForInput: boolean;
+	plainTail: string;
+	ansiCarry: string;
+	pruneTimer?: ReturnType<typeof setTimeout>;
+	lastUserInputAt?: number;
+	lastIoAt: number;
 	cols: number;
 	rows: number;
 	state: TerminalLifecycle;
@@ -300,7 +329,13 @@ export class TerminalManager {
 				serialize: handle.serialize,
 				attachments: new Map(),
 				disposers,
-				title: shell.name,
+				title: input.title?.trim().slice(0, TITLE_LIMIT) || shell.name,
+				launchedBy: input.launchedBy ?? { kind: "user" },
+				urls: [],
+				waitingForInput: false,
+				plainTail: "",
+				ansiCarry: "",
+				lastIoAt: now,
 				cols,
 				rows,
 				state: "running",
@@ -324,6 +359,7 @@ export class TerminalManager {
 				proc.onData((data) => {
 					if (record.closed) return;
 					this.touch(record);
+					record.lastIoAt = record.lastActivity;
 					record.pending += data;
 					if (record.pending.length > MAX_PENDING_CHARS) {
 						record.pending = record.pending.slice(-MAX_PENDING_CHARS);
@@ -354,6 +390,11 @@ export class TerminalManager {
 				}
 				record.state = "exited";
 				record.exitCode = exitCode;
+				record.waitingForInput = false;
+				record.plainTail = "";
+				record.ansiCarry = "";
+				record.urls = [];
+				clearTimeout(record.pruneTimer);
 				record.controllerId = undefined;
 				record.attachments.clear();
 				void (async () => {
@@ -363,6 +404,16 @@ export class TerminalManager {
 				})();
 			});
 
+			if (input.initialCommand?.trim()) {
+				try {
+					this.writeInput(record, withTerminalEnter(input.initialCommand), "command");
+				} catch (error) {
+					// Startup cleanup can trigger a late PTY exit for a tab that never opened.
+					record.closed = true;
+					if (record.flush !== null) clearTimeout(record.flush);
+					throw error;
+				}
+			}
 			this.terminals.set(id, record);
 			registered = true;
 			this.publishState(record);
@@ -426,12 +477,97 @@ export class TerminalManager {
 		return { info: infoOf(record), screen: record.serialize.serialize(), sequence: record.sequence };
 	}
 
+	async readPlainOutput(id: string, maxLines = 200): Promise<{ info: TerminalInfo; output: string }> {
+		const { info, screen } = await this.snapshot(id);
+		return { info, output: plainOutput(screen, maxLines) };
+	}
+
+	async waitForTerminal(id: string, options: TerminalWaitOptions = {}): Promise<{ reason: TerminalWaitReason; info: TerminalInfo; output: string }> {
+		const record = this.require(id);
+		const { quietMs = 3000, timeoutMs = 20_000, signal, lines = 200 } = options;
+		void this.flushPending(record);
+		const reason = await new Promise<TerminalWaitReason>((resolve) => {
+			let quietTimer: ReturnType<typeof setTimeout>;
+			let flushing = false;
+			let settled = false;
+			const { unsubscribe } = this.subscribe((_seq, event) => {
+				if (event.terminalId === id && event.type !== "terminal_output") check();
+			}, undefined, record.sessionPath);
+			const finish = (result: TerminalWaitReason) => {
+				settled = true;
+				clearTimeout(timeout);
+				clearTimeout(quietTimer);
+				unsubscribe();
+				signal?.removeEventListener("abort", check);
+				resolve(result);
+			};
+			const timeout = setTimeout(() => finish("timeout"), timeoutMs);
+			const check = () => {
+				if (settled) return;
+				if (signal?.aborted) return finish("aborted");
+				if (record.closed) return finish("exited");
+				if (flushing) return;
+				clearTimeout(quietTimer);
+				// Heartbeats and resizes do not count as output.
+				const remaining = record.lastIoAt + quietMs - this.now();
+				if (!record.exited && !record.waitingForInput && remaining > 0) {
+					quietTimer = setTimeout(check, remaining);
+					return;
+				}
+				// Keep the deadline and abort listener active while the mirror drains.
+				flushing = true;
+				void this.flushPending(record).then(() => {
+					flushing = false;
+					if (settled) return;
+					if (record.closed || record.exited) return finish("exited");
+					if (record.waitingForInput) return finish("waiting_input");
+					if (record.lastIoAt + quietMs <= this.now()) return finish("quiet");
+					check();
+				});
+			};
+			signal?.addEventListener("abort", check, { once: true });
+			check();
+		});
+		if (record.closed) return { reason: "exited", info: { ...infoOf(record), state: "exited" }, output: "" };
+		return { reason, info: infoOf(record), output: plainOutput(record.serialize.serialize(), lines) };
+	}
+
 	write(id: string, attachmentId: string, data: string): void {
 		const record = this.require(id);
 		if (record.state !== "running") return;
 		if (record.controllerId !== attachmentId) {
 			throw new TerminalError(409, "终端正由另一个标签或窗口控制，请先接管输入", "CONFLICT");
 		}
+		this.writeInput(record, data, "user");
+	}
+
+	writeFromAgent(id: string, data: string, options?: { command?: boolean }): { ok: true } | { ok: false; reason: "user_active" | "not_running" } {
+		const record = this.terminals.get(id);
+		if (!record || record.state !== "running") return { ok: false, reason: "not_running" };
+		if (record.controllerId && record.lastUserInputAt !== undefined && this.now() - record.lastUserInputAt < USER_INPUT_GRACE_MS) {
+			return { ok: false, reason: "user_active" };
+		}
+		if (options?.command) this.writeInput(record, withTerminalEnter(data), "command");
+		else this.writeInput(record, data, "agent");
+		return { ok: true };
+	}
+
+	interrupt(id: string): TerminalInfo {
+		const record = this.require(id);
+		if (record.state !== "running") return infoOf(record);
+		void this.flushPending(record);
+		record.proc.write("\x03");
+		this.touch(record);
+		record.lastIoAt = record.lastActivity;
+		record.waitingForInput = false;
+		record.plainTail = "";
+		record.ansiCarry = "";
+		this.scheduleUrlCheck(record);
+		this.publishState(record);
+		return infoOf(record);
+	}
+
+	private writeInput(record: TerminalRecord, data: string, source: "user" | "agent" | "command"): void {
 		const bytes = Buffer.byteLength(data, "utf8");
 		if (bytes > MAX_INPUT_BYTES) {
 			throw new TerminalError(413, `单次输入超过上限（${String(MAX_INPUT_BYTES)} 字节）`, "PAYLOAD_TOO_LARGE");
@@ -444,9 +580,25 @@ export class TerminalManager {
 		if (record.inputWindowBytes + bytes > MAX_INPUT_BYTES_PER_SECOND) {
 			throw new TerminalError(429, "终端输入过快，请稍后重试", "RATE_LIMITED");
 		}
-		record.inputWindowBytes += bytes;
-		this.touch(record);
+		const submitted = /[\r\n\x03]/.test(data);
+		if (submitted || source !== "user") void this.flushPending(record);
+		if (source !== "user" && record.waitingForInput && isPasswordPrompt(record.plainTail)) {
+			throw new TerminalError(409, "请由用户在终端中直接输入凭据。", "CONFLICT");
+		}
 		record.proc.write(data);
+		record.inputWindowBytes += bytes;
+		record.lastActivity = now;
+		record.lastIoAt = now;
+		if (source === "user" && data) record.lastUserInputAt = now;
+		if (source === "command") record.lastCommand = commandSummary(data);
+		const clearPrompt = submitted && record.waitingForInput;
+		if (submitted) {
+			record.plainTail = "";
+			record.ansiCarry = "";
+			record.waitingForInput = false;
+		}
+		if (data === "\x03") this.scheduleUrlCheck(record);
+		if (source === "command" || clearPrompt) this.publishState(record);
 	}
 
 	resize(id: string, attachmentId: string, cols: number, rows: number): void {
@@ -510,8 +662,11 @@ export class TerminalManager {
 		this.closedIds.add(id);
 		record.closed = true;
 		record.pending = "";
+		record.urls = [];
+		record.waitingForInput = false;
 		record.controllerId = undefined;
 		record.attachments.clear();
+		clearTimeout(record.pruneTimer);
 		if (record.flush !== null) {
 			clearTimeout(record.flush);
 			record.flush = null;
@@ -638,11 +793,47 @@ export class TerminalManager {
 				data,
 			});
 		}).finally(() => { record.queuedOutputBytes = Math.max(0, record.queuedOutputBytes - bytes); });
+		// Observe the frame synchronously so a following input or Ctrl+C cannot
+		// race the headless mirror's asynchronous write callback.
+		if (record.state === "running" && !record.closed) this.detectOutput(record, data);
 		return record.outputChain;
 	}
 
+	private detectOutput(record: TerminalRecord, data: string): void {
+		const { plain, carry } = decodeTerminalChunk(record.ansiCarry + data);
+		record.ansiCarry = carry;
+		if (!plain) return;
+		record.plainTail = (record.plainTail + plain).slice(-OUTPUT_TAIL_CHARS);
+		const boundary = Math.max(0, record.plainTail.length - plain.length);
+		const urls = detectLocalUrls(record.plainTail, this.now(), record.urls, boundary);
+		const waiting = detectWaitingForInput(record.plainTail);
+		if (waiting === record.waitingForInput && urls.length === record.urls.length && urls.every((url, i) => url === record.urls[i])) return;
+		record.urls = urls;
+		record.waitingForInput = waiting;
+		this.publishState(record);
+	}
+
+	private scheduleUrlCheck(record: TerminalRecord): void {
+		clearTimeout(record.pruneTimer);
+		if (!record.urls.length) return;
+		const candidates = record.urls;
+		const check = this.deps.checkLocalUrlReachable ?? checkLocalUrlReachable;
+		record.pruneTimer = setTimeout(async () => {
+			const reachable = await Promise.all(candidates.map(({ url }) => check(url).catch(() => false)));
+			if (record.closed || record.exited) return;
+			// Match by identity so a restarted server at the same URL survives an old check.
+			const dead = candidates.filter((_, i) => !reachable[i]);
+			const urls = record.urls.filter((item) => !dead.includes(item));
+			if (urls.length !== record.urls.length) {
+				record.urls = urls;
+				this.publishState(record);
+			}
+		}, URL_RECHECK_MS);
+		record.pruneTimer.unref?.();
+	}
+
 	private publishState(record: TerminalRecord): void {
-		if (record.closed) return;
+		if (record.closed || this.terminals.get(record.id) !== record) return;
 		this.emit({
 			type: "terminal_state",
 			terminalId: record.id,
@@ -826,6 +1017,10 @@ function infoOf(record: TerminalRecord): TerminalInfo {
 		state: record.state,
 		exitCode: record.exitCode,
 		startedAt: record.startedAt,
+		launchedBy: record.launchedBy,
+		urls: record.urls,
+		lastCommand: record.lastCommand,
+		waitingForInput: record.waitingForInput,
 	};
 	if (Number.isFinite(record.proc.pid) && record.proc.pid > 0) info.pid = record.proc.pid;
 	const processName = readForegroundProcess(record);
@@ -834,6 +1029,20 @@ function infoOf(record: TerminalRecord): TerminalInfo {
 	if (record.controllerId !== undefined) info.controllerId = record.controllerId;
 	if (record.windowsPty !== undefined) info.windowsPty = record.windowsPty;
 	return info;
+}
+
+export function withTerminalEnter(data: string): string {
+	return /[\r\n]$/.test(data) ? data : data + "\r";
+}
+
+function commandSummary(command: string): string {
+	const clean = redactSecrets(stripAnsi(command).trim().replace(/\s+/g, " "));
+	return clean.length <= TITLE_LIMIT ? clean : clean.slice(0, TITLE_LIMIT - 1).replace(/[\ud800-\udbff]$/, "").trimEnd() + "…";
+}
+
+function plainOutput(screen: string, lines: number): string {
+	const count = Number.isFinite(lines) ? Math.max(1, Math.floor(lines)) : 200;
+	return stripAnsi(screen).replace(/\r\n?/g, "\n").trimEnd().split("\n").slice(-count).join("\n");
 }
 
 function mintId(): string {
