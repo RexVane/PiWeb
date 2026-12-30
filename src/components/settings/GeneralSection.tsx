@@ -1,6 +1,5 @@
 "use client";
 
-import { safeLocalStorage } from "@/lib/browser-storage";
 import { clientFetch as fetch } from "@/lib/client-fetch";
 
 
@@ -14,7 +13,8 @@ import { useI18n } from "@/i18n";
 import { LANGUAGES, type Lang } from "@/lib/lang";
 import { DEFAULT_PEBREL_THEME, DEFAULT_THEME_MODE, loadPebrelTheme, loadThemeMode, selectPebrelTheme, selectThemeMode, type PebrelTheme, type ThemeMode } from "@/lib/theme";
 import type { PiSettings } from "@/lib/pi-settings";
-import { FontSizeStepper, Row, SelectOption } from "./SharedControls";
+import { Row, SelectOption } from "./SharedControls";
+import { TypographyTable } from "./TypographyTable";
 import { useComposerT } from "@/i18n-composer-kettu";
 
 // ---------- General ----------
@@ -30,8 +30,6 @@ export function GeneralSection({
 	const { t: kettuT } = useComposerT();
 	const [theme, setTheme] = useState<PebrelTheme>(DEFAULT_PEBREL_THEME);
 	const [themeMode, setThemeMode] = useState<ThemeMode>(DEFAULT_THEME_MODE);
-	const [fontSize, setFontSize] = useState(14);
-	const [chatFontSize, setChatFontSize] = useState(14);
 	const [enterBehavior, setEnterBehavior] = useState<EnterBehavior>("steer");
 	const [notifySupport, setNotifySupport] = useState<AttentionNotifySupport>("ok");
 	// 开关是用户的选择；这个地址发不了通知时显示为关
@@ -96,10 +94,6 @@ export function GeneralSection({
 			setThemeMode(loadThemeMode());
 		};
 		syncThemeState();
-		const fs = parseInt(safeLocalStorage.getItem("piweb.fontSize") ?? "14", 10);
-		if (!Number.isNaN(fs)) setFontSize(fs);
-		const chatFs = parseInt(safeLocalStorage.getItem("piweb.chatFontSize") ?? "14", 10);
-		if (!Number.isNaN(chatFs)) setChatFontSize(chatFs);
 		setEnterBehavior(getEnterBehavior());
 		setNotifySupport(attentionNotifySupport());
 		void loadRemoteSettings();
@@ -122,23 +116,6 @@ export function GeneralSection({
 	const pickThemeMode = (m: ThemeMode) => {
 		const nextMode = selectThemeMode(theme, m);
 		setThemeMode(nextMode);
-	};
-
-	/** 界面字号：body/导航/标签等（与 theme.ts applyFontSize 同一套变量，改完即生效并持久化） */
-	const pickFont = (n: number) => {
-		const v = Math.max(12, Math.min(18, n));
-		setFontSize(v);
-		safeLocalStorage.setItem("piweb.fontSize", String(v));
-		document.documentElement.style.setProperty("--dsh-content-font-size", `${v}px`);
-		document.documentElement.style.setProperty("--dsh-content-font-delta", `${v - 14}px`);
-	};
-
-	/** 对话字号：消息正文/用户气泡/输入框 */
-	const pickChatFont = (n: number) => {
-		const v = Math.max(12, Math.min(20, n));
-		setChatFontSize(v);
-		safeLocalStorage.setItem("piweb.chatFontSize", String(v));
-		document.documentElement.style.setProperty("--piweb-chat-font-size", `${v}px`);
 	};
 
 	const pickEnter = (v: EnterBehavior) => {
@@ -294,29 +271,7 @@ export function GeneralSection({
 			</Row>
 			<div role="group" aria-label={t.fontGroup} className="hairline-b flex min-w-0 flex-col gap-3 pb-5">
 				<div style={{ fontSize: "var(--dsh-content-font-size)", fontWeight: 400 }}>{t.fontGroup}</div>
-				<div
-					className="flex min-w-0 flex-col gap-1 rounded-2xl px-4 py-1.5"
-					style={{ background: "var(--dsw-bg-elevated)" }}
-				>
-					<div className="flex min-w-0 items-center justify-between gap-6 py-3">
-						<div className="min-w-0">
-							<div style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: 400 }}>{t.fontUiSize}</div>
-							<p className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)", lineHeight: 1.5 }}>
-								{t.fontUiSizeDesc}
-							</p>
-						</div>
-						<FontSizeStepper value={fontSize} onChange={pickFont} max={18} />
-					</div>
-					<div className="flex min-w-0 items-center justify-between gap-6 py-3">
-						<div className="min-w-0">
-							<div style={{ fontSize: "var(--dsh-ui-font-sm)", fontWeight: 400 }}>{t.fontChatSize}</div>
-							<p className="mt-0.5" style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)", lineHeight: 1.5 }}>
-								{t.fontChatSizeDesc}
-							</p>
-						</div>
-						<FontSizeStepper value={chatFontSize} onChange={pickChatFont} max={20} />
-					</div>
-				</div>
+				<TypographyTable />
 			</div>
 			<div role="group" aria-label={t.enterBehavior} className="hairline-b flex min-w-0 flex-col gap-4 pb-5">
 				<div className="flex items-center justify-between gap-6">

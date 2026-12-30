@@ -97,11 +97,22 @@
 	--pw-shadow-floating: inset 0 1px 0 var(--pw-specular-rim), 0 12px 32px rgba(0, 0, 0, 0.12);
 	--pw-shadow-modal: inset 0 1px 0 var(--pw-specular-rim), 0 24px 64px rgba(0, 0, 0, 0.18);
 
-	/* 字体 */
-	--dsh-content-font-size: 14px;
-	--dsh-content-font-delta: 0px;
+	/* 字体：4 级独立配置（界面 / 回复 / 代码 / 终端） */
+	--piweb-font-ui-default: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+		sans-serif;
+	--piweb-font-mono-default: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	--piweb-font-ui: var(--piweb-font-ui-default);
+	--piweb-font-prose: var(--piweb-font-ui);
+	--piweb-font-code: var(--piweb-font-mono-default);
+	--piweb-font-terminal: var(--piweb-font-code);
+	--piweb-code-font-size: 12px;
+	--piweb-terminal-font-size: 13px;
+	--piweb-code-ligatures: none;
+
+	--dsh-content-font-size: 13px;
+	--dsh-content-font-delta: -1px;
 	--dsh-content-font-size-secondary: calc(13px + var(--dsh-content-font-delta));
-	/* 界面分级字号：随通用设置「界面字体」联动缩放（基准 14px 时与原值一致） */
+	/* 界面分级字号：随通用设置「界面字体」联动缩放（基准 14px，默认 13px 时 delta = -1px） */
 	--dsh-ui-font-xl: calc(20px + var(--dsh-content-font-delta));
 	--dsh-ui-font-lg: calc(15px + var(--dsh-content-font-delta));
 	--dsh-ui-font-md: var(--dsh-content-font-size);
@@ -110,19 +121,17 @@
 	--dsh-ui-font-125: calc(12.5px + var(--dsh-content-font-delta));
 	--dsh-ui-font-xs: calc(12px + var(--dsh-content-font-delta));
 	--dsh-ui-font-2xs: max(9px, calc(11px + var(--dsh-content-font-delta)));
-	/* 对话字号（设置里独立调节；theme.ts 启动时按 localStorage 覆盖） */
-	--piweb-chat-font-size: var(--dsh-content-font-size);
+	/* 对话字号（默认 15px；theme.ts 启动时按 localStorage 覆盖） */
+	--piweb-chat-font-size: 15px;
 	--piweb-chat-line-height: 1.55;
-	/* 对话过程行分级字号：跟随对话字号缩放（基准 14px 时 ≈ 13.5 / 13 / 12.5 / 12 / 11.5） */
+	/* 对话过程行分级字号：跟随对话字号缩放 */
 	--piweb-chat-font-l: calc(var(--piweb-chat-font-size) * 0.96);
 	--piweb-chat-font-m: calc(var(--piweb-chat-font-size) * 0.93);
 	--piweb-chat-font-s: calc(var(--piweb-chat-font-size) * 0.89);
 	--piweb-chat-font-t: calc(var(--piweb-chat-font-size) * 0.86);
 	--piweb-chat-font-xs: calc(var(--piweb-chat-font-size) * 0.82);
-	/* 界面字体固定系统无衬线，代码字体固定系统等宽；字体族不再提供设置项 */
-	--font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
-		sans-serif;
-	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	--font-ui: var(--piweb-font-ui);
+	--font-mono: var(--piweb-font-code);
 
 	/* 内容宽轴：兼顾舒适阅读列宽与表格/代码展示空间 */
 	--dsh-chat-content-width: min(max(480px, 100% - 64px), clamp(580px, 66%, 760px));
@@ -228,9 +237,9 @@ body[data-ds-dark-theme] {
 	body {
 		background: var(--pw-page-bg, var(--dsw-bg-base));
 		color: var(--dsw-label-primary);
-		font-family: var(--font-ui);
+		font-family: var(--piweb-font-ui, var(--font-ui));
 		font-size: var(--dsh-content-font-size);
-		line-height: calc(24px + var(--dsh-content-font-delta));
+		line-height: max(20px, calc(24px + var(--dsh-content-font-delta)));
 		-webkit-font-smoothing: antialiased;
 		overflow: hidden;
 	}
@@ -1466,11 +1475,12 @@ html[data-pw-background] *::after {
 	border: 1px solid var(--pw-surface-border);
 }
 
-/* markdown 内容（字号独立可调：对话字体设置驱动，缺省跟界面字体） */
+/* markdown 内容（字号与字体由「回复」行独立驱动） */
 .md {
 	min-width: 0;
 	overflow-wrap: break-word;
 	color: var(--dsw-label-primary);
+	font-family: var(--piweb-font-prose);
 	font-size: var(--piweb-chat-font-size);
 	line-height: 1.75;
 	letter-spacing: 0.008em;
@@ -1670,7 +1680,8 @@ body[data-ds-dark-theme] {
 	margin-bottom: 0;
 }
 .md :not(pre) > code {
-	font-family: var(--font-mono);
+	font-family: var(--piweb-font-code, var(--font-mono));
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 	font-size: 0.86em;
 	font-weight: 500;
 	background: var(--dsw-selector);
@@ -1694,7 +1705,9 @@ body[data-ds-dark-theme] {
 	border: 0;
 	margin: 0;
 	padding: 0;
-	font-size: 13px;
+	font-family: var(--piweb-font-code, var(--font-mono));
+	font-size: var(--piweb-code-font-size, 12px);
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 	line-height: 1.6;
 }
 /* KaTeX 数学公式：恢复 TeX 字距、避免分数线发虚，块级超宽横向滚动 */
@@ -2162,6 +2175,7 @@ body[data-ds-dark-theme] {
 	padding: 8px 16px;
 	display: inline-block;
 	max-width: 85%;
+	font-family: var(--piweb-font-prose);
 	font-size: var(--piweb-chat-font-size);
 	line-height: 1.55;
 	transition: border-color 0.22s var(--isx-ease), box-shadow 0.22s var(--isx-ease);
@@ -2949,6 +2963,7 @@ button.pw-line:hover .pw-chev {
 	border: 1px solid var(--pw-surface-border);
 	padding: 8px 10px;
 	background: var(--dsw-bg-elevated);
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 }
 .pw-output {
 	margin: 3px 0 8px 0;
@@ -2959,8 +2974,9 @@ button.pw-line:hover .pw-chev {
 	border-radius: 0;
 	padding: 3px 0 3px 11px;
 	background: transparent;
-	font-family: var(--font-mono);
-	font-size: var(--piweb-chat-font-t);
+	font-family: var(--piweb-font-code, var(--font-mono));
+	font-size: var(--piweb-code-font-size, var(--piweb-chat-font-t));
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 	line-height: 1.55;
 	color: var(--dsw-label-secondary);
 	white-space: pre-wrap;
@@ -2999,6 +3015,7 @@ button.pw-more:hover {
 /* 模型在工具之间的说明与正文同宽。 */
 .pw-narr {
 	margin: 4px 0;
+	font-family: var(--piweb-font-prose);
 	font-size: var(--piweb-chat-font-l);
 	line-height: 1.65;
 	color: var(--dsw-label-primary);
@@ -4211,7 +4228,9 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 	overflow-x: auto;
 }
 .pw-viewer .md pre code {
-	font-size: var(--pw-viewer-md-code-size, 13px);
+	font-family: var(--piweb-font-code, var(--font-mono));
+	font-size: var(--pw-viewer-md-code-size, var(--piweb-code-font-size, 12px));
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 }
 
 /* 快速打开 */
@@ -4253,8 +4272,9 @@ body[data-pebrel-theme="frost-sky"] .isx-menu-item[data-danger="true"]:hover:not
 
 /* 整文件行内 diff */
 .pw-fdiff {
-	font-family: var(--font-mono);
-	font-size: 12px;
+	font-family: var(--piweb-font-code, var(--font-mono));
+	font-size: var(--piweb-code-font-size, 12px);
+	font-variant-ligatures: var(--piweb-code-ligatures, none);
 	line-height: 20px;
 }
 .pw-fdiff-row {

@@ -14,6 +14,12 @@ import {
 	THEME_COLOR_FALLBACKS,
 	type BootThemeId,
 } from './ink-fox-css';
+import {
+	TYPOGRAPHY_BOUNDS,
+	TYPOGRAPHY_CHANGED_EVENT,
+	TYPOGRAPHY_DEFAULTS,
+	type TypographyPrefs,
+} from './typography-contract';
 
 export type PebrelTheme = BootThemeId;
 
@@ -160,29 +166,175 @@ function applyLightDark(mode: ThemeMode): void {
 	root.style.colorScheme = isDark ? 'dark' : 'light';
 }
 
-function applyFontSize(): void {
-	try {
-		// 界面字号：驱动 body/导航/标签等（--dsh-content-font-size + delta）
-		const fs = localStorage.getItem('piweb.fontSize');
-		if (fs) {
-			const n = Math.max(12, Math.min(18, parseInt(fs, 10) || 14));
-			document.documentElement.style.setProperty('--dsh-content-font-size', `${n}px`);
-			document.documentElement.style.setProperty('--dsh-content-font-delta', `${n - 14}px`);
+const TYPOGRAPHY_KEY = 'piweb.typography';
+const LEGACY_UI_SIZE_KEY = 'piweb.fontSize';
+const LEGACY_PROSE_SIZE_KEY = 'piweb.chatFontSize';
+
+const DEFAULT_UI_LATIN = 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial';
+const DEFAULT_UI_CJK = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei"';
+const DEFAULT_UI_STACK = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+const DEFAULT_MONO_LATIN = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono"';
+const DEFAULT_MONO_STACK = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+const CSS_GENERIC_FAMILIES = new Set([
+	'serif',
+	'sans-serif',
+	'monospace',
+	'cursive',
+	'fantasy',
+	'system-ui',
+	'ui-sans-serif',
+	'ui-serif',
+	'ui-monospace',
+	'ui-rounded',
+]);
+
+function clampTypographySize(value: unknown, bounds: { min: number; max: number }, fallback: number): number {
+	const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+	if (!Number.isFinite(num)) return fallback;
+	return Math.max(bounds.min, Math.min(bounds.max, Math.round(num)));
+}
+
+function sanitizeFontChoice(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const cleaned = value.replace(/["';{}\r\n\\]/g, '').trim();
+	return cleaned.length > 0 ? cleaned : null;
+}
+
+function formatFontFamily(name: string): string {
+	return CSS_GENERIC_FAMILIES.has(name.toLowerCase()) ? name : `"${name}"`;
+}
+
+function buildSansStack(font: string | null, cjk: string | null): string {
+	if (!font && !cjk) return DEFAULT_UI_STACK;
+	if (font && !cjk) return `${formatFontFamily(font)}, ${DEFAULT_UI_STACK}`;
+	if (!font && cjk) return `${DEFAULT_UI_LATIN}, ${formatFontFamily(cjk)}, ${DEFAULT_UI_CJK}, system-ui, sans-serif`;
+	return `${formatFontFamily(font!)}, ${formatFontFamily(cjk!)}, ${DEFAULT_UI_LATIN}, ${DEFAULT_UI_CJK}, system-ui, sans-serif`;
+}
+
+function buildMonoStack(font: string | null, cjk: string | null): string {
+	if (!font && !cjk) return DEFAULT_MONO_STACK;
+	if (font && !cjk) return `${formatFontFamily(font)}, ${DEFAULT_MONO_STACK}`;
+	if (!font && cjk) return `${DEFAULT_MONO_LATIN}, ${formatFontFamily(cjk)}, monospace`;
+	return `${formatFontFamily(font!)}, ${formatFontFamily(cjk!)}, ${DEFAULT_MONO_STACK}`;
+}
+
+function defaultTypographyBase(): TypographyPrefs {
+	let uiSize: number = TYPOGRAPHY_DEFAULTS.uiSize;
+	let proseSize: number = TYPOGRAPHY_DEFAULTS.proseSize;
+	if (typeof window !== 'undefined') {
+		try {
+			uiSize = clampTypographySize(localStorage.getItem(LEGACY_UI_SIZE_KEY), TYPOGRAPHY_BOUNDS.uiSize, TYPOGRAPHY_DEFAULTS.uiSize);
+			proseSize = clampTypographySize(localStorage.getItem(LEGACY_PROSE_SIZE_KEY), TYPOGRAPHY_BOUNDS.proseSize, TYPOGRAPHY_DEFAULTS.proseSize);
+		} catch {
+			/* ignore */
 		}
-		// 对话字号：只作用于消息正文/用户气泡/输入框（.md 等），缺省回落界面字号
-		const chatFs = localStorage.getItem('piweb.chatFontSize');
-		if (chatFs) {
-			const n = Math.max(12, Math.min(20, parseInt(chatFs, 10) || 14));
-			document.documentElement.style.setProperty('--piweb-chat-font-size', `${n}px`);
-		}
-	} catch {
-		/* ignore */
 	}
+	return {
+		uiFont: null,
+		uiCjkFont: null,
+		uiSize,
+		proseFont: null,
+		proseCjkFont: null,
+		proseSize,
+		codeFont: null,
+		codeCjkFont: null,
+		codeSize: TYPOGRAPHY_DEFAULTS.codeSize,
+		terminalFont: null,
+		terminalSize: TYPOGRAPHY_DEFAULTS.terminalSize,
+		codeLigatures: false,
+	};
+}
+
+function mergeTypographyPrefs(raw: Partial<TypographyPrefs>, base: TypographyPrefs): TypographyPrefs {
+	return {
+		uiFont: 'uiFont' in raw ? sanitizeFontChoice(raw.uiFont) : base.uiFont,
+		uiCjkFont: 'uiCjkFont' in raw ? sanitizeFontChoice(raw.uiCjkFont) : base.uiCjkFont,
+		uiSize: 'uiSize' in raw ? clampTypographySize(raw.uiSize, TYPOGRAPHY_BOUNDS.uiSize, base.uiSize) : base.uiSize,
+		proseFont: 'proseFont' in raw ? sanitizeFontChoice(raw.proseFont) : base.proseFont,
+		proseCjkFont: 'proseCjkFont' in raw ? sanitizeFontChoice(raw.proseCjkFont) : base.proseCjkFont,
+		proseSize: 'proseSize' in raw ? clampTypographySize(raw.proseSize, TYPOGRAPHY_BOUNDS.proseSize, base.proseSize) : base.proseSize,
+		codeFont: 'codeFont' in raw ? sanitizeFontChoice(raw.codeFont) : base.codeFont,
+		codeCjkFont: 'codeCjkFont' in raw ? sanitizeFontChoice(raw.codeCjkFont) : base.codeCjkFont,
+		codeSize: 'codeSize' in raw ? clampTypographySize(raw.codeSize, TYPOGRAPHY_BOUNDS.codeSize, base.codeSize) : base.codeSize,
+		terminalFont: 'terminalFont' in raw ? sanitizeFontChoice(raw.terminalFont) : base.terminalFont,
+		terminalSize: 'terminalSize' in raw ? clampTypographySize(raw.terminalSize, TYPOGRAPHY_BOUNDS.terminalSize, base.terminalSize) : base.terminalSize,
+		codeLigatures: typeof raw.codeLigatures === 'boolean' ? raw.codeLigatures : base.codeLigatures,
+	};
 }
 
 /**
- * 字体族已不可配：界面固定系统无衬线，代码固定系统等宽（见 globals.css 的 --font-ui / --font-mono）。
- * 启动时清掉历史偏好与可能残留的内联覆盖——否则旧值与默认值不一致却已无入口可改。
+ * 读取 4 级排版偏好；对未迁移的旧版仅存 piweb.fontSize / piweb.chatFontSize 的用户做平滑兼容，
+ * 全新用户默认采用 UI 13px / Prose 15px / Code 12px / Terminal 13px。
+ */
+export function loadTypographyPrefs(): TypographyPrefs {
+	const base = defaultTypographyBase();
+	if (typeof window === 'undefined') return base;
+	try {
+		const raw = localStorage.getItem(TYPOGRAPHY_KEY);
+		if (!raw) return base;
+		const parsed: unknown = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return base;
+		return mergeTypographyPrefs(parsed as Partial<TypographyPrefs>, base);
+	} catch {
+		return base;
+	}
+}
+
+/** 将 4 级排版偏好应用到 document.documentElement，并在交互变更时广播 piweb:typography-changed。 */
+export function applyTypography(prefs?: Partial<TypographyPrefs>, options?: { notify?: boolean }): TypographyPrefs {
+	const resolved = prefs ? mergeTypographyPrefs(prefs, loadTypographyPrefs()) : loadTypographyPrefs();
+	if (typeof document !== 'undefined') {
+		const root = document.documentElement;
+		const codeStack = buildMonoStack(resolved.codeFont, resolved.codeCjkFont);
+		const terminalStack = resolved.terminalFont ? buildMonoStack(resolved.terminalFont, resolved.codeCjkFont) : codeStack;
+		root.style.setProperty('--dsh-content-font-size', `${resolved.uiSize}px`);
+		root.style.setProperty('--dsh-content-font-delta', `${resolved.uiSize - 14}px`);
+		root.style.setProperty('--piweb-chat-font-size', `${resolved.proseSize}px`);
+		root.style.setProperty('--piweb-code-font-size', `${resolved.codeSize}px`);
+		root.style.setProperty('--piweb-terminal-font-size', `${resolved.terminalSize}px`);
+		root.style.setProperty('--piweb-font-ui', buildSansStack(resolved.uiFont, resolved.uiCjkFont));
+		root.style.setProperty('--piweb-font-prose', buildSansStack(resolved.proseFont, resolved.proseCjkFont));
+		root.style.setProperty('--piweb-font-code', codeStack);
+		root.style.setProperty('--piweb-font-terminal', terminalStack);
+		root.style.setProperty('--piweb-code-ligatures', resolved.codeLigatures ? 'normal' : 'none');
+	}
+	if (typeof window !== 'undefined' && options?.notify !== false) {
+		window.dispatchEvent(new Event(TYPOGRAPHY_CHANGED_EVENT));
+	}
+	return resolved;
+}
+
+/** 增量持久化 4 级排版偏好并立即生效（同步触发 piweb:typography-changed 事件）。 */
+export function saveTypographyPrefs(patch: Partial<TypographyPrefs>): TypographyPrefs {
+	const next = mergeTypographyPrefs(patch, loadTypographyPrefs());
+	if (typeof window !== 'undefined') {
+		try {
+			localStorage.setItem(TYPOGRAPHY_KEY, JSON.stringify(next));
+			localStorage.setItem(LEGACY_UI_SIZE_KEY, String(next.uiSize));
+			localStorage.setItem(LEGACY_PROSE_SIZE_KEY, String(next.proseSize));
+		} catch {
+			/* ignore */
+		}
+	}
+	return applyTypography(next);
+}
+
+/** 生成首屏排版引导脚本，避免首屏字体与字号闪烁。 */
+export function buildTypographyBootScript(): string {
+	const defaults = JSON.stringify(TYPOGRAPHY_DEFAULTS);
+	const bounds = JSON.stringify(TYPOGRAPHY_BOUNDS);
+	const uiLat = JSON.stringify(DEFAULT_UI_LATIN);
+	const uiCjk = JSON.stringify(DEFAULT_UI_CJK);
+	const uiDef = JSON.stringify(DEFAULT_UI_STACK);
+	const monoLat = JSON.stringify(DEFAULT_MONO_LATIN);
+	const monoDef = JSON.stringify(DEFAULT_MONO_STACK);
+	const generics = JSON.stringify([...CSS_GENERIC_FAMILIES]);
+	return `(function(){try{var r=document.documentElement.style;var D=${defaults};var B=${bounds};var G=${generics};var cl=function(v,b,fb){var n=typeof v==="number"?v:typeof v==="string"&&v.trim()!==""?Number(v):NaN;return isFinite(n)?Math.max(b.min,Math.min(b.max,Math.round(n))):fb;};var sf=function(v){if(typeof v!=="string")return null;var c=v.replace(/["';{}\\r\\n\\\\]/g,"").trim();return c||null;};var ff=function(n){return G.indexOf(n.toLowerCase())>=0?n:'"'+n+'"';};var ss=function(f,c){if(!f&&!c)return ${uiDef};if(f&&!c)return ff(f)+", "+${uiDef};if(!f&&c)return ${uiLat}+", "+ff(c)+", "+${uiCjk}+", system-ui, sans-serif";return ff(f)+", "+ff(c)+", "+${uiLat}+", "+${uiCjk}+", system-ui, sans-serif";};var ms=function(f,c){if(!f&&!c)return ${monoDef};if(f&&!c)return ff(f)+", "+${monoDef};if(!f&&c)return ${monoLat}+", "+ff(c)+", monospace";return ff(f)+", "+ff(c)+", "+${monoDef};};var p={uiFont:null,uiCjkFont:null,uiSize:cl(localStorage.getItem(${JSON.stringify(LEGACY_UI_SIZE_KEY)}),B.uiSize,D.uiSize),proseFont:null,proseCjkFont:null,proseSize:cl(localStorage.getItem(${JSON.stringify(LEGACY_PROSE_SIZE_KEY)}),B.proseSize,D.proseSize),codeFont:null,codeCjkFont:null,codeSize:D.codeSize,terminalFont:null,terminalSize:D.terminalSize,codeLigatures:false};var raw=localStorage.getItem(${JSON.stringify(TYPOGRAPHY_KEY)});if(raw){var o=JSON.parse(raw);if(o&&typeof o==="object"&&!Array.isArray(o)){if("uiFont"in o)p.uiFont=sf(o.uiFont);if("uiCjkFont"in o)p.uiCjkFont=sf(o.uiCjkFont);if("uiSize"in o)p.uiSize=cl(o.uiSize,B.uiSize,p.uiSize);if("proseFont"in o)p.proseFont=sf(o.proseFont);if("proseCjkFont"in o)p.proseCjkFont=sf(o.proseCjkFont);if("proseSize"in o)p.proseSize=cl(o.proseSize,B.proseSize,p.proseSize);if("codeFont"in o)p.codeFont=sf(o.codeFont);if("codeCjkFont"in o)p.codeCjkFont=sf(o.codeCjkFont);if("codeSize"in o)p.codeSize=cl(o.codeSize,B.codeSize,p.codeSize);if("terminalFont"in o)p.terminalFont=sf(o.terminalFont);if("terminalSize"in o)p.terminalSize=cl(o.terminalSize,B.terminalSize,p.terminalSize);if(typeof o.codeLigatures==="boolean")p.codeLigatures=o.codeLigatures;}}var cs=ms(p.codeFont,p.codeCjkFont);r.setProperty("--dsh-content-font-size",p.uiSize+"px");r.setProperty("--dsh-content-font-delta",(p.uiSize-14)+"px");r.setProperty("--piweb-chat-font-size",p.proseSize+"px");r.setProperty("--piweb-code-font-size",p.codeSize+"px");r.setProperty("--piweb-terminal-font-size",p.terminalSize+"px");r.setProperty("--piweb-font-ui",ss(p.uiFont,p.uiCjkFont));r.setProperty("--piweb-font-prose",ss(p.proseFont,p.proseCjkFont));r.setProperty("--piweb-font-code",cs);r.setProperty("--piweb-font-terminal",p.terminalFont?ms(p.terminalFont,p.codeCjkFont):cs);r.setProperty("--piweb-code-ligatures",p.codeLigatures?"normal":"none");}catch(e){}})();`;
+}
+
+/**
+ * 保留给外部旧调用方与清理流程的安全导出兼容函数：仅清理已退役的旧键与内联 --font-ui/--font-mono，
+ * 不干扰新的 4 级 --piweb-font-* 排版系统。
  */
 export function clearRetiredFontPreferences(): void {
 	try {
@@ -229,7 +381,7 @@ export function applyPebrelTheme(
 	document.body?.setAttribute('data-pebrel-theme', resolved);
 	applyLightDark(effectiveMode);
 	syncThemeColorMeta(resolved, getEffectiveMode(effectiveMode) === 'dark');
-	applyFontSize();
+	applyTypography(undefined, { notify: false });
 	clearRetiredFontPreferences();
 	if (options?.persist === false) return;
 	try {
