@@ -2,19 +2,30 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CustomSelect } from "@/components/CustomSelect";
-import { IconCloseOutline14, IconPlusOutline16, IconTerminalOutline16 } from "@/components/icons";
+import {
+	IconCloseOutline14,
+	IconGlobeOutline14,
+	IconPanelRightOutline16,
+	IconPlusOutline16,
+	IconStopFill16,
+	IconTerminalOutline16,
+} from "@/components/icons";
 import { TerminalTab } from "@/components/TerminalTab";
 import { useI18n } from "@/i18n";
+import { formatRelativeAgo, type RelativeTimeLabels } from "@/lib/kettu-board-client";
 import {
 	closeTerminalTab,
 	createTerminalTab,
+	interruptTerminal,
 	refreshTerminalState,
 	retainTerminalStream,
 	setActiveTerminalId,
 	terminalsForScope,
 	useTerminalStore,
 } from "@/lib/terminal-client";
-import { normalizeTerminalScopeKey, terminalTabLabel } from "@/lib/terminal-types";
+import { normalizeTerminalScopeKey, terminalTabLabel, type TerminalPlacement } from "@/lib/terminal-types";
+
+const PLACEMENT_OPTIONS: ReadonlyArray<TerminalPlacement> = ["bottom", "floating", "side"];
 
 function estimateDimensions(container: HTMLDivElement | null): { cols: number; rows: number } {
 	if (!container) return { cols: 80, rows: 24 };
@@ -27,22 +38,47 @@ function estimateDimensions(container: HTMLDivElement | null): { cols: number; r
 	};
 }
 
+function PlacementIcon({ placement }: { placement: TerminalPlacement }) {
+	if (placement === "side") return <IconPanelRightOutline16 size={14} aria-hidden="true" />;
+	if (placement === "bottom") {
+		return (
+			<svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+				<rect x="2.1" y="2.85" width="11.8" height="10.3" rx="2.6" />
+				<path d="M3.1 10.2h9.8" />
+			</svg>
+		);
+	}
+	return (
+		<svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<rect x="2.6" y="3.4" width="8.6" height="6.6" rx="1.8" />
+			<path d="M7.2 13h4.2a2 2 0 0 0 2-2V6.1" />
+		</svg>
+	);
+}
+
+export interface TerminalPanelProps {
+	cwd: string;
+	sessionPath: string;
+	onClose: () => void;
+	onError?: (message: string) => void;
+	placement?: TerminalPlacement;
+	onPlacementChange?: (next: TerminalPlacement) => void;
+}
+
 /**
- * Interactive PTY terminal workspace inside the right drawer.
+ * Interactive PTY terminal workspace inside the right drawer (or a docked/floating host).
  * Switching drawer sections keeps running shells alive; closing a terminal tab
- * explicitly kills its backing PTY shell on the host.
+ * explicitly kills its backing PTY shell on the host, while the Stop button only
+ * sends Ctrl+C so the tab and login shell stay alive.
  */
 export function TerminalPanel({
 	cwd,
 	sessionPath,
 	onClose,
 	onError,
-}: {
-	cwd: string;
-	sessionPath: string;
-	onClose: () => void;
-	onError?: (message: string) => void;
-}) {
+	placement = "side",
+	onPlacementChange,
+}: TerminalPanelProps) {
 	const { t } = useI18n();
 	const state = useTerminalStore();
 	const scopeKey = normalizeTerminalScopeKey(sessionPath, cwd);
@@ -58,8 +94,20 @@ export function TerminalPanel({
 	const [creating, setCreating] = useState(false);
 	const [selectedShellPath, setSelectedShellPath] = useState("");
 	const [panelError, setPanelError] = useState<string | null>(null);
+	const [interruptingId, setInterruptingId] = useState<string | null>(null);
+	const [now, setNow] = useState(() => Date.now());
 
 	useEffect(() => retainTerminalStream(scopeKey), [scopeKey]);
+
+	const activeTerminalId = activeTerminal?.id;
+	const activeStartedAt = activeTerminal?.startedAt;
+	// Keep the relative "started X ago" label fresh while a terminal is visible.
+	useEffect(() => {
+		if (!activeTerminalId) return;
+		setNow(Date.now());
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, [activeTerminalId, activeStartedAt]);
 
 	const spawnTerminal = useCallback(async (shellOverride?: string) => {
 		if (!cwd) return;
@@ -85,6 +133,7 @@ export function TerminalPanel({
 	}, [cwd, scopeKey, sessionPath, selectedShellPath, state.defaultShell?.path, t.terminalFailed]);
 
 	useEffect(() => {
+		setInterruptingId(null);
 		if (!scopeKey) {
 			setLoading(false);
 			return;
@@ -124,6 +173,21 @@ export function TerminalPanel({
 		}
 	}, [scopeKey, t.terminalFailed]);
 
+	/** Stop = send Ctrl+C to the foreground command; the tab and shell stay alive. */
+	const handleInterrupt = useCallback(async (id: string) => {
+		setPanelError(null);
+		setInterruptingId(id);
+		try {
+			await interruptTerminal(scopeKey, id);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : t.terminalStopFailed;
+			setPanelError(message);
+			onErrorRef.current?.(message);
+		} finally {
+			setInterruptingId((current) => (current === id ? null : current));
+		}
+	}, [scopeKey, t.terminalStopFailed]);
+
 	const handleRestartTerminal = useCallback(async (oldId: string) => {
 		try {
 			await closeTerminalTab(scopeKey, oldId);
@@ -139,24 +203,72 @@ export function TerminalPanel({
 	const cwdParts = displayCwd ? displayCwd.split(/[\\/]/).filter(Boolean) : [];
 	const shortCwd = cwdParts.length > 0 ? cwdParts.slice(-2).join("/") : displayCwd;
 
+	const relativeLabels: RelativeTimeLabels = {
+		justNow: t.terminalJustNow,
+		minutesAgo: t.terminalMinutesAgo,
+		hoursAgo: t.terminalHoursAgo,
+		daysAgo: t.terminalDaysAgo,
+	};
+	const relativeTime = typeof activeStartedAt === "number" && Number.isFinite(activeStartedAt)
+		? formatRelativeAgo(activeStartedAt, now, relativeLabels)
+		: "";
+	const launchedBy = activeTerminal?.launchedBy;
+	const launchedByAgent = launchedBy?.kind === "agent";
+	const agentLabel = (launchedBy?.label || launchedBy?.provider || launchedBy?.modelId || t.terminalAgentFallback).trim();
+	const launcherText = launchedByAgent
+		? t.terminalLaunchedByAgent.replace("{label}", agentLabel)
+		: t.terminalLaunchedManual;
+	const attribution = relativeTime ? `${launcherText} · ${relativeTime}` : launcherText;
+	const detectedUrls = activeTerminal?.urls ?? [];
+	const placementLabels: Record<TerminalPlacement, string> = {
+		bottom: t.terminalPlacementBottom,
+		floating: t.terminalPlacementFloating,
+		side: t.terminalPlacementSide,
+	};
+
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-testid="terminal-panel">
+		<div className="flex h-full min-h-0 flex-col" data-testid="terminal-panel" data-placement={placement}>
 			<div className="hairline-b flex shrink-0 items-center gap-1.5 px-4 py-2.5">
 				<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
 					<span className="flex-none" style={{ fontSize: 13.5, fontWeight: 600 }}>
 						{t.terminalPanel}
 					</span>
-					{shortCwd && (
-						<span
-							data-testid="terminal-cwd"
-							title={displayCwd}
-							className="min-w-0 truncate font-mono"
-							style={{ fontSize: 11, color: "var(--dsw-label-caption)" }}
-						>
-							{shortCwd}
-						</span>
-					)}
 				</div>
+				{onPlacementChange && (
+					<div
+						className="flex flex-none items-center gap-0.5 rounded-lg p-0.5"
+						role="group"
+						aria-label={t.terminalPlacementGroup}
+						data-testid="terminal-placement-switcher"
+						style={{ background: "var(--dsw-hover)" }}
+					>
+						{PLACEMENT_OPTIONS.map((option) => {
+							const active = placement === option;
+							const label = placementLabels[option];
+							return (
+								<button
+									key={option}
+									type="button"
+									className="icon-btn flex-none"
+									data-testid={`terminal-placement-${option}`}
+									data-active={active ? "true" : "false"}
+									aria-pressed={active}
+									aria-label={label}
+									title={label}
+									style={{
+										width: 24,
+										height: 24,
+										background: active ? "var(--dsw-active)" : "transparent",
+										color: active ? "var(--dsw-label-primary)" : "var(--dsw-label-tertiary)",
+									}}
+									onClick={() => onPlacementChange(option)}
+								>
+									<PlacementIcon placement={option} />
+								</button>
+							);
+						})}
+					</div>
+				)}
 				{shellOptions.length > 1 && cwd && !unavailable && (
 					<CustomSelect
 						aria-label={t.terminalDefaultShell}
@@ -193,6 +305,117 @@ export function TerminalPanel({
 					<IconCloseOutline14 size={14} />
 				</button>
 			</div>
+
+			{activeTerminal && (
+				<div
+					className="hairline-b flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5"
+					data-testid="terminal-meta-bar"
+					style={{ fontSize: 11, color: "var(--dsw-label-caption)" }}
+				>
+					<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+						<span
+							data-testid="terminal-launcher"
+							title={attribution}
+							className="min-w-0 truncate whitespace-nowrap"
+							style={{
+								color: launchedByAgent ? "var(--dsw-label-secondary)" : "var(--dsw-label-caption)",
+								fontWeight: launchedByAgent ? 500 : 400,
+							}}
+						>
+							{launchedByAgent && (
+								<span
+									aria-hidden="true"
+									className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
+									style={{ background: "var(--dsw-accent)" }}
+								/>
+							)}
+							{attribution}
+						</span>
+						{shortCwd && (
+							<>
+								<span aria-hidden="true" style={{ opacity: 0.55 }}>·</span>
+								<span
+									data-testid="terminal-cwd"
+									title={displayCwd}
+									className="min-w-0 truncate font-mono"
+									style={{ fontSize: 10.5, color: "var(--dsw-label-caption)" }}
+								>
+									{shortCwd}
+								</span>
+							</>
+						)}
+						{activeTerminal.waitingForInput && (
+							<span
+								data-testid="terminal-waiting-hint"
+								className="inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5"
+								style={{
+									background: "color-mix(in srgb, var(--dsw-warning, #eb9346) 16%, transparent)",
+									color: "var(--dsw-warning-text, var(--dsw-warning, #b45309))",
+									fontSize: 10.5,
+									fontWeight: 600,
+								}}
+							>
+								<span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: "currentColor" }} />
+								{t.terminalWaitingForInput}
+							</span>
+						)}
+					</div>
+					{detectedUrls.length > 0 && (
+						<div className="flex min-w-0 flex-wrap items-center gap-1" data-testid="terminal-urls">
+							{detectedUrls.map((url, index) => (
+								<a
+									key={`${url.url}-${index}`}
+									href={url.url}
+									target="_blank"
+									rel="noopener noreferrer"
+									data-testid="terminal-url-pill"
+									title={url.url}
+									className="inline-flex max-w-[160px] items-center gap-1 rounded-full px-2 py-0.5 no-underline transition-opacity hover:opacity-80"
+									style={{ background: "var(--dsw-hover)", color: "var(--dsw-accent)", fontSize: 11 }}
+								>
+									<IconGlobeOutline14 size={11} aria-hidden="true" className="shrink-0" />
+									<span className="truncate">{url.display}</span>
+								</a>
+							))}
+						</div>
+					)}
+					<div className="flex flex-none items-center gap-1">
+						<button
+							type="button"
+							data-testid="terminal-stop-btn"
+							disabled={activeTerminal.state !== "running" || interruptingId === activeTerminal.id}
+							title={t.terminalStopHint}
+							className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 transition-colors disabled:cursor-default disabled:opacity-45"
+							style={{ background: "var(--dsw-hover)", color: "var(--dsw-label-secondary)", fontSize: 11, fontWeight: 500 }}
+							onClick={() => void handleInterrupt(activeTerminal.id)}
+						>
+							<IconStopFill16 size={9} aria-hidden="true" />
+							<span>{interruptingId === activeTerminal.id ? t.terminalInterrupting : t.terminalStop}</span>
+						</button>
+					</div>
+				</div>
+			)}
+
+			{panelError && activeTerminal && (
+				<div
+					className="hairline-b flex shrink-0 items-center justify-between gap-2 px-4 py-1.5"
+					data-testid="terminal-panel-error"
+					role="alert"
+					style={{ color: "var(--dsw-danger)", fontSize: 11 }}
+				>
+					<span className="min-w-0 truncate">{panelError}</span>
+					<button
+						type="button"
+						className="icon-btn flex-none"
+						style={{ width: 20, height: 20 }}
+						title={t.close}
+						aria-label={t.close}
+						onClick={() => setPanelError(null)}
+					>
+						<IconCloseOutline14 size={10} />
+					</button>
+				</div>
+			)}
 
 			{terminals.length > 0 && (
 				<div

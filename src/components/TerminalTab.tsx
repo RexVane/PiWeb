@@ -18,10 +18,12 @@ import {
 	writeTerminalInput,
 } from "@/lib/terminal-client";
 import type { TerminalInfo } from "@/lib/terminal-types";
+import { TYPOGRAPHY_BOUNDS, TYPOGRAPHY_CHANGED_EVENT, TYPOGRAPHY_DEFAULTS } from "@/lib/typography-contract";
 import styles from "@/components/TerminalTab.module.css";
 
 const HEARTBEAT_MS = 30_000;
 const RESIZE_DEBOUNCE_MS = 90;
+const FALLBACK_MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
 
 const ANSI_LIGHT = {
 	black: "#24292f",
@@ -86,8 +88,57 @@ function buildXtermTheme(): ITheme {
 }
 
 function readMonoFontFamily(): string {
-	const style = getComputedStyle(document.body);
-	return readCssToken(style, "--font-mono", 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace');
+	if (typeof document === "undefined") return FALLBACK_MONO_FONT;
+	const rootStyle = getComputedStyle(document.documentElement);
+	const rootValue = readCssToken(rootStyle, "--font-mono", "");
+	if (rootValue) return rootValue;
+	const bodyStyle = document.body ? getComputedStyle(document.body) : rootStyle;
+	return readCssToken(bodyStyle, "--font-mono", FALLBACK_MONO_FONT);
+}
+
+/** `--piweb-terminal-font-family` with `--font-mono` fallback. */
+function readTerminalFontFamily(): string {
+	if (typeof document === "undefined") return FALLBACK_MONO_FONT;
+	const rootFamily = readCssToken(getComputedStyle(document.documentElement), "--piweb-terminal-font-family", "");
+	if (rootFamily) return rootFamily;
+	if (document.body) {
+		const bodyFamily = readCssToken(getComputedStyle(document.body), "--piweb-terminal-font-family", "");
+		if (bodyFamily) return bodyFamily;
+	}
+	return readMonoFontFamily();
+}
+
+/** `--piweb-terminal-font-size` in px, clamped to the shared typography contract bounds (9..24). */
+function readTerminalFontSize(): number {
+	const { min, max } = TYPOGRAPHY_BOUNDS.terminalSize;
+	const fallback = TYPOGRAPHY_DEFAULTS.terminalSize;
+	if (typeof document === "undefined") return fallback;
+	let raw = "";
+	try {
+		raw = getComputedStyle(document.documentElement).getPropertyValue("--piweb-terminal-font-size").trim();
+	} catch {
+		raw = "";
+	}
+	let parsed = Number.NaN;
+	if (raw) {
+		const pxMatch = /^(-?\d+(?:\.\d+)?)px$/i.exec(raw);
+		if (pxMatch) parsed = Number.parseFloat(pxMatch[1]!);
+		else if (/^-?\d+(?:\.\d+)?$/.test(raw)) parsed = Number.parseFloat(raw);
+		// Custom properties may hold calc()/var() tokens: let the browser resolve the length via a probe.
+		if (!Number.isFinite(parsed) && document.body) {
+			try {
+				const probe = document.createElement("span");
+				probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;height:var(--piweb-terminal-font-size)";
+				document.body.appendChild(probe);
+				parsed = Number.parseFloat(getComputedStyle(probe).height);
+				probe.remove();
+			} catch {
+				parsed = Number.NaN;
+			}
+		}
+	}
+	if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+	return Math.min(max, Math.max(min, parsed));
 }
 
 type AttachPhase =
@@ -153,6 +204,8 @@ export function TerminalTab({
 		let disposeTextareaEvents: (() => void) | null = null;
 		let resizeObserver: ResizeObserver | null = null;
 		let themeObserver: MutationObserver | null = null;
+		let typographyObserver: MutationObserver | null = null;
+		let onTypographyChange: (() => void) | null = null;
 		let mediaQuery: MediaQueryList | null = null;
 		let mediaHandler: (() => void) | null = null;
 		// 解绑始终使用本次 attach 返回的作用域，切换会话后迟到的响应也一样。
@@ -286,8 +339,8 @@ export function TerminalTab({
 
 				term = new Terminal({
 					cursorBlink: true,
-					fontFamily: readMonoFontFamily(),
-					fontSize: 13,
+					fontFamily: readTerminalFontFamily(),
+					fontSize: readTerminalFontSize(),
 					lineHeight: 1.25,
 					scrollback: 5000,
 					minimumContrastRatio: 4.5,
@@ -360,12 +413,14 @@ export function TerminalTab({
 					pumpResizes();
 				};
 
-				const syncSizeNow = () => {
+				const syncSizeNow = (refit = true) => {
 					if (!term || cancelled || !canControl()) return;
-					try {
-						fit.fit();
-					} catch {
-						return;
+					if (refit) {
+						try {
+							fit.fit();
+						} catch {
+							return;
+						}
 					}
 					if (term.cols === lastCols && term.rows === lastRows) return;
 					lastCols = term.cols;
@@ -379,7 +434,28 @@ export function TerminalTab({
 						syncSizeNow();
 					}, RESIZE_DEBOUNCE_MS);
 				};
-				syncSizeRef.current = syncSizeNow;
+				syncSizeRef.current = () => syncSizeNow();
+
+				// Live typography sync: settings write CSS variables on the root element
+				// and fire TYPOGRAPHY_CHANGED_EVENT (or mutate the style attribute directly).
+				const applyTypography = () => {
+					if (!term || cancelled) return;
+					const nextSize = readTerminalFontSize();
+					const nextFamily = readTerminalFontFamily();
+					if (term.options.fontSize !== nextSize) term.options.fontSize = nextSize;
+					if (term.options.fontFamily !== nextFamily) term.options.fontFamily = nextFamily;
+					try {
+						fit.fit();
+					} catch {
+						// Layout settling; ResizeObserver will retry.
+					}
+					syncSizeNow(false);
+				};
+				onTypographyChange = applyTypography;
+				typographyObserver = new MutationObserver(applyTypography);
+				typographyObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+				window.addEventListener(TYPOGRAPHY_CHANGED_EVENT, applyTypography);
+				document.addEventListener(TYPOGRAPHY_CHANGED_EVENT, applyTypography);
 
 				syncSizeNow();
 				if (snapshot.info.controllerId === attachmentId) term.focus();
@@ -502,6 +578,11 @@ export function TerminalTab({
 			disposeTextareaEvents?.();
 			resizeObserver?.disconnect();
 			themeObserver?.disconnect();
+			typographyObserver?.disconnect();
+			if (onTypographyChange) {
+				window.removeEventListener(TYPOGRAPHY_CHANGED_EVENT, onTypographyChange);
+				document.removeEventListener(TYPOGRAPHY_CHANGED_EVENT, onTypographyChange);
+			}
 			if (mediaQuery && mediaHandler) mediaQuery.removeEventListener?.("change", mediaHandler);
 			detach();
 			termRef.current = null;

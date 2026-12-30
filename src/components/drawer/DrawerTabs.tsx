@@ -1,6 +1,7 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
 	IconChevronLeft14,
 	IconCloseOutline14,
@@ -12,14 +13,34 @@ import {
 	IconPlusOutline16,
 	IconTerminalOutline16,
 } from "@/components/icons";
+import { useExitTransition } from "@/hooks/useExitTransition";
+import { useI18n } from "@/i18n";
 import { useBoardT } from "@/i18n-board";
 import { terminalTabLabel, type TerminalInfo } from "@/lib/terminal-types";
 import { ToolbarMenu, type ToolbarGroup } from "@/components/ToolbarMenu";
 import { IconArtifacts } from "./IconArtifacts";
-import { nextSectionAfterClosingTab, type DrawerSectionValue, type DrawerTabId, type TerminalTabMeta } from "./drawer-tabs";
+import {
+	nextSectionAfterClosingTab,
+	type DrawerHomeTool,
+	type DrawerSectionValue,
+	type DrawerTabId,
+	type TerminalTabMeta,
+} from "./drawer-tabs";
 import css from "./Drawer.module.css";
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/** `+` 弹出菜单 ONLY 包含 4 个右栏工具（不含文件 / 看板），按固定顺序展示带快捷键角标。 */
+const ADD_TOOL_ORDER: readonly DrawerHomeTool[] = ["terminal", "git", "artifacts", "import"];
+const ADD_TOOL_SHORTCUTS: Record<DrawerHomeTool, string> = {
+	terminal: "T",
+	git: "G",
+	artifacts: "A",
+	import: "I",
+};
+const ADD_MENU_WIDTH = 216;
+const ADD_MENU_GAP = 6;
+const ADD_MENU_EDGE = 8;
 
 /**
  * 计算把选中标签（含其右侧 ×）滚进标签条可见区域所需的 scrollLeft 增量：
@@ -55,6 +76,8 @@ export interface DrawerTabsProps {
 	onToggleMaximize?: () => void;
 	onSelect: (id: DrawerTabId) => void;
 	onCloseTab: (id: DrawerTabId) => void;
+	/** 选择 `终端` 时优先创建/打开新终端；未提供时回落为 onSelect("terminal")。 */
+	onNewTerminal?: () => void;
 	/** 回到工具卡片首页（不清空已有标签）。 */
 	onGoHome: () => void;
 	/** 收起整个右侧面板。 */
@@ -65,7 +88,7 @@ export interface DrawerTabsProps {
  * 右侧面板顶部动态标签条：
  * - 只在打开过工具后出现对应标签。
  * - 终端标签优先显示真实终端标题，运行中时带绿色小圆点；
- * - 每项带 ×（未选中悬浮/聚焦显现，选中常显），末尾 ＋ 回工具卡片首页，最右为收起面板；
+ * - 每项带 ×（未选中悬浮/聚焦显现，选中常显），末尾 ＋ 打开添加工具弹出菜单（仅 4 个右栏工具），最右为收起面板；
  * - 键盘：←/→/Home/End 切换并聚焦，Delete/Backspace 关闭当前标签；标签过多或标题过长时横向滚动 + 省略。
  */
 export const DrawerTabs = memo(function DrawerTabs({
@@ -79,16 +102,99 @@ export const DrawerTabs = memo(function DrawerTabs({
 	onToggleMaximize,
 	onSelect,
 	onCloseTab,
+	onNewTerminal,
 	onGoHome,
 	onCollapse,
 }: DrawerTabsProps) {
 	const { t } = useBoardT();
+	const { t: i18nT } = useI18n();
 	const tabRefs = useRef<Partial<Record<DrawerTabId, HTMLButtonElement | null>>>({});
 	const itemRefs = useRef<Partial<Record<DrawerTabId, HTMLDivElement | null>>>({});
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const addBtnRef = useRef<HTMLButtonElement | null>(null);
+	const addMenuRef = useRef<HTMLDivElement | null>(null);
+	const addMenuFocusLastRef = useRef(false);
+	const addMenuId = useId();
+	const [addMenuOpen, setAddMenuOpen] = useState(false);
+	const addMenuPresent = useExitTransition(addMenuOpen);
+	const [addMenuPosition, setAddMenuPosition] = useState<CSSProperties>({});
 	const activeId: DrawerTabId | null = section !== "home" ? section : null;
 	const tabsKey = tabs.join("|");
+
+	const closeAddMenu = useCallback((restoreFocus: boolean) => {
+		setAddMenuOpen(false);
+		if (restoreFocus) addBtnRef.current?.focus({ preventScroll: true });
+	}, []);
+
+	// 菜单渲染在 body 的固定定位浮层里，锚定在 ＋ 按钮下方（空间不足时翻到上方），不裁剪于标签条滚动容器。
+	useIsoLayoutEffect(() => {
+		if (!addMenuOpen) return;
+		const anchor = addBtnRef.current;
+		const menu = addMenuRef.current;
+		if (!anchor || !menu) return;
+		const viewport = window.visualViewport;
+		const positionMenu = () => {
+			const rect = anchor.getBoundingClientRect();
+			const offsetX = viewport?.offsetLeft ?? 0;
+			const offsetY = viewport?.offsetTop ?? 0;
+			const width = viewport?.width ?? window.innerWidth;
+			const height = viewport?.height ?? window.innerHeight;
+			const menuWidth = Math.min(ADD_MENU_WIDTH, Math.max(0, width - ADD_MENU_EDGE * 2));
+			const left = Math.max(offsetX + ADD_MENU_EDGE, Math.min(rect.right - menuWidth, offsetX + width - menuWidth - ADD_MENU_EDGE));
+			const spaceBelow = offsetY + height - (rect.bottom + ADD_MENU_GAP) - ADD_MENU_EDGE;
+			const spaceAbove = rect.top - ADD_MENU_GAP - ADD_MENU_EDGE - offsetY;
+			const menuHeight = menu.offsetHeight;
+			const openUp = menuHeight > 0 && spaceBelow < menuHeight && spaceAbove > spaceBelow;
+			setAddMenuPosition(openUp
+				? {
+					left,
+					bottom: Math.max(ADD_MENU_EDGE, offsetY + height - rect.top + ADD_MENU_GAP),
+					width: menuWidth,
+					transformOrigin: "right bottom",
+				}
+				: {
+					left,
+					top: rect.bottom + ADD_MENU_GAP,
+					width: menuWidth,
+					maxHeight: Math.max(0, spaceBelow),
+					transformOrigin: "right top",
+				});
+		};
+		positionMenu();
+		const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+		const initial = addMenuFocusLastRef.current ? items[items.length - 1] : items[0];
+		initial?.focus({ preventScroll: true });
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(positionMenu);
+		observer?.observe(anchor);
+		window.addEventListener("resize", positionMenu);
+		viewport?.addEventListener("resize", positionMenu);
+		viewport?.addEventListener("scroll", positionMenu);
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener("resize", positionMenu);
+			viewport?.removeEventListener("resize", positionMenu);
+			viewport?.removeEventListener("scroll", positionMenu);
+		};
+	}, [addMenuOpen]);
+
+	// 点击外部或焦点移出菜单时收起。
+	useEffect(() => {
+		if (!addMenuOpen) return;
+		const handleOutside = (event: Event) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (addBtnRef.current?.contains(target) || addMenuRef.current?.contains(target)) return;
+			setAddMenuOpen(false);
+		};
+		document.addEventListener("pointerdown", handleOutside, true);
+		document.addEventListener("mousedown", handleOutside, true);
+		document.addEventListener("focusin", handleOutside);
+		return () => {
+			document.removeEventListener("pointerdown", handleOutside, true);
+			document.removeEventListener("mousedown", handleOutside, true);
+			document.removeEventListener("focusin", handleOutside);
+		};
+	}, [addMenuOpen]);
 
 	// 选中的标签（连同 ×）在打开 / 键盘选择 / 切换 / 关闭后自动进入标签条可见区域。
 	// 只调整标签条自身的 scrollLeft（不调用 scrollIntoView、不移动焦点、不滚动页面）；
@@ -194,6 +300,84 @@ export const DrawerTabs = memo(function DrawerTabs({
 		tabRefs.current[nextId]?.focus({ preventScroll: true });
 	};
 
+	// `+` 菜单只列出 4 个右栏工具，标签固定用工具名（不随真实终端标题变化）。
+	const addToolLabelOf = (id: DrawerHomeTool): string => {
+		switch (id) {
+			case "terminal":
+				return t("drawerTabTerminal");
+			case "git":
+				return t("drawerTabGit");
+			case "artifacts":
+				return t("sectionArtifacts");
+			case "import":
+				return t("drawerTabImport");
+		}
+	};
+
+	const handleAddToolPick = (id: DrawerHomeTool) => {
+		closeAddMenu(true);
+		onSelect(id);
+		if (id === "terminal" && onNewTerminal) onNewTerminal();
+	};
+
+	const handleAddButtonKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+		if (event.nativeEvent.isComposing) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			event.preventDefault();
+			addMenuFocusLastRef.current = event.key === "ArrowUp";
+			setAddMenuOpen(true);
+			return;
+		}
+		if ((event.key === "Enter" || event.key === " ") && !addMenuOpen) {
+			// 显式打开，保证脚本派发 keydown 时也走与真实按钮一致的路径。
+			event.preventDefault();
+			addMenuFocusLastRef.current = false;
+			setAddMenuOpen(true);
+			return;
+		}
+		if (event.key === "Escape" && addMenuOpen) {
+			event.preventDefault();
+			closeAddMenu(true);
+		}
+	};
+
+	const handleAddMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.nativeEvent.isComposing) return;
+		if (event.key === "Tab") {
+			closeAddMenu(false);
+			return;
+		}
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			closeAddMenu(true);
+			return;
+		}
+		if (event.key === "Enter" || event.key === " ") {
+			const focused = document.activeElement as HTMLElement | null;
+			if (focused?.getAttribute("role") === "menuitem" && event.currentTarget.contains(focused)) {
+				event.preventDefault();
+				event.stopPropagation();
+				focused.click();
+			}
+			return;
+		}
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+		event.preventDefault();
+		event.stopPropagation();
+		const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+		if (items.length === 0) return;
+		const current = items.indexOf(document.activeElement as HTMLButtonElement);
+		const next = event.key === "Home"
+			? 0
+			: event.key === "End"
+				? items.length - 1
+				: current < 0
+					? (event.key === "ArrowDown" ? 0 : items.length - 1)
+					: (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+		items[next]?.focus();
+	};
+
 	return (
 		<div className={css.strip} data-testid="drawer-strip">
 			{section !== "home" && (
@@ -269,13 +453,57 @@ export const DrawerTabs = memo(function DrawerTabs({
 				type="button"
 				className={css.stripAction}
 				data-testid="drawer-add-tool"
-				data-active={section === "home" ? "true" : "false"}
-				aria-label={t("drawerAddTool")}
-				title={t("drawerAddTool")}
-				onClick={onGoHome}
+				data-active={addMenuOpen || section === "home" ? "true" : "false"}
+				aria-haspopup="menu"
+				aria-expanded={addMenuOpen}
+				aria-controls={addMenuPresent ? addMenuId : undefined}
+				aria-label={i18nT.drawerAddToolLabel}
+				title={i18nT.drawerAddToolLabel}
+				onClick={() => {
+					addMenuFocusLastRef.current = false;
+					setAddMenuOpen((open) => !open);
+				}}
+				onKeyDown={handleAddButtonKeyDown}
 			>
 				<IconPlusOutline16 size={14} aria-hidden="true" />
 			</button>
+			{addMenuPresent && typeof document !== "undefined" && createPortal(
+				<div
+					ref={addMenuRef}
+					id={addMenuId}
+					role="menu"
+					aria-label={i18nT.drawerAddToolLabel}
+					data-testid="drawer-add-tool-menu"
+					data-open={addMenuOpen}
+					aria-hidden={!addMenuOpen || undefined}
+					inert={!addMenuOpen || undefined}
+					className={`${css.addMenu} pw-popup-motion`}
+					style={addMenuPosition}
+					onKeyDown={handleAddMenuKeyDown}
+				>
+					{ADD_TOOL_ORDER.map((id) => {
+						const label = addToolLabelOf(id);
+						const shortcut = ADD_TOOL_SHORTCUTS[id];
+						return (
+							<button
+								key={id}
+								type="button"
+								role="menuitem"
+								tabIndex={-1}
+								className={css.addMenuItem}
+								data-testid={`drawer-add-tool-${id}`}
+								title={label}
+								onClick={() => handleAddToolPick(id)}
+							>
+								<span className={css.addMenuIcon} aria-hidden="true">{iconOf(id)}</span>
+								<span className={css.addMenuLabel}>{label}</span>
+								<span className={css.addMenuKey} aria-hidden="true">{shortcut}</span>
+							</button>
+						);
+					})}
+				</div>,
+				document.body,
+			)}
 			{count > 0 && (
 				<ToolbarMenu
 					key={panelId}

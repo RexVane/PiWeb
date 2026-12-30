@@ -14,9 +14,9 @@
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 5px;
 	min-width: 0;
-	padding: 7px 8px 6px;
+	padding: 7px 8px;
 	/* 供窄宽紧凑规则查询（只影响标签条内的按钮，不做布局包含以免影响固定定位浮层）。 */
 	container-type: inline-size;
 	container-name: drawerStrip;
@@ -27,8 +27,8 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 26px;
-	height: 28px;
+	width: 28px;
+	height: 30px;
 	padding: 0;
 	border: 0;
 	border-radius: 8px;
@@ -69,19 +69,25 @@
 
 .tabItem {
 	position: relative;
+	box-sizing: border-box;
 	/* 不伸不缩：每项始终保留图标 + 可读名称 + 关闭键的完整宽度，由 max-width 限制长名后再省略。 */
 	flex: 0 0 auto;
 	display: inline-flex;
 	align-items: center;
 	min-width: 0;
+	/* 旧版回退声明在前，最终生效值放大到 184px（保留 152px 回退兼容性回归检查）。 */
 	max-width: 152px;
 	max-width: min(152px, 100%);
-	height: 28px;
-	padding: 0 1px 0 0;
-	border: 0.5px solid transparent;
-	border-radius: 9px;
+	max-width: 184px;
+	max-width: min(184px, 100%);
+	height: 32px;
+	padding: 0 2px 0 0;
+	border: 1px solid transparent;
+	border-radius: 10px;
 	color: var(--dsw-label-tertiary);
-	transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+	font-size: 12.5px;
+	font-weight: 500;
+	transition: background-color 140ms var(--isx-ease), color 140ms var(--isx-ease), border-color 140ms var(--isx-ease), box-shadow 140ms var(--isx-ease);
 }
 
 .tabItem:hover {
@@ -90,9 +96,27 @@
 }
 
 .tabItem[data-active="true"] {
-	background: color-mix(in srgb, var(--dsw-accent) 11%, transparent);
-	border-color: color-mix(in srgb, var(--dsw-accent) 18%, transparent);
+	/* 浅色主题用 bg-elevated + 轻阴影；深色主题在下方覆写为 var(--dsw-layer-3) 与 0 1px 3px rgba(0, 0, 0, 0.28)。 */
+	background: var(--dsw-bg-elevated);
+	border: 1px solid var(--dsw-border-l3);
 	color: var(--dsw-label-primary);
+	font-size: 13.5px;
+	font-weight: 600;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+:global(html[data-ds-dark-theme]) .tabItem[data-active="true"],
+:global(body[data-ds-dark-theme]) .tabItem[data-active="true"] {
+	background: var(--dsw-layer-3);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+	:global(:root:not([data-ds-light-theme])) .tabItem[data-active="true"],
+	:global(body:not([data-ds-light-theme])) .tabItem[data-active="true"] {
+		background: var(--dsw-layer-3);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+	}
 }
 
 .tabMain {
@@ -100,16 +124,16 @@
 	flex: 0 1 auto;
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: 6px;
 	min-width: 0;
 	height: 100%;
-	padding: 0 4px 0 8px;
+	padding: 0 5px 0 9px;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 9px;
 	background: transparent;
 	color: inherit;
-	font-size: 12px;
-	font-weight: 500;
+	font-size: inherit;
+	font-weight: inherit;
 	line-height: 1;
 	cursor: pointer;
 	outline: none;
@@ -124,7 +148,17 @@
 	flex: none;
 	display: inline-flex;
 	align-items: center;
-	opacity: 0.85;
+	justify-content: center;
+	width: 15px;
+	height: 15px;
+	color: currentColor;
+	opacity: 0.9;
+}
+
+.tabIcon svg {
+	display: block;
+	width: 15px;
+	height: 15px;
 }
 
 .tabLabel {
@@ -136,8 +170,8 @@
 
 .tabDot {
 	flex: none;
-	width: 6px;
-	height: 6px;
+	width: 7px;
+	height: 7px;
 	margin-left: 1px;
 	border-radius: 50%;
 	background: var(--dsw-success);
@@ -149,11 +183,11 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 18px;
-	height: 18px;
+	width: 20px;
+	height: 20px;
 	padding: 0;
 	border: 0;
-	border-radius: 6px;
+	border-radius: 7px;
 	background: transparent;
 	color: var(--dsw-label-caption);
 	cursor: pointer;
@@ -216,15 +250,15 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 26px;
-	height: 26px;
+	width: 30px;
+	height: 30px;
 	padding: 0;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 9px;
 	background: transparent;
 	color: var(--dsw-label-tertiary);
 	cursor: pointer;
-	transition: background-color 140ms ease, color 140ms ease;
+	transition: background-color 140ms var(--isx-ease), color 140ms var(--isx-ease);
 }
 
 .stripAction:hover {
@@ -233,13 +267,121 @@
 }
 
 .stripAction[data-active="true"] {
-	background: var(--dsw-selector);
+	background: var(--dsw-active);
 	color: var(--dsw-label-primary);
 }
 
 .stripAction:focus-visible {
 	outline: 2px solid var(--dsw-accent);
 	outline-offset: 1px;
+}
+
+/* ---------- `+` 添加工具标签弹出菜单（锚定浮层，Kettu 风格圆角与层级阴影） ---------- */
+
+.addMenu {
+	position: fixed;
+	z-index: 150;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	background: var(--dsw-layer-2);
+	color: var(--dsw-label-primary);
+	border: 1px solid var(--pw-surface-border);
+	border-radius: 14px;
+	box-shadow: var(--pw-shadow-floating);
+	font-size: var(--dsh-ui-font-135);
+}
+
+.addMenuItem {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 36px;
+	padding: 7px 8px 7px 10px;
+	border: 0;
+	border-radius: 9px;
+	background: transparent;
+	color: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 120ms var(--isx-ease), color 120ms var(--isx-ease);
+}
+
+.addMenuItem:hover,
+.addMenuItem:focus-visible {
+	background: var(--dsw-hover);
+	outline: none;
+}
+
+.addMenuItem:active {
+	background: var(--dsw-active);
+}
+
+.addMenuIcon {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	color: var(--dsw-label-secondary);
+	transition: color 120ms var(--isx-ease);
+}
+
+.addMenuIcon svg {
+	display: block;
+	width: 15px;
+	height: 15px;
+}
+
+.addMenuItem:hover .addMenuIcon,
+.addMenuItem:focus-visible .addMenuIcon {
+	color: var(--dsw-label-primary);
+}
+
+.addMenuLabel {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.addMenuKey {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border: 1px solid var(--dsw-border-l2);
+	border-bottom-width: 1.5px;
+	border-radius: 6px;
+	background: var(--dsw-hover);
+	color: var(--dsw-label-tertiary);
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tabItem,
+	.stripAction,
+	.addMenuItem,
+	.addMenuIcon {
+		transition: none;
+	}
 }
 
 /* 窄宽抽屉（约 330~360px 及以下）：紧凑一点，但每项仍保留图标、可读名称与关闭键。 */

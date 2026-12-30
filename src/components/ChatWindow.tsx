@@ -53,7 +53,7 @@ import { useI18n } from "@/i18n";
 import { fmtDuration, fmtPercent, fmtThroughput, fmtTokens } from "@/lib/format";
 import { fileIconSrc } from "@/lib/file-icons";
 import type { ToolCardState } from "@/hooks/usePiWeb";
-import type { ContextResource, TrajTokens, WebMessage, WebStats } from "@/lib/types";
+import type { ContextResource, TrajTokens, WebMessage, WebModelReference, WebStats } from "@/lib/types";
 import {
 	extractWebQuery,
 	formatWebUrlLabel,
@@ -1421,8 +1421,61 @@ const UserMessage = memo(function UserMessage({
 /**
  * extraIndexes：不属于模型回合、但要显示在对话里的消息——扩展注入的消息（custom）和用户的 `!` 命令
  * （bashExecution）。它们按出现顺序排进所在回合的过程里。
+ * modelChange：紧邻的连续模型切换合并成一组，只渲染首条 from → 末条 to。
  */
-type Turn = { key: string; userIndex: number; assistantIndexes: number[]; extraIndexes: number[]; noticeIndex?: number };
+type ModelChangeGroup = {
+	from: WebModelReference;
+	to: WebModelReference;
+	/** 完整链路节点（首条 from → 每一跳的 to），用于 (i) 的 tooltip / aria-label。 */
+	chain: WebModelReference[];
+	/** 合并进本组的原始消息下标（按出现顺序）。 */
+	indexes: number[];
+};
+
+type Turn = {
+	key: string;
+	userIndex: number;
+	assistantIndexes: number[];
+	extraIndexes: number[];
+	noticeIndex?: number;
+	modelChange?: ModelChangeGroup;
+};
+
+function sameModelRef(a: WebModelReference, b: WebModelReference): boolean {
+	return a.provider === b.provider && a.id === b.id;
+}
+
+/**
+ * 合并一组紧邻的 modelChange 消息：
+ * - 起点 = 首条 from，终点 = 末条 to，保留中间跳；
+ * - 若最终切回出发模型（from 与 to 的 provider/id 相同，例如 A → B → A），返回 null 整组不显示。
+ */
+function coalesceModelChanges(messages: WebMessage[], indexes: number[]): ModelChangeGroup | null {
+	const hops: Array<{ index: number; from: WebModelReference; to: WebModelReference }> = [];
+	for (const index of indexes) {
+		const change = messages[index]?.modelChange;
+		if (change?.from && change?.to) hops.push({ index, from: change.from, to: change.to });
+	}
+	if (hops.length === 0) return null;
+	const first = hops[0]!;
+	const last = hops[hops.length - 1]!;
+	if (sameModelRef(first.from, last.to)) return null;
+	const chain: WebModelReference[] = [];
+	const push = (ref: WebModelReference) => {
+		const tail = chain[chain.length - 1];
+		if (!tail || !sameModelRef(tail, ref)) chain.push(ref);
+	};
+	for (const hop of hops) {
+		push(hop.from);
+		push(hop.to);
+	}
+	return {
+		from: first.from,
+		to: last.to,
+		chain,
+		indexes: hops.map((hop) => hop.index),
+	};
+}
 
 function buildTurns(messages: WebMessage[]): Turn[] {
 	const out: Turn[] = [];
@@ -1431,11 +1484,44 @@ function buildTurns(messages: WebMessage[]): Turn[] {
 		const last = turn?.assistantIndexes[turn.assistantIndexes.length - 1];
 		return last !== undefined && isFinalAnswer(messages[last]);
 	};
-	messages.forEach((m, i) => {
+	for (let i = 0; i < messages.length; i += 1) {
+		const m = messages[i]!;
 		if (m.role === "user") {
 			cur = { key: `u${i}`, userIndex: i, assistantIndexes: [], extraIndexes: [] };
 			out.push(cur);
-		} else if (m.role === "summary" || m.role === "modelChange") {
+		} else if (m.role === "modelChange") {
+			// 相邻且中间没有任何可显示角色（user/assistant/bash/custom/summary）的 modelChange 合并成一条时间线提示；
+			// 仅被 toolResult/other 这类本就不参与排版的消息隔开时，仍视为相邻。
+			let end = i;
+			const indexes: number[] = [i];
+			while (end + 1 < messages.length) {
+				const next = messages[end + 1]!;
+				if (next.role === "modelChange") {
+					end += 1;
+					indexes.push(end);
+					continue;
+				}
+				if (next.role === "toolResult" || next.role === "other") {
+					end += 1;
+					continue;
+				}
+				break;
+			}
+			const group = coalesceModelChanges(messages, indexes);
+			if (group) {
+				const noticeIndex = group.indexes[0] ?? i;
+				out.push({
+					key: `notice-${messages[noticeIndex]?.id ?? noticeIndex}`,
+					userIndex: -1,
+					assistantIndexes: [],
+					extraIndexes: [],
+					noticeIndex,
+					modelChange: group,
+				});
+			}
+			cur = null;
+			i = end;
+		} else if (m.role === "summary") {
 			// 时间线事件可以切在回合中间，保留它前后的消息顺序。
 			out.push({ key: `notice-${m.id ?? i}`, userIndex: -1, assistantIndexes: [], extraIndexes: [], noticeIndex: i });
 			cur = null;
@@ -1456,7 +1542,7 @@ function buildTurns(messages: WebMessage[]): Turn[] {
 			}
 			cur.assistantIndexes.push(i);
 		}
-	});
+	}
 	return out;
 }
 
@@ -1770,19 +1856,31 @@ const CompactionRow = memo(function CompactionRow({ message }: { message?: WebMe
 	);
 });
 
-const ModelChangeRow = memo(function ModelChangeRow({ message }: { message: WebMessage }) {
+/** 名称里与 provider 重复的 ` · provider` 后缀在紧凑主标签中省略。 */
+function shortModelName(ref: WebModelReference): string {
+	const raw = (ref.name ?? "").trim() || ref.id;
+	const suffix = ` · ${ref.provider}`;
+	if (raw.toLowerCase().endsWith(suffix.toLowerCase())) {
+		const stripped = raw.slice(0, raw.length - suffix.length).trim();
+		if (stripped) return stripped;
+	}
+	return raw;
+}
+
+const ModelChangeRow = memo(function ModelChangeRow({ message, group }: { message: WebMessage; group: ModelChangeGroup }) {
 	const { t } = useI18n();
-	if (!message.modelChange) return null;
-	const { from, to } = message.modelChange;
-	const label = t.modelChanged.replace(/\{(from|to)\}/g, (_, key) => key === "from" ? from.name : to.name);
-	const detail = `${from.provider}/${from.id} → ${to.provider}/${to.id}`;
+	const { from, to, chain } = group;
+	const fromShort = shortModelName(from);
+	const toShort = shortModelName(to);
+	const label = t.modelChanged.replace(/\{(from|to)\}/g, (_, key) => key === "from" ? fromShort : toShort);
+	const detail = chain.map((ref) => `${ref.provider}/${ref.id}`).join(" → ");
 	const rule = <span aria-hidden="true" className="min-w-1 flex-1 border-t" style={{ borderColor: "var(--dsw-border-l2)" }} />;
 	return (
 		<div className="pw-line" data-role="modelChange" data-message-id={message.id} style={{ gap: "clamp(4px, 1.25vw, 12px)", lineHeight: 1.5 }}>
 			{rule}
 			<span className="flex min-w-0 items-center gap-1.5 text-center sm:gap-2">
 				<IconCubeOutline16 aria-hidden="true" className="shrink-0" />
-				<span className="min-w-0 text-balance [overflow-wrap:anywhere]">{label}</span>
+				<span className="min-w-0 truncate whitespace-nowrap" title={label}>{label}</span>
 				<span className="flex shrink-0 items-center" title={detail} aria-label={detail} role="img">
 					<IconInfoOutline16 size={13} aria-hidden="true" />
 				</span>
@@ -2111,6 +2209,7 @@ export function ChatWindow({
 				return !anchor.id && !msg.id && anchor.timestamp !== undefined && msg.timestamp === anchor.timestamp && msg.role === anchor.role;
 			};
 			if (matchIndex(turn.noticeIndex) || matchIndex(turn.userIndex)) return true;
+			if (turn.modelChange?.indexes.some(matchIndex)) return true;
 			return turn.assistantIndexes.some(matchIndex) || turn.extraIndexes.some(matchIndex);
 		};
 		let origin = prev.origin;
@@ -2339,7 +2438,7 @@ export function ChatWindow({
 							return (
 								<div key={turn.key} data-turn-slot={ti} ref={slotRef(ti)} className={compactSpacing ? "mt-2 first:mt-0" : "mt-7 first:mt-0"}>
 									{notice?.role === "modelChange" ? (
-										<ModelChangeRow message={notice} />
+										turn.modelChange ? <ModelChangeRow message={notice} group={turn.modelChange} /> : null
 									) : notice?.summaryKind === "compaction" ? (
 										<CompactionRow message={notice} />
 									) : notice ? (

@@ -80,12 +80,12 @@ describe("chat timeline notices", () => {
 		expect(order(container)).toEqual(["user", "summary"]);
 	});
 
-	it("shows the two model names at the point where the model switched", () => {
+	it("shows a single model change as a compact one-line notice and strips the redundant provider suffix", () => {
 		const notice: WebMessage = {
 			role: "modelChange", id: "m1", content: [],
 			modelChange: {
-				from: { provider: "openai", id: "astra", name: "GPT-6.2 Astra" },
-				to: { provider: "openai", id: "sol", name: "GPT-6.2 Sol" },
+				from: { provider: "openai", id: "astra", name: "GPT-6.2 Astra · openai" },
+				to: { provider: "openai", id: "sol", name: "GPT-6.2 Sol · openai" },
 			},
 		};
 		const { container } = render(<ChatWindow messages={[
@@ -94,9 +94,94 @@ describe("chat timeline notices", () => {
 			{ role: "user", id: "u2", content: text("q2"), timestamp: 3 },
 		]} tools={{}} isStreaming={false} />);
 
-		expect(screen.getByText("模型已从 GPT-6.2 Astra 更改为 GPT-6.2 Sol。")).toBeTruthy();
+		const label = screen.getByText("GPT-6.2 Astra → GPT-6.2 Sol");
+		expect(label.className).toContain("whitespace-nowrap");
 		expect(screen.getByTitle("openai/astra → openai/sol")).toBeTruthy();
+		expect(screen.getByRole("img", { name: "openai/astra → openai/sol" })).toBeTruthy();
+		expect(screen.queryByText("GPT-6.2 Astra · openai")).toBeNull();
 		expect(screen.queryByText("上下文已压缩")).toBeNull();
+		expect(order(container)).toEqual(["user", "modelChange", "user"]);
+	});
+
+	it("coalesces consecutive model changes A→B→C into one A → C notice with the full chain in the tooltip", () => {
+		const A = { provider: "openai", id: "astra", name: "GPT-6.2 Astra" };
+		const B = { provider: "openai", id: "sol", name: "GPT-6.2 Sol" };
+		const C = { provider: "anthropic", id: "claude", name: "Claude 4.6" };
+		const change = (id: string, from: typeof A, to: typeof A): WebMessage => ({
+			role: "modelChange", id, content: [], modelChange: { from, to },
+		});
+		const { container } = render(<ChatWindow messages={[
+			{ role: "user", id: "u1", content: text("q"), timestamp: 1 },
+			change("m1", A, B),
+			change("m2", B, C),
+			{ role: "user", id: "u2", content: text("q2"), timestamp: 4 },
+		]} tools={{}} isStreaming={false} />);
+
+		expect(screen.getAllByText("GPT-6.2 Astra → Claude 4.6")).toHaveLength(1);
+		expect(screen.queryByText(/GPT-6\.2 Sol/)).toBeNull();
+		expect(screen.getByTitle("openai/astra → openai/sol → anthropic/claude")).toBeTruthy();
+		expect(screen.getByRole("img", { name: "openai/astra → openai/sol → anthropic/claude" })).toBeTruthy();
+		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(1);
+		expect(order(container)).toEqual(["user", "modelChange", "user"]);
+	});
+
+	it("hides an entire A→B→A round trip that switched back to the original model", () => {
+		const A = { provider: "openai", id: "astra", name: "GPT-6.2 Astra" };
+		const B = { provider: "openai", id: "sol", name: "GPT-6.2 Sol" };
+		const change = (id: string, from: typeof A, to: typeof A): WebMessage => ({
+			role: "modelChange", id, content: [], modelChange: { from, to },
+		});
+		const { container } = render(<ChatWindow messages={[
+			{ role: "user", id: "u1", content: text("q"), timestamp: 1 },
+			change("m1", A, B),
+			change("m2", B, A),
+			{ role: "user", id: "u2", content: text("q2"), timestamp: 3 },
+		]} tools={{}} isStreaming={false} />);
+
+		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(0);
+		expect(screen.queryByText(/GPT-6\.2/)).toBeNull();
+		expect(screen.queryByTitle(/openai\/astra/)).toBeNull();
+		expect(order(container)).toEqual(["user", "user"]);
+	});
+
+	it("keeps model changes separated by other messages as separate notices", () => {
+		const A = { provider: "openai", id: "astra", name: "GPT-6.2 Astra" };
+		const B = { provider: "openai", id: "sol", name: "GPT-6.2 Sol" };
+		const C = { provider: "anthropic", id: "claude", name: "Claude 4.6" };
+		const change = (id: string, from: typeof A, to: typeof A): WebMessage => ({
+			role: "modelChange", id, content: [], modelChange: { from, to },
+		});
+		const { container } = render(<ChatWindow messages={[
+			change("m1", A, B),
+			{ role: "user", id: "u1", content: text("q"), timestamp: 1 },
+			change("m2", B, C),
+		]} tools={{}} isStreaming={false} />);
+
+		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(2);
+		expect(screen.getByText("GPT-6.2 Astra → GPT-6.2 Sol")).toBeTruthy();
+		expect(screen.getByText("GPT-6.2 Sol → Claude 4.6")).toBeTruthy();
+		expect(screen.getByTitle("openai/astra → openai/sol")).toBeTruthy();
+		expect(screen.getByTitle("openai/sol → anthropic/claude")).toBeTruthy();
+	});
+
+	it("still coalesces consecutive model changes separated only by non-rendered toolResult / other entries", () => {
+		const A = { provider: "openai", id: "astra", name: "GPT-6.2 Astra" };
+		const B = { provider: "openai", id: "sol", name: "GPT-6.2 Sol" };
+		const C = { provider: "anthropic", id: "claude", name: "Claude 4.6" };
+		const change = (id: string, from: typeof A, to: typeof A): WebMessage => ({
+			role: "modelChange", id, content: [], modelChange: { from, to },
+		});
+		const { container } = render(<ChatWindow messages={[
+			{ role: "user", id: "u1", content: text("q"), timestamp: 1 },
+			change("m1", A, B),
+			{ role: "toolResult", id: "tr1", content: [] },
+			change("m2", B, C),
+			{ role: "user", id: "u2", content: text("q2"), timestamp: 4 },
+		]} tools={{}} isStreaming={false} />);
+
+		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(1);
+		expect(screen.getAllByText("GPT-6.2 Astra → Claude 4.6")).toHaveLength(1);
+		expect(screen.getByTitle("openai/astra → openai/sol → anthropic/claude")).toBeTruthy();
 		expect(order(container)).toEqual(["user", "modelChange", "user"]);
 	});
 });

@@ -1,7 +1,16 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconAlertCircle14, IconCheckOutline14, IconCloseOutline14, IconRefreshOutline14, IconStopFill16, IconTerminalOutline14 } from "@/components/icons";
+import {
+	IconAlertCircle14,
+	IconCheckOutline14,
+	IconCloseOutline14,
+	IconGlobeOutline14,
+	IconRefreshOutline14,
+	IconStopFill16,
+	IconTerminalOutline14,
+} from "@/components/icons";
+import { useI18n } from "@/i18n";
 import { useBoardT } from "@/i18n-board";
 import type { BoardPanelProps } from "@/lib/contracts/kettu-refresh";
 import {
@@ -12,15 +21,17 @@ import {
 	type TerminalPartitionResult,
 } from "@/lib/kettu-board-client";
 import { formatElapsedDuration, type DurationFormatLabels } from "@/lib/session-island";
-import { closeTerminalTab, fetchTerminalSnapshot } from "@/lib/terminal-client";
+import { closeTerminalTab, fetchTerminalSnapshot, interruptTerminal } from "@/lib/terminal-client";
 import type { TerminalInfo } from "@/lib/terminal-types";
 import { IconHistoryClock14 } from "./BoardIcons";
 import { BoardSection, type BoardSectionShellProps } from "./BoardSection";
 import { StatusRow } from "./StatusRow";
 import css from "./BoardPanel.module.css";
 
-const STOP_ARM_MS = 4000;
-const STOP_FAILED_MS = 4000;
+/** 关闭标签并结束进程的二次确认窗口。 */
+const CLOSE_ARM_MS = 4000;
+const CLOSE_FAILED_MS = 4000;
+const INTERRUPT_FAILED_MS = 4000;
 /** 有前台活跃命令的终端快照轮询间隔。 */
 const SNAPSHOT_ACTIVE_MS = 5000;
 /** 空闲 shell 的终端快照轮询间隔。 */
@@ -37,10 +48,19 @@ export interface TerminalsSectionProps {
 	onOpenDrawerSection?: BoardPanelProps["onOpenDrawerSection"];
 }
 
+function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+	if (!set.has(id)) return set;
+	const next = new Set(set);
+	next.delete(id);
+	return next;
+}
+
 /**
  * 卡片 3 — 终端卡片（无活跃/错误项默认收起约 50px 高）：
  * - 左「终端 ›」，右 小圆点 + 真实历史摘要；存在终端记录时显示「运行记录」按钮以展开查看已有记录；
- * - 展开查看活跃终端实时输出、两击确认停止、单层或次级「已结束 · N」抽屉，点击具体条目才用 onOpenTerminal(id) 打开。
+ * - 展开查看活跃终端实时输出；「停止」只发送 Ctrl+C（interruptTerminal），不关闭标签；
+ *   「关闭」走两击确认后调用 closeTerminalTab 结束进程并移除标签；
+ * - 行内展示检测到的本地 URL 与智能体启动徽标，点击具体条目用 onOpenTerminal(id) 打开。
  */
 export const TerminalsSection = memo(function TerminalsSection({
 	shell,
@@ -52,8 +72,11 @@ export const TerminalsSection = memo(function TerminalsSection({
 	onOpenTerminal,
 }: TerminalsSectionProps) {
 	const { t } = useBoardT();
-	const [stopPhase, setStopPhase] = useState<{ id: string; state: "armed" | "failed" } | null>(null);
-	const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
+	const { t: baseT } = useI18n();
+	const [closePhase, setClosePhase] = useState<{ id: string; state: "armed" | "failed" } | null>(null);
+	const [closingIds, setClosingIds] = useState<ReadonlySet<string>>(() => new Set());
+	const [interruptingIds, setInterruptingIds] = useState<ReadonlySet<string>>(() => new Set());
+	const [interruptFailedIds, setInterruptFailedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [outputLines, setOutputLines] = useState<Record<string, string>>({});
 	const [inlineHistoryOpen, setInlineHistoryOpen] = useState(false);
 	const aliveRef = useRef(true);
@@ -68,8 +91,10 @@ export const TerminalsSection = memo(function TerminalsSection({
 	const { active: activeTerminals, folded: endedTerminals, singleLayer, hasMore, failedCount } = partition;
 
 	useEffect(() => {
-		setStopPhase(null);
-		setStoppingIds(new Set());
+		setClosePhase(null);
+		setClosingIds(new Set());
+		setInterruptingIds(new Set());
+		setInterruptFailedIds(new Set());
 		setOutputLines({});
 		setInlineHistoryOpen(false);
 	}, [scopeKey]);
@@ -81,34 +106,52 @@ export const TerminalsSection = memo(function TerminalsSection({
 	}, [shell.open, activeTerminals.length, endedTerminals.length]);
 
 	useEffect(() => {
-		if (!stopPhase) return;
-		const delay = stopPhase.state === "armed" ? STOP_ARM_MS : STOP_FAILED_MS;
+		if (!closePhase) return;
+		const delay = closePhase.state === "armed" ? CLOSE_ARM_MS : CLOSE_FAILED_MS;
 		const timer = setTimeout(() => {
-			setStopPhase((cur) => (cur?.id === stopPhase.id && cur.state === stopPhase.state ? null : cur));
+			setClosePhase((cur) => (cur?.id === closePhase.id && cur.state === closePhase.state ? null : cur));
 		}, delay);
 		return () => clearTimeout(timer);
-	}, [stopPhase]);
+	}, [closePhase]);
 
 	useEffect(() => {
-		if (stopPhase && stopPhase.state === "armed" && !activeTerminals.some((item) => item.id === stopPhase.id)) {
-			setStopPhase(null);
+		if (interruptFailedIds.size === 0) return;
+		const timer = setTimeout(() => {
+			setInterruptFailedIds(new Set());
+		}, INTERRUPT_FAILED_MS);
+		return () => clearTimeout(timer);
+	}, [interruptFailedIds]);
+
+	useEffect(() => {
+		if (closePhase && closePhase.state === "armed" && !activeTerminals.some((item) => item.id === closePhase.id)) {
+			setClosePhase(null);
 		}
-		if (stoppingIds.size > 0) {
+		if (closingIds.size > 0) {
 			const alive = new Set(activeTerminals.map((item) => item.id));
 			let changed = false;
 			const next = new Set<string>();
-			for (const id of stoppingIds) {
+			for (const id of closingIds) {
 				if (alive.has(id)) next.add(id);
 				else changed = true;
 			}
-			if (changed) setStoppingIds(next);
+			if (changed) setClosingIds(next);
 		}
-	}, [activeTerminals, stopPhase, stoppingIds]);
+		if (interruptingIds.size > 0 || interruptFailedIds.size > 0) {
+			const alive = new Set(activeTerminals.map((item) => item.id));
+			const nextBusy = new Set<string>();
+			for (const id of interruptingIds) if (alive.has(id)) nextBusy.add(id);
+			if (nextBusy.size !== interruptingIds.size) setInterruptingIds(nextBusy);
+			const nextFailed = new Set<string>();
+			for (const id of interruptFailedIds) if (alive.has(id)) nextFailed.add(id);
+			if (nextFailed.size !== interruptFailedIds.size) setInterruptFailedIds(nextFailed);
+		}
+	}, [activeTerminals, closePhase, closingIds, interruptingIds, interruptFailedIds]);
 
-	const executeStop = useCallback(
+	/** 破坏性关闭：结束底层的 shell 进程并移除标签，必须二次确认。 */
+	const executeClose = useCallback(
 		(termId: string) => {
-			setStopPhase(null);
-			setStoppingIds((prev) => {
+			setClosePhase(null);
+			setClosingIds((prev) => {
 				const next = new Set(prev);
 				next.add(termId);
 				return next;
@@ -116,35 +159,55 @@ export const TerminalsSection = memo(function TerminalsSection({
 			void closeTerminalTab(scopeKey, termId, { optimistic: false })
 				.then(() => {
 					if (!aliveRef.current) return;
-					setStoppingIds((prev) => {
-						if (!prev.has(termId)) return prev;
-						const next = new Set(prev);
-						next.delete(termId);
-						return next;
-					});
+					setClosingIds((prev) => withoutId(prev, termId));
 				})
 				.catch(() => {
 					if (!aliveRef.current) return;
-					setStoppingIds((prev) => {
-						const next = new Set(prev);
-						next.delete(termId);
-						return next;
-					});
-					setStopPhase({ id: termId, state: "failed" });
+					setClosingIds((prev) => withoutId(prev, termId));
+					setClosePhase({ id: termId, state: "failed" });
 				});
 		},
 		[scopeKey],
 	);
 
-	const handleStopClick = useCallback(
+	const handleCloseClick = useCallback(
 		(term: TerminalInfo) => {
-			if (stopPhase?.id === term.id && stopPhase.state === "armed") {
-				executeStop(term.id);
+			if (closePhase?.id === term.id && closePhase.state === "armed") {
+				executeClose(term.id);
 				return;
 			}
-			setStopPhase({ id: term.id, state: "armed" });
+			setClosePhase({ id: term.id, state: "armed" });
 		},
-		[executeStop, stopPhase],
+		[executeClose, closePhase],
+	);
+
+	/** 停止：发送 Ctrl+C 中断当前命令，终端标签与 shell 保持存活。 */
+	const handleInterruptClick = useCallback(
+		(term: TerminalInfo) => {
+			if (term.state !== "running") return;
+			setInterruptFailedIds((prev) => withoutId(prev, term.id));
+			setInterruptingIds((prev) => {
+				if (prev.has(term.id)) return prev;
+				const next = new Set(prev);
+				next.add(term.id);
+				return next;
+			});
+			void interruptTerminal(scopeKey, term.id)
+				.then(() => {
+					if (!aliveRef.current) return;
+					setInterruptingIds((prev) => withoutId(prev, term.id));
+				})
+				.catch(() => {
+					if (!aliveRef.current) return;
+					setInterruptingIds((prev) => withoutId(prev, term.id));
+					setInterruptFailedIds((prev) => {
+						const next = new Set(prev);
+						next.add(term.id);
+						return next;
+					});
+				});
+		},
+		[scopeKey],
 	);
 
 	const ongoingKey = useMemo(
@@ -236,11 +299,90 @@ export const TerminalsSection = memo(function TerminalsSection({
 		</button>
 	) : undefined;
 
+	/** 检测到的本地 URL 与智能体启动徽标（仅真实存在时渲染）。 */
+	const renderMeta = (term: TerminalInfo) => {
+		const urls = term.urls ?? [];
+		const launcher = term.launchedBy;
+		const agentLabel = launcher?.kind === "agent"
+			? (launcher.label || launcher.provider || launcher.modelId || "").trim()
+			: "";
+		const isAgent = launcher?.kind === "agent";
+		if (urls.length === 0 && !isAgent) return undefined;
+		return (
+			<div
+				data-testid={`board-term-meta-${term.id}`}
+				style={{
+					position: "relative",
+					zIndex: 2,
+					display: "flex",
+					alignItems: "center",
+					gap: 5,
+					minWidth: 0,
+					pointerEvents: "auto",
+				}}
+			>
+				{isAgent && (
+					<span
+						data-testid={`board-term-agent-${term.id}`}
+						title={baseT.terminalLaunchedByAgent.replace("{label}", agentLabel || baseT.terminalAgentFallback)}
+						style={{
+							flex: "none",
+							display: "inline-flex",
+							alignItems: "center",
+							height: 16,
+							padding: "0 6px",
+							borderRadius: 999,
+							background: "color-mix(in srgb, var(--dsw-accent) 12%, transparent)",
+							color: "var(--dsw-accent)",
+							fontSize: 10,
+							fontWeight: 600,
+							whiteSpace: "nowrap",
+						}}
+					>
+						{agentLabel ? `${baseT.terminalAgentBadge} · ${agentLabel}` : baseT.terminalAgentBadge}
+					</span>
+				)}
+				{urls.map((url, index) => (
+					<a
+						key={`${url.url}-${index}`}
+						href={url.url}
+						target="_blank"
+						rel="noopener noreferrer"
+						data-testid={index === 0 ? `board-term-url-${term.id}` : `board-term-url-${term.id}-${index}`}
+						title={url.url}
+						onClick={(event) => event.stopPropagation()}
+						style={{
+							flex: "0 1 auto",
+							display: "inline-flex",
+							alignItems: "center",
+							gap: 3,
+							minWidth: 0,
+							maxWidth: "100%",
+							height: 16,
+							padding: "0 6px",
+							borderRadius: 999,
+							background: "var(--dsw-hover)",
+							color: "var(--dsw-accent)",
+							fontSize: 10.5,
+							textDecoration: "none",
+							whiteSpace: "nowrap",
+						}}
+					>
+						<IconGlobeOutline14 size={10} aria-hidden="true" style={{ flex: "none" }} />
+						<span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{url.display}</span>
+					</a>
+				))}
+			</div>
+		);
+	};
+
 	const renderActiveRow = (term: TerminalInfo) => {
 		const activeCmd = hasActiveCommand(term);
-		const isStopping = stoppingIds.has(term.id);
-		const isArmed = !isStopping && stopPhase?.id === term.id && stopPhase.state === "armed";
-		const isFailedStop = !isStopping && stopPhase?.id === term.id && stopPhase.state === "failed";
+		const isClosing = closingIds.has(term.id);
+		const isCloseArmed = !isClosing && closePhase?.id === term.id && closePhase.state === "armed";
+		const isCloseFailed = !isClosing && closePhase?.id === term.id && closePhase.state === "failed";
+		const isInterrupting = interruptingIds.has(term.id);
+		const isInterruptFailed = interruptFailedIds.has(term.id);
 		const elapsed = typeof term.startedAt === "number" ? formatElapsedDuration(now - term.startedAt, durationLabels) : undefined;
 		const output = outputLines[term.id] ?? "";
 		const title = activeCmd && term.processName ? term.processName : term.title || term.shell.name;
@@ -267,32 +409,66 @@ export const TerminalsSection = memo(function TerminalsSection({
 					</span>
 				}
 				trailing={
-					isStopping ? (
-						<span className={css.stopNote} data-testid={`board-term-stopping-${term.id}`}>
-							{t("termStopping")}
-						</span>
-					) : isFailedStop ? (
-						<span className={`${css.stopNote} ${css.stopNoteError}`} data-testid={`board-term-stop-failed-${term.id}`}>
-							{t("termStopFailed")}
+					isClosing ? (
+						<span className={css.stopNote} data-testid={`board-term-closing-${term.id}`}>
+							{baseT.terminalClosing}
 						</span>
 					) : (
-						<button
-							type="button"
-							className={css.stopBtn}
-							data-testid={`board-term-stop-${term.id}`}
-							data-stop-state={isArmed ? "armed" : "idle"}
-							aria-label={isArmed ? t("termStopConfirmTip") : `${t("termStop")} ${title}`}
-							title={isArmed ? t("termStopConfirmTip") : t("termStop")}
-							onClick={(event) => {
-								event.stopPropagation();
-								handleStopClick(term);
-							}}
-						>
-							<IconStopFill16 size={10} aria-hidden="true" />
-							<span>{isArmed ? t("termStopConfirm") : t("termStop")}</span>
-						</button>
+						<>
+							{isInterruptFailed ? (
+								<span
+									className={`${css.stopNote} ${css.stopNoteError}`}
+									data-testid={`board-term-stop-failed-${term.id}`}
+								>
+									{baseT.terminalStopFailed}
+								</span>
+							) : (
+								<button
+									type="button"
+									className={css.stopBtn}
+									data-testid={`board-term-stop-${term.id}`}
+									data-stop-state={isInterrupting ? "stopping" : "idle"}
+									disabled={term.state !== "running" || isInterrupting}
+									aria-label={isInterrupting ? baseT.terminalInterrupting : `${baseT.terminalStop} ${title}`}
+									title={baseT.terminalStopHint}
+									onClick={(event) => {
+										event.stopPropagation();
+										handleInterruptClick(term);
+									}}
+								>
+									<IconStopFill16 size={9} aria-hidden="true" />
+									<span>{isInterrupting ? baseT.terminalInterrupting : baseT.terminalStop}</span>
+								</button>
+							)}
+							{isCloseFailed ? (
+								<span
+									className={`${css.stopNote} ${css.stopNoteError}`}
+									data-testid={`board-term-close-failed-${term.id}`}
+								>
+									{baseT.terminalCloseFailed}
+								</span>
+							) : (
+								<button
+									type="button"
+									className={css.stopBtn}
+									data-testid={`board-term-close-${term.id}`}
+									data-stop-state={isCloseArmed ? "armed" : "idle"}
+									data-close-state={isCloseArmed ? "armed" : "idle"}
+									aria-label={isCloseArmed ? baseT.terminalCloseConfirmTip : `${baseT.terminalCloseTab} ${title}`}
+									title={isCloseArmed ? baseT.terminalCloseConfirmTip : baseT.terminalCloseTab}
+									onClick={(event) => {
+										event.stopPropagation();
+										handleCloseClick(term);
+									}}
+								>
+									<IconCloseOutline14 size={9} aria-hidden="true" />
+									<span>{isCloseArmed ? baseT.terminalCloseConfirm : baseT.terminalCloseAction}</span>
+								</button>
+							)}
+						</>
 					)
 				}
+				subother={renderMeta(term)}
 				onClick={onOpenTerminal ? () => onOpenTerminal(term.id) : undefined}
 				clickLabel={`${t("openTerminal")}: ${title}`}
 			/>
@@ -323,6 +499,7 @@ export const TerminalsSection = memo(function TerminalsSection({
 						{term.error || term.cwd || term.shell.name}
 					</span>
 				}
+				subother={renderMeta(term)}
 				onClick={onOpenTerminal ? () => onOpenTerminal(term.id) : undefined}
 				clickLabel={`${t("openTerminal")}: ${title}`}
 			/>

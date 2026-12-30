@@ -1,16 +1,19 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { safeLocalStorage } from "@/lib/browser-storage";
 import { clientFetch as fetch } from "@/lib/client-fetch";
 import { pollEventStream, usesEventPolling } from "@/lib/chat/event-stream";
-import type {
-	TerminalBusEvent,
-	TerminalCleanupFailure,
-	TerminalEnvironment,
-	TerminalInfo,
-	TerminalShell,
-	TerminalSnapshot,
-	TerminalSupport,
+import {
+	TERMINAL_PLACEMENT_STORAGE_KEY,
+	type TerminalBusEvent,
+	type TerminalCleanupFailure,
+	type TerminalEnvironment,
+	type TerminalInfo,
+	type TerminalPlacement,
+	type TerminalShell,
+	type TerminalSnapshot,
+	type TerminalSupport,
 } from "@/lib/terminal-types";
 
 export interface TerminalOutputFrame {
@@ -293,6 +296,61 @@ async function unwrapResponse<T>(res: Response): Promise<T> {
 		throw new TerminalApiError(res.status, body?.error || `HTTP ${res.status}`);
 	}
 	return body.data as T;
+}
+
+/** Load the persisted terminal placement; invalid or blocked storage falls back to the side drawer. */
+export function loadTerminalPlacement(): TerminalPlacement {
+	try {
+		const stored = safeLocalStorage.getItem(TERMINAL_PLACEMENT_STORAGE_KEY);
+		if (stored === "side" || stored === "bottom" || stored === "floating") return stored;
+	} catch {
+		// Storage blocked: fall back silently.
+	}
+	return "side";
+}
+
+/** Persist the terminal placement (side / bottom / floating). */
+export function saveTerminalPlacement(placement: TerminalPlacement): void {
+	if (placement !== "side" && placement !== "bottom" && placement !== "floating") return;
+	try {
+		safeLocalStorage.setItem(TERMINAL_PLACEMENT_STORAGE_KEY, placement);
+	} catch {
+		// safeLocalStorage keeps a memory fallback; ignore unexpected storage errors.
+	}
+}
+
+function extractTerminalInfo(data: unknown): TerminalInfo | null {
+	if (!data || typeof data !== "object") return null;
+	const record = data as Record<string, unknown>;
+	for (const candidate of [record.terminal, record.info, record]) {
+		if (candidate && typeof candidate === "object" && typeof (candidate as { id?: unknown }).id === "string") {
+			return candidate as TerminalInfo;
+		}
+	}
+	return null;
+}
+
+/**
+ * Send Ctrl+C (SIGINT) to the foreground process without closing the terminal tab.
+ * Updates the client store with the terminal state returned by the host.
+ */
+export async function interruptTerminal(scopeKey: string, id: string): Promise<TerminalInfo> {
+	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/interrupt`, {
+		method: "POST",
+		headers: terminalRequestHeaders(id, scopeKey),
+		body: JSON.stringify({}),
+	});
+	const data = await unwrapResponse<unknown>(res);
+	const terminal = extractTerminalInfo(data);
+	if (terminal) {
+		bumpScopeMutation(scopeKey || terminal.sessionPath);
+		upsertTerminalInfo(terminal);
+		return terminal;
+	}
+	const existing = terminalsForScope(currentState, scopeKey).find((item) => item.id === id)
+		?? Object.values(currentState.byScope).flat().find((item) => item.id === id);
+	if (existing) return existing;
+	throw new TerminalApiError(res.status, "Invalid interrupt response");
 }
 
 export async function refreshTerminalState(options: { sessionPath: string; cwd: string; scopeKey: string }): Promise<{
