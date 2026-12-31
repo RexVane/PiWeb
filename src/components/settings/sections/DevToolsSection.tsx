@@ -99,59 +99,108 @@ export function DevToolsSection() {
 										<span className={styles.diffPreviewDot} />
 										<span className={styles.diffPreviewDot} />
 										<span className={styles.diffPreviewDot} />
-										<span className={styles.diffPreviewFile} />
+										<span className={styles.diffPreviewTitle}>server.ts</span>
+										<span className={styles.diffPreviewStats}>
+											<span className={styles.diffStatDel}>-1</span>
+											<span className={styles.diffStatAdd}>+2</span>
+										</span>
 									</span>
 									{item.id === "unified" ? (
 										<span className={styles.diffPreviewUnified}>
 											<span className={styles.diffLineRow}>
-												<span className={styles.diffGutter}>12</span>
-												<span className={styles.diffCodeCtx} style={{ width: "54%" }} />
+												<span className={styles.diffGutterDual}>
+													<span>12</span>
+													<span>12</span>
+												</span>
+												<span className={styles.diffMarker}> </span>
+												<span className={styles.diffCodeText}>const port = config.port;</span>
 											</span>
 											<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
+												<span className={styles.diffGutterDual}>
+													<span>13</span>
+													<span> </span>
+												</span>
 												<span className={styles.diffMarker}>-</span>
-												<span className={styles.diffCodeDel} style={{ width: "74%" }} />
+												<span className={styles.diffCodeText}>
+													const host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
+												</span>
 											</span>
 											<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+												<span className={styles.diffGutterDual}>
+													<span> </span>
+													<span>13</span>
+												</span>
 												<span className={styles.diffMarker}>+</span>
-												<span className={styles.diffCodeAdd} style={{ width: "82%" }} />
+												<span className={styles.diffCodeText}>
+													const host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
+												</span>
+											</span>
+											<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+												<span className={styles.diffGutterDual}>
+													<span> </span>
+													<span>14</span>
+												</span>
+												<span className={styles.diffMarker}>+</span>
+												<span className={styles.diffCodeText}>const local = true;</span>
 											</span>
 											<span className={styles.diffLineRow}>
-												<span className={styles.diffGutter}>14</span>
-												<span className={styles.diffCodeCtx} style={{ width: "42%" }} />
+												<span className={styles.diffGutterDual}>
+													<span>14</span>
+													<span>15</span>
+												</span>
+												<span className={styles.diffMarker}> </span>
+												<span className={styles.diffCodeText}>listen(host, port);</span>
 											</span>
 										</span>
 									) : (
 										<span className={styles.diffPreviewSplit}>
 											<span className={styles.diffSplitCol}>
 												<span className={styles.diffLineRow}>
-													<span className={styles.diffCodeCtx} style={{ width: "68%" }} />
+													<span className={styles.diffGutter}>12</span>
+													<span className={styles.diffMarker}> </span>
+													<span className={styles.diffCodeText}>const port = config.port;</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
+													<span className={styles.diffGutter}>13</span>
 													<span className={styles.diffMarker}>-</span>
-													<span className={styles.diffCodeDel} style={{ width: "76%" }} />
+													<span className={styles.diffCodeText}>
+														const host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
+													</span>
+												</span>
+												<span className={`${styles.diffLineRow} ${styles.diffLineEmpty}`}>
+													<span className={styles.diffGutter}> </span>
+													<span className={styles.diffMarker}> </span>
+													<span className={styles.diffCodeText}> </span>
 												</span>
 												<span className={styles.diffLineRow}>
-													<span className={styles.diffCodeCtx} style={{ width: "52%" }} />
-												</span>
-												<span className={styles.diffLineRow}>
-													<span className={styles.diffCodeCtx} style={{ width: "60%" }} />
+													<span className={styles.diffGutter}>14</span>
+													<span className={styles.diffMarker}> </span>
+													<span className={styles.diffCodeText}>listen(host, port);</span>
 												</span>
 											</span>
 											<span className={styles.diffSplitBridge} />
 											<span className={styles.diffSplitCol}>
 												<span className={styles.diffLineRow}>
-													<span className={styles.diffCodeCtx} style={{ width: "68%" }} />
+													<span className={styles.diffGutter}>12</span>
+													<span className={styles.diffMarker}> </span>
+													<span className={styles.diffCodeText}>const port = config.port;</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+													<span className={styles.diffGutter}>13</span>
 													<span className={styles.diffMarker}>+</span>
-													<span className={styles.diffCodeAdd} style={{ width: "82%" }} />
+													<span className={styles.diffCodeText}>
+														const host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
+													</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+													<span className={styles.diffGutter}>14</span>
 													<span className={styles.diffMarker}>+</span>
-													<span className={styles.diffCodeAdd} style={{ width: "64%" }} />
+													<span className={styles.diffCodeText}>const local = true;</span>
 												</span>
 												<span className={styles.diffLineRow}>
-													<span className={styles.diffCodeCtx} style={{ width: "60%" }} />
+													<span className={styles.diffGutter}>15</span>
+													<span className={styles.diffMarker}> </span>
+													<span className={styles.diffCodeText}>listen(host, port);</span>
 												</span>
 											</span>
 										</span>

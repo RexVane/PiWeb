@@ -441,7 +441,7 @@
 .diffPreview {
 	display: flex;
 	flex-direction: column;
-	height: 92px;
+	min-height: 122px;
 	border-radius: 10px;
 	overflow: hidden;
 	border: 1px solid var(--pw-pane-border, var(--dsw-border-l2));
@@ -451,27 +451,56 @@
 .diffPreviewBar {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	height: 18px;
-	padding: 0 8px;
+	gap: 5px;
+	height: 22px;
+	padding: 0 9px;
 	border-bottom: 1px solid var(--dsw-border-l1);
 	background: var(--dsw-hover);
 }
 
 .diffPreviewDot {
+	flex: none;
 	width: 5px;
 	height: 5px;
 	border-radius: 999px;
 	background: var(--dsw-border-l3);
 }
 
-.diffPreviewFile {
-	width: 44px;
-	height: 4px;
-	margin-left: 6px;
-	border-radius: 999px;
-	background: var(--dsw-label-caption);
-	opacity: 0.45;
+.diffPreviewTitle {
+	margin-left: 5px;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	line-height: 1;
+	color: var(--dsw-label-secondary);
+}
+
+.diffPreviewStats {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+.diffStatDel {
+	color: #dc2626;
+}
+
+.diffStatAdd {
+	color: #16a34a;
+}
+
+:global(html[data-ds-dark-theme]) .diffStatDel,
+:global(body[data-ds-dark-theme]) .diffStatDel {
+	color: #f87171;
+}
+
+:global(html[data-ds-dark-theme]) .diffStatAdd,
+:global(body[data-ds-dark-theme]) .diffStatAdd {
+	color: #4ade80;
 }
 
 .diffPreviewUnified {
@@ -479,8 +508,7 @@
 	flex-direction: column;
 	justify-content: center;
 	flex: 1;
-	gap: 2px;
-	padding: 4px 0;
+	padding: 3px 0;
 }
 
 .diffPreviewSplit {
@@ -495,8 +523,7 @@
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
-	gap: 2px;
-	padding: 4px 0;
+	padding: 3px 0;
 	min-width: 0;
 }
 
@@ -507,27 +534,58 @@
 .diffLineRow {
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	height: 14px;
-	padding: 0 8px;
+	gap: 5px;
+	height: 19px;
+	padding: 0 7px;
+	min-width: 0;
 }
 
 .diffLineDel {
-	background: rgba(239, 68, 68, 0.16);
+	background: rgba(239, 68, 68, 0.12);
 }
 
 .diffLineAdd {
-	background: rgba(34, 197, 94, 0.16);
+	background: rgba(34, 197, 94, 0.12);
+}
+
+:global(html[data-ds-dark-theme]) .diffLineDel,
+:global(body[data-ds-dark-theme]) .diffLineDel {
+	background: rgba(248, 113, 113, 0.14);
+}
+
+:global(html[data-ds-dark-theme]) .diffLineAdd,
+:global(body[data-ds-dark-theme]) .diffLineAdd {
+	background: rgba(74, 222, 128, 0.13);
+}
+
+.diffLineEmpty {
+	background: rgba(128, 128, 128, 0.06);
 }
 
 .diffGutter {
-	width: 14px;
+	width: 15px;
 	flex: none;
 	font-family: var(--font-mono);
-	font-size: 8px;
+	font-size: 9px;
 	line-height: 1;
+	text-align: right;
 	color: var(--dsw-label-caption);
-	opacity: 0.7;
+	opacity: 0.72;
+	user-select: none;
+}
+
+.diffGutterDual {
+	display: inline-grid;
+	grid-template-columns: 14px 14px;
+	gap: 3px;
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 9px;
+	line-height: 1;
+	text-align: right;
+	color: var(--dsw-label-caption);
+	opacity: 0.72;
+	user-select: none;
 }
 
 .diffMarker {
@@ -537,36 +595,68 @@
 	font-size: 10px;
 	font-weight: 600;
 	line-height: 1;
-	color: var(--dsw-label-secondary);
+	text-align: center;
+	color: var(--dsw-label-caption);
+	user-select: none;
 }
 
 .diffLineDel .diffMarker {
-	color: #f87171;
+	color: #dc2626;
 }
 
 .diffLineAdd .diffMarker {
+	color: #16a34a;
+}
+
+:global(html[data-ds-dark-theme]) .diffLineDel .diffMarker,
+:global(body[data-ds-dark-theme]) .diffLineDel .diffMarker {
+	color: #f87171;
+}
+
+:global(html[data-ds-dark-theme]) .diffLineAdd .diffMarker,
+:global(body[data-ds-dark-theme]) .diffLineAdd .diffMarker {
 	color: #4ade80;
 }
 
-.diffCodeCtx,
-.diffCodeDel,
-.diffCodeAdd {
-	display: block;
-	height: 4.5px;
-	border-radius: 999px;
+.diffCodeText {
+	flex: 1;
+	min-width: 0;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	line-height: 19px;
+	color: var(--dsw-label-secondary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
-.diffCodeCtx {
-	background: var(--dsw-label-caption);
-	opacity: 0.35;
+.diffLineDel .diffCodeText,
+.diffLineAdd .diffCodeText {
+	color: var(--dsw-label-primary);
 }
 
-.diffCodeDel {
-	background: rgba(248, 113, 113, 0.72);
+.diffWordDel,
+.diffWordAdd {
+	padding: 0.5px 2px;
+	border-radius: 3px;
 }
 
-.diffCodeAdd {
-	background: rgba(74, 222, 128, 0.72);
+.diffWordDel {
+	background: rgba(239, 68, 68, 0.24);
+}
+
+.diffWordAdd {
+	background: rgba(34, 197, 94, 0.24);
+}
+
+:global(html[data-ds-dark-theme]) .diffWordDel,
+:global(body[data-ds-dark-theme]) .diffWordDel {
+	background: rgba(248, 113, 113, 0.28);
+}
+
+:global(html[data-ds-dark-theme]) .diffWordAdd,
+:global(body[data-ds-dark-theme]) .diffWordAdd {
+	background: rgba(74, 222, 128, 0.26);
 }
 
 .diffCardMeta {
