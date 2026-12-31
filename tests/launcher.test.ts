@@ -315,7 +315,7 @@ describe("launcher lifecycle without real child processes", () => {
 		const result = await runLauncher({ root, args: ["--no-open"], env: {}, dependencies: { spawn: start, probePort: async () => "free", log: vi.fn() } });
 		expect(result).toBe(0);
 		expect(start.mock.calls[0]).toBeDefined();
-		expect(start).toHaveBeenCalledWith(process.execPath, [binary, "start", "-p", "30141", "-H", "127.0.0.1"], expect.objectContaining({ cwd: root }));
+		expect(start).toHaveBeenCalledWith(process.execPath, [binary, "start", "-p", "31415", "-H", "127.0.0.1"], expect.objectContaining({ cwd: root }));
 	});
 
 	it("skips unknown occupied ports and spawns the validated build on the next one", async () => {
@@ -327,8 +327,8 @@ describe("launcher lifecycle without real child processes", () => {
 		const checkPort = vi.fn().mockResolvedValueOnce("busy").mockResolvedValueOnce("free");
 		const result = await runLauncher({ root, args: ["--no-open"], env: {}, dependencies: { spawn: start, probePort: checkPort, isPiWebRunning: checkHealth, log: vi.fn() } });
 		expect(result).toBe(0);
-		expect(start).toHaveBeenCalledWith(process.execPath, [path.join(root, "node_modules", "next", "dist", "bin", "next"), "start", "-p", "30142", "-H", "127.0.0.1"], expect.objectContaining({ cwd: root, env: expect.objectContaining({ PIWEB_BUILD_DIR: ".next" }) }));
-		expect(checkHealth.mock.calls[0]).toEqual(["http://127.0.0.1:30141"]);
+		expect(start).toHaveBeenCalledWith(process.execPath, [path.join(root, "node_modules", "next", "dist", "bin", "next"), "start", "-p", "31416", "-H", "127.0.0.1"], expect.objectContaining({ cwd: root, env: expect.objectContaining({ PIWEB_BUILD_DIR: ".next" }) }));
+		expect(checkHealth.mock.calls[0]).toEqual(["http://127.0.0.1:31415"]);
 		expect(child.kill).not.toHaveBeenCalled();
 	});
 
@@ -368,12 +368,12 @@ describe("launcher lifecycle without real child processes", () => {
 			},
 		});
 		expect(result).toBe(0);
-		expect(warm).toHaveBeenCalledWith("http://127.0.0.1:30141", { signal: expect.any(AbortSignal), token: undefined });
+		expect(warm).toHaveBeenCalledWith("http://127.0.0.1:31415", { signal: expect.any(AbortSignal), token: undefined });
 		// 密码已移除：本机预热由代理自动签发会话 Cookie，不消耗一次性启动令牌
 		expect(warm.mock.calls[0][1]).not.toHaveProperty("password");
 		// 开了认证就直接开登录链接：用户手里还没有会话 Cookie，开裸地址只会撞上登录页
 		expect(opened).toHaveLength(1);
-		expect(opened[0]).toMatch(/^http:\/\/127\.0\.0\.1:30141\/\?token=[A-Za-z0-9_-]+$/);
+		expect(opened[0]).toMatch(/^http:\/\/127\.0\.0\.1:31415\/\?token=[A-Za-z0-9_-]+$/);
 		expect(logs.some((line) => line.includes("登录入口"))).toBe(true);
 		expect(logs.some((line) => line.includes("?token="))).toBe(false);
 		expect(logs.some((line) => line.includes("预热首屏"))).toBe(true);
@@ -424,7 +424,7 @@ describe("launcher lifecycle without real child processes", () => {
 				log: vi.fn(),
 			},
 		});
-		expect(opened).toEqual(["http://127.0.0.1:30141"]);
+		expect(opened).toEqual(["http://127.0.0.1:31415"]);
 		expect(warnings.some((line) => line.includes("未能从本地令牌管道读取当前启动令牌"))).toBe(true);
 	});
 
@@ -459,8 +459,8 @@ describe("launcher lifecycle without real child processes", () => {
 				openBrowser: async (url: string) => { opened.push(url); }, readCurrentLaunchToken, log: vi.fn(),
 			},
 		});
-		expect(readCurrentLaunchToken).toHaveBeenCalledWith(30141, {});
-		expect(opened).toEqual(["http://127.0.0.1:30141/?token=tok_abcdefghijklmnop"]);
+		expect(readCurrentLaunchToken).toHaveBeenCalledWith(31415, {});
+		expect(opened).toEqual(["http://127.0.0.1:31415/?token=tok_abcdefghijklmnop"]);
 	});
 
 	it("reads the running instance's token from <agentDir>/web-launch/<port>.token", async () => {
@@ -490,7 +490,7 @@ describe("launcher lifecycle without real child processes", () => {
 				openBrowser: async (url: string) => { opened.push(url); }, warmFirstPaint: vi.fn(async () => true), log: (message: string) => logs.push(message),
 			},
 		});
-		expect(opened).toEqual(["http://127.0.0.1:30141"]);
+		expect(opened).toEqual(["http://127.0.0.1:31415"]);
 		expect(logs.some((line) => line.includes("登录链接"))).toBe(false);
 	});
 	it("opens the current rotated token after warmup consumes the startup token", async () => {
@@ -501,7 +501,7 @@ describe("launcher lifecycle without real child processes", () => {
 			spawn: vi.fn(() => { setTimeout(() => child.emit("exit", 0), 40); return child; }), probePort: vi.fn<typeof probePort>(async () => "free"), isPiWebRunning: vi.fn(async () => true), log: vi.fn(),
 			warmFirstPaint: vi.fn(async () => true), readCurrentLaunchToken: read, openBrowser: async (url: string) => { opened.push(url); },
 		} });
-		expect(opened).toEqual(["http://127.0.0.1:30141/?token=rotated_abcdefghijklmnop"]);
+		expect(opened).toEqual(["http://127.0.0.1:31415/?token=rotated_abcdefghijklmnop"]);
 	});
 	it("uses the same explicit-zero authentication rule as the server for other flag spellings", async () => {
 		const root = await installation(); await productionBuild(root);
@@ -511,7 +511,7 @@ describe("launcher lifecycle without real child processes", () => {
 			spawn: vi.fn(() => { setTimeout(() => child.emit("exit", 0), 40); return child; }), probePort: vi.fn<typeof probePort>(async () => "free"), isPiWebRunning: vi.fn(async () => true), log: vi.fn(),
 			warmFirstPaint: vi.fn(async () => true), readCurrentLaunchToken: vi.fn(async () => "verified_abcdefghijklmnop"), openBrowser: async (url: string) => { opened.push(url); },
 		} });
-		expect(opened).toEqual(["http://127.0.0.1:30141/?token=verified_abcdefghijklmnop"]);
+		expect(opened).toEqual(["http://127.0.0.1:31415/?token=verified_abcdefghijklmnop"]);
 	});
 
 	it("never warms in development mode or when PIWEB_SKIP_WARMUP=1", async () => {

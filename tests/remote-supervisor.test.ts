@@ -74,7 +74,7 @@ describe("remote entry guard", () => {
 		beforeEach(async () => {
 			dir = fs.mkdtempSync(path.join(os.tmpdir(), "piweb-remote-set-plugin-"));
 			process.env.PI_CODING_AGENT_DIR = dir;
-			// 空闲端口：默认 30142 可能被本机正在跑的 PiWeb 占着，那样「没起来」是端口冲突造成的，测不出闸门
+			// 空闲端口：默认 31416 可能被本机正在跑的 PiWeb 占着，那样「没起来」是端口冲突造成的，测不出闸门
 			process.env.PIWEB_REMOTE_LAN_PORT = String(await freePort());
 		});
 		afterEach(() => {
@@ -221,16 +221,16 @@ describe("remote plugin config", () => {
 		expect(remoteLanEnabled({})).toBe(true);
 		expect(remoteLanEnabled({ PIWEB_REMOTE_LAN: "0" })).toBe(false);
 		expect(remoteLanEnabled({ PIWEB_REMOTE_LAN: "off" })).toBe(false);
-		expect(remoteLanPort({})).toBe(30142);
+		expect(remoteLanPort({})).toBe(31416);
 		expect(remoteLanPort({ PIWEB_REMOTE_LAN_PORT: "40100" })).toBe(40100);
-		expect(remoteLanPort({ PIWEB_REMOTE_LAN_PORT: "abc" })).toBe(30142);
+		expect(remoteLanPort({ PIWEB_REMOTE_LAN_PORT: "abc" })).toBe(31416);
 	});
 
 	it("prefers PIWEB_PORT as the forward target", () => {
 		expect(piwebPort({ PIWEB_PORT: "30500", PORT: "1" })).toBe(30500);
 		expect(piwebPort({ PORT: "30600" })).toBe(30600);
-		expect(piwebPort({})).toBe(30141);
-		expect(piwebPort({ PORT: "nope" })).toBe(30141);
+		expect(piwebPort({})).toBe(31415);
+		expect(piwebPort({ PORT: "nope" })).toBe(31415);
 	});
 
 	it("lists real adapters first and drops proxy TUN addresses the phone can never reach", () => {

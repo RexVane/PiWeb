@@ -72,7 +72,7 @@
 
 ## Install &amp; update
 
-Requires **Node.js ≥ 22.19.0** (Node 24 recommended; Git required for the Git workbench). Ships with a sealed build, opens `http://127.0.0.1:30141` directly for local loopback requests (no login by default), and shares `~/.pi/agent` with the `pi` CLI.
+Requires **Node.js ≥ 22.19.0** (Node 24 recommended; Git required for the Git workbench). Ships with a sealed build, opens `http://127.0.0.1:31415` directly for local loopback requests (no login by default), and shares `~/.pi/agent` with the `pi` CLI.
 
 ```bash
 # Install & run
@@ -83,16 +83,16 @@ piweb
 npm install -g @rexvane/piweb@latest
 ```
 
-**Common CLI options** (`piweb -p 30143 --no-open`, `piweb -H 0.0.0.0`):
+**Common CLI options** (`piweb -p 31420 --no-open`, `piweb -H 0.0.0.0`):
 
 | Option | Description |
 | --- | --- |
-| `-p, --port <port>` | Listen port (`30141`, auto-increments if busy; env `PORT`) |
+| `-p, --port <port>` | Listen port (`31415`, auto-increments if busy; env `PORT`) |
 | `-H, --hostname <host>` | Bind host (`127.0.0.1`; env `PI_WEB_HOSTNAME`, enables auth on LAN) |
 | `--public-url <url>` | Public origin for login link &amp; Host allowlist (`PI_WEB_PUBLIC_URL`) |
 | `--dev` / `--no-open` / `-h` | Dev mode (loopback only) / skip browser launch / help |
 
-For mobile access, scan the QR code in **Settings → Remote access** (`0.0.0.0:30142` proxy + Cloudflare quick tunnel). A new tunnel's DNS record can take several minutes to appear. Leave the connection open while PiWeb checks the public address. You can use the LAN address in the meantime if both devices are on the same network.
+For mobile access, scan the QR code in **Settings → Remote access** (`0.0.0.0:31416` proxy + Cloudflare quick tunnel). A new tunnel's DNS record can take several minutes to appear. Leave the connection open while PiWeb checks the public address. You can use the LAN address in the meantime if both devices are on the same network.
 
 The docs below cover environment variables (`PI_CODING_AGENT_DIR`, auth, proxies) and rollback steps.
 

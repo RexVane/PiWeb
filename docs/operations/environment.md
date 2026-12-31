@@ -10,7 +10,7 @@
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `PORT` | `30141` | 主监听端口。`piweb -p` 优先于本变量；被占用时启动器自动 +1 重试。 |
+| `PORT` | `31415` | 主监听端口。`piweb -p` 优先于本变量；被占用时启动器自动 +1 重试。 |
 | `PI_WEB_HOSTNAME` | `127.0.0.1` | 主服务绑定地址（等同 `-H/--hostname`）。启动器同时将实际绑定主机写入子进程的 `PI_WEB_LISTEN_HOST`；非回环绑定会启用认证并关闭本机免登录。 |
 | `PI_WEB_PUBLIC_URL` | 未设置 | 对外访问地址（等同 `--public-url`）。其主机名自动加入 Host 白名单，也用于打开登录页；设置后同样要求认证。 |
 | `PI_WEB_TRUSTED_HOSTS` | 空 | 逗号分隔的 Host 白名单。自建反代/命名隧道必须加，否则返回 403 `untrusted host`。 |
@@ -23,7 +23,7 @@
 | `PI_WEB_ROOT` | 安装根/`cwd` | 应用根目录覆盖。启动器、发布与验证脚本使用；普通部署不要改。 |
 | `PIWEB_REMOTE_LAN` | 启用 | `0`/`false`/`off`/`no` 关闭内置 LAN 代理与 Cloudflare 快速隧道的自动准备（自管入口的部署使用）。 |
 | `PIWEB_REMOTE_PUBLIC` | 关闭 | `1`/`true`/`yes` 在启动时自动准备公网隧道；默认仅准备局域网入口，用户在远程连接页点击「开启公网连接」后才启动隧道。关闭公网连接后本进程停止自动重连。 |
-| `PIWEB_REMOTE_LAN_PORT` | `30142` | 内置 LAN/手机代理监听端口（需要时改，例如端口冲突）。 |
+| `PIWEB_REMOTE_LAN_PORT` | `31416` | 内置 LAN/手机代理监听端口（需要时改，例如端口冲突）。 |
 | `PIWEB_REMOTE_LAN_BIND` | `0.0.0.0` | 内置 LAN/手机代理监听地址（现有默认行为）。需要只绑某块网卡时可覆盖，例如 `PIWEB_REMOTE_LAN_BIND=192.168.1.10`。 |
 | `PIWEB_CLOUDFLARED` | 未设置 | 指定 `cloudflared` 可执行文件路径。查找顺序：本变量 → `<agent 目录>/web-bin/cloudflared{,.exe}` → `PATH`。 |
 | `PIWEB_SKIP_WARMUP` | 未设置 | `1` 跳过生产首屏预热。仅排障用，会让首次打开变慢。 |
@@ -51,7 +51,7 @@
 - **令牌与 Cookie**：需要认证时，通过 `GET /?token=…` 兑换 HMAC 签名、HttpOnly 会话 Cookie（有效期 30 天；HTTPS 下带 `Secure`）；回环免登录生效时，访问 `/?token=…` 会直接跳转 `/` 而不消耗令牌。启动令牌不接受用于 API 路径或 `Authorization` 头。
 - **关闭认证（`PI_WEB_AUTH=0`）**：仅允许回环绑定且未设置 `--public-url` / `PI_WEB_PUBLIC_URL`，否则启动器拒绝启动；关闭时不会准备内置 LAN 代理和 Cloudflare 隧道。
 - **开发模式（`--dev` / `PI_WEB_DEV=1`）**：仅允许回环绑定；Next.js 开发端点不受启动令牌保护。
-- **自建反向代理或隧道**：代理指向 `127.0.0.1:30142`（手机排版）或 `127.0.0.1:30141`（桌面），保持 `PI_WEB_AUTH=1`，并把外部域名加入 `PI_WEB_TRUSTED_HOSTS`（或 `--public-url`），否则请求返回 `403 untrusted host`。配合 `PIWEB_REMOTE_LAN=0` 可关闭内置代理与快速隧道自动准备；在设置中「让所有设备重新登录」会作废已有 Cookie 与配对码，同时保留处于回环免认证的宿主本机连接。
+- **自建反向代理或隧道**：代理指向 `127.0.0.1:31416`（手机排版）或 `127.0.0.1:31415`（桌面），保持 `PI_WEB_AUTH=1`，并把外部域名加入 `PI_WEB_TRUSTED_HOSTS`（或 `--public-url`），否则请求返回 `403 untrusted host`。配合 `PIWEB_REMOTE_LAN=0` 可关闭内置代理与快速隧道自动准备；在设置中「让所有设备重新登录」会作废已有 Cookie 与配对码，同时保留处于回环免认证的宿主本机连接。
 
 ## 数据、工具与留存
 

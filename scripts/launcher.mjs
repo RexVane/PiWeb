@@ -231,7 +231,7 @@ function authenticationEnabled(value) {
 
 /** @param {string[]} [args] @param {Environment} [env] @returns {ParsedOptions} */
 export function parseLauncherArgs(args = [], env = process.env) {
-	let port = Number(env.PORT || 30141);
+	let port = Number(env.PORT || 31415);
 	let hostname = env.PI_WEB_HOSTNAME || "127.0.0.1";
 	let publicUrl = env.PI_WEB_PUBLIC_URL ?? null;
 	let noOpen = env.PI_WEB_NO_OPEN === "1";
@@ -489,7 +489,7 @@ async function runLauncherInner({ args = process.argv.slice(2), env = process.en
 	const log = dependencies.log ?? console.log;
 	if (options.help) {
 		log("Usage: pi web [-p, --port <port>] [-H, --hostname <host>] [--public-url <url>] [--dev] [--no-open]");
-		log("默认绑定 127.0.0.1:30141；端口被占自动 +1。开发模式仅允许本机监听。");
+		log("默认绑定 127.0.0.1:31415；端口被占自动 +1。开发模式仅允许本机监听。");
 		log("非本机监听、或配了 --public-url，都会自动启用启动令牌认证（PI_WEB_AUTH=1）。");
 		log("对外监听必须使用生产构建。构建/恢复发布：npm run build:release。");
 		return 0;
@@ -744,7 +744,7 @@ export async function runLauncher(options = {}) {
 	}
 	// Injected process I/O remains isolated in launcher unit tests.
 	if (parsed.help || options.dependencies?.spawn) return runLauncherInner(options);
-	const lockFile = path.join(agentDirOf(env), "web-launch", "instance.lock");
+	const lockFile = path.join(agentDirOf(env), "web-launch", "piweb-instance.lock");
 	let lock;
 	try { lock = acquireFileLock(lockFile, { port: parsed.port, hostname: parsed.hostname, root: path.resolve(options.root ?? DEFAULT_ROOT) }); }
 	catch (error) {

@@ -27,7 +27,7 @@ import { registerShutdownHook } from "../graceful-shutdown";
 import { redactSecrets } from "../secret-redaction";
 
 export const PLUGIN_ID = "builtin-remote";
-export const DEFAULT_LAN_PORT = 30142;
+export const DEFAULT_LAN_PORT = 31416;
 /** cloudflared 快速隧道给的地址长这样 */
 const PUBLIC_URL_PATTERN = /https:\/\/[a-z0-9][a-z0-9-]*\.trycloudflare\.com/;
 const TUNNEL_TIMEOUT_MS = 45_000;
@@ -278,7 +278,7 @@ export function piwebPort(env: Record<string, string | undefined> = process.env)
 		const value = Number(raw);
 		if (Number.isInteger(value) && value >= 1 && value <= 65535) return value;
 	}
-	return 30141;
+	return 31415;
 }
 
 function isOff(value: string | undefined): boolean {
@@ -427,7 +427,7 @@ export function setRemotePluginEnabled(enabled: boolean): void {
  * 起局域网入口；已经在跑（或正在起）就复用。targetPort 默认转发回 PiWeb 自己，测试可改成别的上游。
  *
  * 插件启用时是「手机排版注入代理」；关闭时同一个端口退化成**纯转发**（不注入任何东西），
- * 这样自建反代指向 30142 的部署不会因为关掉插件而失效——用户要的是「插件可关、局域网照旧」。
+ * 这样自建反代指向 31416 的部署不会因为关掉插件而失效——用户要的是「插件可关、局域网照旧」。
  */
 export function startLan(port = remoteLanPort(), host = remoteLanBind(), targetPort = piwebPort()): Promise<LanState> {
 	const current = state();

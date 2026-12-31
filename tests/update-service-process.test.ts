@@ -53,7 +53,7 @@ describe("update command runner without real subprocesses", () => {
 				// 于是"本机此刻有没有在跑带认证的 PiWeb"会决定这个用例开的是裸地址还是登录链接 —— 用例就不再 hermetic。
 				dependencies: { probePort: async () => "busy", isPiWebRunning: async () => true, log: vi.fn(), readLaunchToken: () => null },
 			});
-			const url = "http://127.0.0.1:30141";
+			const url = "http://127.0.0.1:31415";
 			const { command, args, env } = browserLaunchSpec(url);
 			expect(result).toBe(0);
 			expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(command, args, { env, detached: process.platform !== "win32", stdio: "ignore", windowsHide: true });
