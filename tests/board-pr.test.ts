@@ -65,10 +65,17 @@ type Handler = {
 	issues?: unknown[] | Error;
 };
 
+function gitSubcommand(args: readonly string[]): readonly string[] {
+	let i = 0;
+	while (i + 1 < args.length && args[i] === "-c") i += 2;
+	return args.slice(i);
+}
+
 /** 默认 mock：git remote 返回 REMOTE，gh pr/issue 返回给定数据或抛出给定错误 */
 function mockBackend(handler: Handler): void {
 	cp.execFile.mockImplementation(async (_file: string, args: string[]) => {
-		if (args[0] === "remote" && args[1] === "get-url") {
+		const sub = gitSubcommand(args);
+		if (sub[0] === "remote" && sub[1] === "get-url") {
 			if (handler.remote instanceof Error) throw handler.remote;
 			return { stdout: `${handler.remote ?? REMOTE}\n`, stderr: "" };
 		}
@@ -340,6 +347,13 @@ describe("listRepoReferences mapping", () => {
 			"issue", "list", "--repo", "acme/web", "--state", "open", "--limit", "7", "--json",
 			"number,title,url,labels,comments,updatedAt",
 		]);
+		const remoteCall = calls().find((call) => gitSubcommand(call.args)[0] === "remote");
+		expect(remoteCall).toBeTruthy();
+		for (const flag of ["core.fsmonitor=false", "core.hooksPath=", "diff.external=", "protocol.ext.allow=never"]) {
+			const idx = remoteCall!.args.indexOf(flag);
+			expect(idx, flag).toBeGreaterThan(0);
+			expect(remoteCall!.args[idx - 1], flag).toBe("-c");
+		}
 		expect(prCall.options.cwd).toBe(root);
 		expect(prCall.options.timeout).toBe(8_000);
 		expect(prCall.options.env?.GH_TOKEN).toBe("ghp_test_token");
@@ -375,7 +389,7 @@ describe("listRepoReferences graceful degradation", () => {
 
 	it("degrades on malformed gh JSON output without throwing", async () => {
 		cp.execFile.mockImplementation(async (_file: string, args: string[]) => {
-			if (args[0] === "remote") return { stdout: REMOTE, stderr: "" };
+			if (gitSubcommand(args)[0] === "remote") return { stdout: REMOTE, stderr: "" };
 			return { stdout: "not json", stderr: "" };
 		});
 		const result = await listRepoReferences(root);
@@ -449,7 +463,7 @@ describe("listRepoReferences cache and in-flight dedupe", () => {
 		const prStartedPromise = new Promise<void>((resolve) => { prStarted = resolve; });
 
 		cp.execFile.mockImplementation(async (_file: string, args: string[]) => {
-			if (args[0] === "remote") return { stdout: REMOTE, stderr: "" };
+			if (gitSubcommand(args)[0] === "remote") return { stdout: REMOTE, stderr: "" };
 			if (args[0] === "pr" && args[1] === "list") {
 				prStarted();
 				await prGate;
