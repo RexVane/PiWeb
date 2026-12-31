@@ -909,6 +909,27 @@ describe("GitWorkbench changes page", () => {
 		await screen.findByTestId("git-workbench-commit-notice");
 	});
 
+	it("preserves text typed into the commit message box while a commit is in flight", async () => {
+		const gate = deferred();
+		installFetch({
+			info: makeInfo({ files: [fileEntry("src/a.ts")], counts: { total: 1, conflicts: 0, staged: 1, unstaged: 0, untracked: 0 } }),
+			post: (body) =>
+				body.action === "commitSelected"
+					? { delay: gate.promise, data: { hash: "abc9999", summary: "first", info: makeInfo({ files: [] }) } }
+					: undefined,
+		});
+		renderWorkbench();
+		await waitReady();
+		const textarea = screen.getByTestId("git-workbench-commit-message") as HTMLTextAreaElement;
+		fireEvent.change(textarea, { target: { value: "first" } });
+		fireEvent.click(screen.getByTestId("git-workbench-commit-btn"));
+		expect(textarea.hasAttribute("disabled")).toBe(false);
+		fireEvent.change(textarea, { target: { value: "follow-up draft" } });
+		act(() => gate.resolve());
+		await screen.findByTestId("git-workbench-commit-notice");
+		expect(textarea.value).toBe("follow-up draft");
+	});
+
 	it("shows clean state and statusError warning without claiming the tree is clean", async () => {
 		installFetch({ info: makeInfo({ files: [], counts: { total: 0, conflicts: 0, staged: 0, unstaged: 0, untracked: 0 } }) });
 		const view = renderWorkbench();

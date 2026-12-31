@@ -94,7 +94,8 @@ import { OPEN_SETTINGS_EVENT } from "@/components/ModelSelector";
 import type { SettingsSection } from "@/components/SettingsPanel";
 import type { NewSessionDefaults } from "@/lib/model-defaults";
 import { readRememberedHeroModel, writeRememberedHeroModel } from "@/lib/hero-model-memory";
-import { newSessionThinkingLevel } from "@/lib/thinking-level";
+import { readRememberedModelThinking, writeRememberedModelThinking } from "@/lib/model-thinking-memory";
+import { clampThinkingLevelTo, newSessionThinkingLevel } from "@/lib/thinking-level";
 import { promptTitleText } from "@/lib/chat/skill-expansion";
 import type { OverviewToolSnapshot } from "@/lib/overview-data";
 import type { ContextResource, GitDiffOpenTarget, ImageAttachment, QueueEditRequest, TrajEntry, WebMessage, WebSnapshot } from "@/lib/types";
@@ -653,15 +654,19 @@ export function AppShell() {
 	 * 新会话实际会用的思考档位：用户显式选过才算选择（下发时才带上）；界面平时只显示这里算出的生效值，
 	 * 不把它当作选择发给服务端。
 	 */
+	const heroRememberedThinking = useMemo(
+		() => (heroChoice ? readRememberedModelThinking(safeLocalStorage, heroChoice.provider, heroChoice.id) : null),
+		[heroChoice],
+	);
 	const heroEffectiveThinking = useMemo(() => {
 		const choice = heroChoice;
 		return newSessionThinkingLevel({
 			supported: heroModelLevels,
-			requested: heroThinking,
+			requested: heroThinking || heroRememberedThinking || "",
 			modelOverride: choice ? heroDefaults?.modelThinkingLevels?.[`${choice.provider}/${choice.id}`] : undefined,
 			defaultLevel: heroDefaults?.defaultThinkingLevel,
 		});
-	}, [heroChoice, heroModelLevels, heroThinking, heroDefaults]);
+	}, [heroChoice, heroModelLevels, heroThinking, heroRememberedThinking, heroDefaults]);
 
 
 	// ---------- 拖拽 ----------
@@ -991,7 +996,7 @@ export function AppShell() {
 		const p = await newSession(cwd, {
 			provider: heroChoice.provider,
 			modelId: heroChoice.id,
-			thinking: heroThinking || undefined,
+			thinking: heroThinking || (heroRememberedThinking ? clampThinkingLevelTo(heroModelLevels, heroRememberedThinking) : undefined),
 		});
 		if (!p) return { success: false };
 		// Bind before the new-session render. In-flight ChatInput callbacks still own
@@ -1011,9 +1016,29 @@ export function AppShell() {
 	const clearQueuePrompt = useCallback(() => sendCommand({ cmd: "clearQueue" }), [sendCommand]);
 	const editQueuePrompt = useCallback((request: QueueEditRequest) => sendCommand({ cmd: "editQueue", queueKind: request.kind, queueIndex: request.index, queueRevision: request.revision, text: request.text }, undefined, { shouldReportError: () => false }), [sendCommand]);
 	const sendQueueNowPrompt = useCallback(() => sendCommand({ cmd: "sendQueueNow" }), [sendCommand]);
-	const selectSessionModel = useCallback((provider: string, id: string) => void sendCommand({ cmd: "setModel", provider, modelId: id }), [sendCommand]);
+	const activeModelRef = useRef(snapshot?.model);
+	activeModelRef.current = snapshot?.model;
+	const modelChoicesRef = useRef(modelChoices);
+	modelChoicesRef.current = modelChoices;
+	const selectSessionModel = useCallback(
+		(provider: string, id: string) => {
+			void sendCommand({ cmd: "setModel", provider, modelId: id }).then((res) => {
+				if (!res?.success) return;
+				const remembered = readRememberedModelThinking(safeLocalStorage, provider, id);
+				if (!remembered) return;
+				const levels = modelChoicesRef.current.find((model) => model.provider === provider && model.id === id)?.thinkingLevels ?? [];
+				const target = levels.length ? clampThinkingLevelTo(levels, remembered) : remembered;
+				void sendCommand({ cmd: "setThinkingLevel", level: target });
+			});
+		},
+		[sendCommand],
+	);
 	const selectSessionLevel = useCallback(
 		(level: string) => {
+			const active = activeModelRef.current;
+			if (active?.provider && active?.id) {
+				writeRememberedModelThinking(safeLocalStorage, active.provider, active.id, level);
+			}
 			void sendCommand({ cmd: "setThinkingLevel", level }).then((r) => {
 				// 后端按 pi 规则就近钳制；被调整时明确告知，不再“选了没反应”
 				if (r?.success && r.data?.clamped) setError(t.thinkingClamped.replace("{requested}", level).replace("{level}", String(r.data.thinkingLevel)));
@@ -1732,11 +1757,19 @@ export function AppShell() {
 									// 只记在当前工作区名下
 									if (heroCwd) writeRememberedHeroModel(safeLocalStorage, heroCwd, choice);
 									const levels = modelChoices.find((model) => model.provider === provider && model.id === id)?.thinkingLevels ?? [];
-									if (heroThinking && !levels.includes(heroThinking)) setHeroThinking("");
+									const remembered = readRememberedModelThinking(safeLocalStorage, provider, id);
+									if (remembered) {
+										setHeroThinking(levels.length ? clampThinkingLevelTo(levels, remembered) : remembered);
+									} else {
+										setHeroThinking("");
+									}
 								}}
 								heroModelLevels={heroModelLevels}
 								heroEffectiveThinking={heroEffectiveThinking}
-								onSelectHeroThinking={setHeroThinking}
+								onSelectHeroThinking={(level) => {
+									setHeroThinking(level);
+									if (heroChoice) writeRememberedModelThinking(safeLocalStorage, heroChoice.provider, heroChoice.id, level);
+								}}
 								gitRefreshKey={panelRefreshKey}
 								onBranchChanged={bumpGitRefresh}
 								recentSessions={heroRecentSessions}

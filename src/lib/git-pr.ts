@@ -12,7 +12,7 @@ import path from "node:path";
 import type { BoardRefTone, BoardStatusItem } from "@/lib/contracts/kettu-refresh";
 import { gitEnv, scrubbedEnv } from "./child-process-env";
 import { parseGithubRemote } from "./github-identity";
-import { resolveGitBin } from "./git-bin";
+import { READONLY_GIT_ARGS, resolveGitBin } from "./git-bin";
 
 const CACHE_TTL_MS = 45_000;
 const GH_TIMEOUT_MS = 8_000;
@@ -153,7 +153,7 @@ async function runGh(root: string, args: string[]): Promise<string> {
 async function resolveGithubRepo(root: string): Promise<string | null> {
 	try {
 		const git = await resolveGitBin();
-		const { stdout } = await runExec(git, ["remote", "get-url", "origin"], {
+		const { stdout } = await runExec(git, [...READONLY_GIT_ARGS, "remote", "get-url", "origin"], {
 			cwd: root,
 			timeout: GIT_TIMEOUT_MS,
 			maxBuffer: 256 * 1024,

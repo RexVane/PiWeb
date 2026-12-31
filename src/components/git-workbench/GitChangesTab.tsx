@@ -276,6 +276,7 @@ export function GitChangesTab({
 			if (paths.length === 0 || !trimmed) return;
 			const lock = acquireWrite();
 			if (!lock) return;
+			const submittedMessage = message;
 			busyRef.current = true;
 			const seq = ++seqRef.current;
 			setBusy(push ? "commitPush" : "commit");
@@ -302,7 +303,7 @@ export function GitChangesTab({
 			}
 			const data = result.data;
 			if (data.info) onInfoUpdate(data.info);
-			setMessage("");
+			setMessage((current) => (current === submittedMessage ? "" : current));
 			if (push && data.pushed === false) {
 				setNotice({
 					tone: "warn",
@@ -399,7 +400,7 @@ export function GitChangesTab({
 							placeholder={t("commitPlaceholder")}
 							value={message}
 							rows={2}
-							disabled={unavailable || busy !== null}
+							disabled={unavailable}
 							onChange={(event) => setMessage(event.target.value)}
 							onKeyDown={(event) => {
 								if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {

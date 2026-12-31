@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { parseNumstat, resolveGitBin } from "./git-bin";
+import { parseNumstat, READONLY_GIT_ARGS, resolveGitBin } from "./git-bin";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { BoundaryError, isPathInside, resolveWorkspacePath } from "./path-security";
 import { gitRecords } from "./git-records";
@@ -154,7 +154,7 @@ const MAX_FULL_DIFF_BYTES = 4 * 1024 * 1024;
 /** 全文回退预览上限 */
 const MAX_CONTENT_BYTES = 256 * 1024;
 
-const SAFE_GIT_ARGS = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "core.pager=cat", "-c", "core.quotePath=false"];
+const SAFE_GIT_ARGS = [...READONLY_GIT_ARGS, "-c", "i18n.logOutputEncoding=UTF-8", "-c", "core.pager=cat", "-c", "core.quotePath=false"];
 /** 提交与远程同步允许触发用户配置 hooks（如 pre-commit / pre-push） */
 const USER_HOOK_GIT_ARGS = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "core.pager=cat", "-c", "core.quotePath=false"];
 

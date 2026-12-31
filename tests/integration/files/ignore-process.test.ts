@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ exitCode: 128 }));
-vi.mock("@/lib/growth-service", () => ({ resolveGitBin: async () => "git" }));
+vi.mock("@/lib/git-bin", async (importOriginal) => ({
+ ...(await importOriginal<typeof import("@/lib/git-bin")>()),
+ resolveGitBin: async () => "git",
+}));
 vi.mock("node:child_process", async (original) => {
  const actual = await original<typeof import("node:child_process")>();
  const { EventEmitter } = await import("node:events");

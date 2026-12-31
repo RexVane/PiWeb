@@ -18,7 +18,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { resolveGitBin } from "./git-bin";
+import { gitChildEnv, READONLY_GIT_ARGS, resolveGitBin } from "./git-bin";
 import { getAgentDir } from "./agent-paths";
 
 const exec = promisify(execFile);
@@ -116,12 +116,12 @@ async function resolveGhBin(): Promise<string | null> {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-	const out = await exec(await resolveGitBin(), args, {
+	const out = await exec(await resolveGitBin(), [...READONLY_GIT_ARGS, ...args], {
 		cwd,
 		timeout: 15_000,
 		maxBuffer: 1024 * 1_024,
 		windowsHide: true,
-		env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+		env: gitChildEnv(),
 	});
 	return out.stdout;
 }

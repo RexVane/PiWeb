@@ -9,6 +9,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect,
 import { IconCheckOutline14, IconChevronDown14, IconChevronLeft14, IconChevronRight14, IconSearchOutline16 } from "@/components/icons";
 import { ProviderBrand } from "@/components/ProviderBrand";
 import { useI18n } from "@/i18n";
+import { formatCompactModelLabel, formatContextWindowShort } from "@/lib/model-label";
 import styles from "./ModelSelector.module.css";
 
 export interface ModelChoice {
@@ -335,22 +336,34 @@ export const ModelSelector = memo(function ModelSelector({
 
 	const hasModel = Boolean(model?.id);
 	const modelName = hasModel ? (model?.name || model?.id || "") : "";
+	const compactModelName = hasModel ? formatCompactModelLabel(model!) : "";
 	const effortLabel = !modelOnly && hasModel && thinkingLevel && thinkingLevel !== "off" ? thinkingLevel : undefined;
 	// 虚拟模型（如按任务路由的 hero model）会让实际后端和选中项不同：显示出来，用户才知道到底是谁在回答
 	const routed = routedModel && (routedModel.provider !== model?.provider || routedModel.id !== model?.id) ? routedModel : null;
 	const routedLabel = routed ? t.routedModel.replace("{model}", routed.id) : "";
-	const triggerTitle = (defaultOption?.selected ? `${defaultOption.label} · ` : "") + (hasModel
+	const triggerAriaLabel = (defaultOption?.selected ? `${defaultOption.label} · ` : "") + (hasModel
 		? `${providerNames[model?.provider ?? ""] ?? model?.provider}/${modelName}${effortLabel ? ` · ${effortLabel}` : ""}${routed ? ` · ${routedLabel}` : ""}`
 		: t.selectModel);
+	const activeModelChoice = hasModel ? models.find((entry) => entry.provider === model?.provider && entry.id === model?.id) : undefined;
+	const triggerContext = formatContextWindowShort(activeModelChoice?.contextWindow);
+	const triggerTooltip = triggerContext && hasModel ? `${triggerAriaLabel} · ${triggerContext}` : triggerAriaLabel;
 
 	const renderOption = (entry: ModelChoice) => {
 		const key = modelKey(entry);
 		const candidate = candidateByKey.get(key)!;
 		const vision = entry.input?.includes("image");
+		const ctx = formatContextWindowShort(entry.contextWindow);
+		const levels = entry.thinkingLevels && entry.thinkingLevels.length > 1 ? entry.thinkingLevels.join("/") : null;
+		const optionTitle = [
+			entry.name || entry.id,
+			entry.id,
+			ctx ? `Context: ${ctx}` : null,
+			levels ? `Thinking: ${levels}` : null,
+		].filter(Boolean).join("\n");
 		return <button key={key} id={optionIds.get(key)} type="button" role="option" tabIndex={-1}
 			aria-selected={candidate.selected} aria-label={entry.name && entry.name !== entry.id ? `${entry.name} · ${entry.id}` : entry.id}
 			data-selected={candidate.selected} data-focused={active?.key === key}
-			className={styles.option} title={`${entry.name || entry.id}\n${entry.id}`}
+			className={styles.option} title={optionTitle}
 			onFocus={() => setActiveKey(key)} onClick={() => choose(candidate)}>
 			<span className={styles.optionCopy}>
 				<span className={styles.optionTitle}>
@@ -391,7 +404,7 @@ export const ModelSelector = memo(function ModelSelector({
 			if (event.relatedTarget instanceof Node && !ref.current?.contains(event.relatedTarget)) setOpen(false);
 		}}>
 			<button ref={triggerRef} type="button" className={`chip pw-model-trigger ${styles.trigger}`} data-open={open}
-				title={triggerTitle} aria-label={triggerTitle} aria-haspopup="dialog" aria-expanded={open}
+				title={triggerTooltip} aria-label={triggerAriaLabel} aria-haspopup="dialog" aria-expanded={open}
 				aria-controls={open ? `${id}-popup` : undefined} disabled={disabled}
 				onClick={() => { setPane("model"); setOpen(!open); }}
 				onKeyDown={(event) => {
@@ -407,7 +420,7 @@ export const ModelSelector = memo(function ModelSelector({
 						closeMenu();
 					}
 				}}>
-				<span className={`pw-model-name ${styles.triggerName}`} suppressHydrationWarning>{hasModel ? modelName : t.selectModel}</span>
+				<span className={`pw-model-name ${styles.triggerName}`} suppressHydrationWarning>{hasModel ? compactModelName : t.selectModel}</span>
 				{routed && <span className={styles.routedLabel} title={routedLabel}>→ {routed.id}</span>}
 				{effortLabel && <span className={styles.effortLabel}>{effortLabel}</span>}
 				<span className="chevron"><IconChevronDown14 size={14} /></span>

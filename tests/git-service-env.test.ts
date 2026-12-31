@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recycleFixture } from "./fixtures/recycle";
 
 const captured = vi.hoisted(() => ({
-	calls: [] as Array<{ command: string; env: Record<string, string | undefined> }>,
+	calls: [] as Array<{ command: string; args: readonly string[]; env: Record<string, string | undefined> }>,
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -20,13 +20,13 @@ vi.mock("node:child_process", async (importOriginal) => {
 	return {
 		...actual,
 		spawn: (command: string, args?: readonly string[], options?: Options) => {
-			captured.calls.push({ command, env: (options?.env ?? {}) as Record<string, string | undefined> });
+			captured.calls.push({ command, args: args ?? [], env: (options?.env ?? {}) as Record<string, string | undefined> });
 			return (actual.spawn as (...values: unknown[]) => unknown)(command, args, options);
 		},
 		execFile: (file: string, args?: readonly string[], options?: Options | ((error: unknown, stdout: string, stderr: string) => void), callback?: unknown) => {
 			const opts = typeof options === "function" ? undefined : options;
 			const cb = typeof options === "function" ? options : callback;
-			captured.calls.push({ command: file, env: (opts?.env ?? {}) as Record<string, string | undefined> });
+			captured.calls.push({ command: file, args: args ?? [], env: (opts?.env ?? {}) as Record<string, string | undefined> });
 			return (actual.execFile as (...values: unknown[]) => unknown)(file, args, opts, cb);
 		},
 	};
@@ -91,6 +91,13 @@ describe("git-service subprocess environment", () => {
 		expect(findEnv("GIT_OPTIONAL_LOCKS")).toBe("0");
 		expect(findEnv("GIT_TERMINAL_PROMPT")).toBe("0");
 		expect(findEnv("LC_ALL")).toBe("C");
+		const revParseCall = captured.calls.find((call) => call.args.includes("rev-parse"));
+		expect(revParseCall).toBeTruthy();
+		for (const flag of ["core.fsmonitor=false", "core.hooksPath=", "diff.external=", "protocol.ext.allow=never"]) {
+			const idx = revParseCall!.args.indexOf(flag);
+			expect(idx, flag).toBeGreaterThan(0);
+			expect(revParseCall!.args[idx - 1], flag).toBe("-c");
+		}
 	});
 });
 

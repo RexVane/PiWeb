@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { BoundaryError, isPathInside, resolveWorkspacePath, samePath } from "./path-security";
 import { getAgentDir } from "./agent-paths";
-import { resolveGitBin } from "./git-bin";
+import { READONLY_GIT_ARGS, resolveGitBin } from "./git-bin";
 import { decodeFilePreview, type DecodedFilePreview } from "./file-preview";
 import { StringDecoder } from "node:string_decoder";
 import { recoverableRemove } from "./recoverable-remove";
@@ -43,7 +43,7 @@ const INDEX_LIMIT = 20_000;
 /** 非 git 工作区的退路：只跳过这些明显不该当候选的重目录，其余照常列举 */
 const INDEX_SKIP_DIRS = new Set([".git", "node_modules", ".next", ".next-dev", ".venv", "venv", "__pycache__", "dist", "build", "out", "target", ".turbo", ".cache"]);
 const INDEX_MAX_DEPTH = 12;
-const SAFE_GIT_ARGS = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath="];
+const SAFE_GIT_ARGS = [...READONLY_GIT_ARGS];
 function gitEnvironment(root: string): NodeJS.ProcessEnv {
 	const env = { ...process.env };
 	for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|CONFIG(?:_|$))/.test(key)) delete env[key];

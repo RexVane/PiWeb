@@ -59,4 +59,19 @@ describe("terminal output detection", () => {
 		}
 		expect(await checkLocalUrlReachable(url)).toBe(false);
 	});
+
+	it("truncates at CJK punctuation and keeps balanced parentheses while trimming unmatched wrappers", () => {
+		const cjk = detectLocalUrls("打开 http://127.0.0.1:30141，然后访问 http://localhost:3000（预览）和 http://localhost:5173、http://localhost:5174！", 10);
+		expect(cjk.map((item) => item.url)).toEqual([
+			"http://localhost:5174/",
+			"http://localhost:5173/",
+			"http://localhost:3000/",
+		]);
+		expect(detectLocalUrls("打开 http://127.0.0.1:30141，然后访问", 11).map((item) => item.url)).toEqual(["http://127.0.0.1:30141/"]);
+		expect(detectLocalUrls("地址：http://localhost:8080：就绪", 12).map((item) => item.url)).toEqual(["http://localhost:8080/"]);
+		expect(detectLocalUrls("http://localhost:3000/wiki/Foo_(bar)", 13).map((item) => item.url)).toEqual(["http://localhost:3000/wiki/Foo_(bar)"]);
+		expect(detectLocalUrls("(http://localhost:3000/wiki/Foo_(bar)).", 14).map((item) => item.url)).toEqual(["http://localhost:3000/wiki/Foo_(bar)"]);
+		expect(detectLocalUrls("[http://localhost:3000/a]", 15).map((item) => item.url)).toEqual(["http://localhost:3000/a"]);
+		expect(detectLocalUrls("https://[::1]:8080/x", 16).map((item) => item.url)).toEqual(["https://[::1]:8080/x"]);
+	});
 });

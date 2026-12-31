@@ -69,6 +69,7 @@
 	line-height: 1.4;
 	text-align: left;
 	color: var(--dsw-label-primary);
+	cursor: pointer;
 }
 .pw-file-card:disabled { cursor: default; }
 .pw-file-symbol {

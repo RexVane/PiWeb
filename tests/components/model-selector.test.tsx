@@ -318,4 +318,41 @@ describe("searchable model selector", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect((screen.getByRole("button", { name: "OpenAI/GPT Code · medium" }) as HTMLButtonElement).disabled).toBe(true);
 	});
+
+	it("shortens gateway-prefixed trigger labels while preserving aria-label and enriching hover details", () => {
+		const gatewayModels: ModelChoice[] = [
+			{
+				provider: "magpie",
+				id: "agentrouter-plugin/deepseek-v4.1-flash",
+				name: "agentrouter-plugin/deepseek-v4.1-flash",
+				reasoning: true,
+				thinkingLevels: ["off", "low", "high", "max"],
+				contextWindow: 128_000,
+			},
+		];
+		render(
+			<ModelSelector
+				{...props({
+					model: {
+						provider: "magpie",
+						id: "agentrouter-plugin/deepseek-v4.1-flash",
+						name: "agentrouter-plugin/deepseek-v4.1-flash",
+					},
+					thinkingLevel: "high",
+					thinkingLevels: ["off", "low", "high", "max"],
+					models: gatewayModels,
+					providerNames: { magpie: "Magpie" },
+					authByProvider: { magpie: true },
+				})}
+			/>,
+		);
+		const trigger = screen.getByRole("button", { name: "Magpie/agentrouter-plugin/deepseek-v4.1-flash · high" });
+		expect(trigger.querySelector(".pw-model-name")?.textContent).toBe("deepseek-v4.1-flash");
+		expect(trigger.getAttribute("title")).toBe("Magpie/agentrouter-plugin/deepseek-v4.1-flash · high · 128K");
+
+		fireEvent.click(trigger);
+		const option = screen.getByRole("option", { name: "agentrouter-plugin/deepseek-v4.1-flash" });
+		expect(option.getAttribute("title")).toContain("Context: 128K");
+		expect(option.getAttribute("title")).toContain("Thinking: off/low/high/max");
+	});
 });

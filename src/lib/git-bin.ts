@@ -9,6 +9,15 @@ type Env = Record<string, string | undefined>;
 
 const globalForGitBin = globalThis as typeof globalThis & { __piWebGitBin?: string };
 
+/** 只读 Git 子进程安全参数：屏蔽仓库本地 fsmonitor / hooks / external diff / ext 协议，防止打开不可信仓库触发外部命令执行。 */
+export const READONLY_GIT_ARGS = [
+	"-c", "core.fsmonitor=false",
+	"-c", "core.untrackedCache=false",
+	"-c", "core.hooksPath=",
+	"-c", "diff.external=",
+	"-c", "protocol.ext.allow=never",
+] as const;
+
 /**
  * git 子进程环境（A6/G3）：`gitEnv` 返回纯 string 映射，spawn 的类型要求 NodeJS.ProcessEnv
  * （Next 把 NODE_ENV 声明成必填）。清洗规则见 child-process-env.ts。

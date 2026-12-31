@@ -30,10 +30,41 @@ function localUrl(value: string): URL | undefined {
 	}
 }
 
+function countChar(text: string, ch: string): number {
+	let n = 0;
+	for (let i = 0; i < text.length; i += 1) {
+		if (text[i] === ch) n += 1;
+	}
+	return n;
+}
+
+function trimTrailingPunctuation(raw: string): string {
+	let clean = raw;
+	while (clean.length > 0) {
+		const last = clean[clean.length - 1];
+		if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+			clean = clean.slice(0, -1);
+			continue;
+		}
+		if (last === ")" && countChar(clean, ")") > countChar(clean, "(")) {
+			clean = clean.slice(0, -1);
+			continue;
+		}
+		if (last === "]" && countChar(clean, "]") > countChar(clean, "[")) {
+			clean = clean.slice(0, -1);
+			continue;
+		}
+		if (last === "}" && countChar(clean, "}") > countChar(clean, "{")) {
+			clean = clean.slice(0, -1);
+			continue;
+		}
+		break;
+	}
+	return clean;
+}
+
 function linkOf(value: string): string | undefined {
-	// The right bracket in a bare IPv6 host belongs to the URL.
-	const clean = value.replace(/[.,;!?)\u3002\uff0c\uff1b}]+$/u, "");
-	return localUrl(clean.endsWith("]") && !clean.endsWith("[::1]") ? clean.slice(0, -1) : clean)?.href;
+	return localUrl(trimTrailingPunctuation(value))?.href;
 }
 
 /** Newest first. Only rescan a previous frame's text when a token crosses the boundary. */
@@ -44,7 +75,7 @@ export function detectLocalUrls(
 	boundary = 0,
 ): TerminalDetectedUrl[] {
 	const urls = [...previous];
-	for (const match of stripAnsi(text).matchAll(/\bhttps?:\/\/[^\s<>"'\x60\\]+/gi)) {
+	for (const match of stripAnsi(text).matchAll(/\bhttps?:\/\/[^\s<>"'\x60\\\u3000-\u303F\uFF00-\uFF60\uFFE0-\uFFEE\u2018-\u201F\u2026]+/gi)) {
 		const end = match.index + match[0].length;
 		if (end <= boundary) continue;
 		const url = linkOf(match[0]);
