@@ -318,7 +318,7 @@ describe("MarketplaceWorkspaceView", () => {
 		});
 		const { posts } = setupFetch(db);
 		render(<MarketplaceWorkspaceView {...baseProps} initialTab="mcp" />);
-		await screen.findByTestId("mcp-empty");
+		await screen.findByTestId("mcp-catalog-section");
 
 		fireEvent.click(screen.getByRole("button", { name: "添加" }));
 		const dialog = await screen.findByRole("dialog");
@@ -552,6 +552,7 @@ describe("MarketplaceWorkspaceView", () => {
 		await screen.findByTestId("mcp-servers-panel");
 		await waitFor(() => expect(gets).toContain("/api/mcp?cwd=%2Fa"));
 
+		fireEvent.click(screen.getByRole("tab", { name: /当前项目/ }));
 		fireEvent.click(screen.getByRole("button", { name: "当前工作区" }));
 		fireEvent.click(await screen.findByRole("option", { name: "/b" }));
 		await waitFor(() => expect(gets).toContain("/api/mcp?cwd=%2Fb"));

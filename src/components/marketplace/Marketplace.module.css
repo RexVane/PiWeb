@@ -2140,3 +2140,318 @@
 		animation-iteration-count: 1 !important;
 	}
 }
+
+/* ── 内置官方 MCP 市场目录（参考 Kettu 卡片布局） ─────────────────────────────── */
+
+.mcpSectionBlock {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.mcpSectionBlock + .mcpSectionBlock {
+	margin-top: 8px;
+}
+
+.mcpSectionHead {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.mcpSectionHeading {
+	margin: 0;
+	font-size: var(--dsh-ui-font-lg);
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--dsw-label-primary);
+}
+
+.mcpSectionSub {
+	margin: 0;
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-caption);
+}
+
+.catalogFilterRow {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.catPill {
+	display: inline-flex;
+	align-items: center;
+	height: 28px;
+	padding: 0 12px;
+	border-radius: 999px;
+	border: 1px solid var(--dsw-border-l2);
+	background: transparent;
+	color: var(--dsw-label-secondary);
+	font-size: var(--dsh-ui-font-xs);
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.catPill:hover {
+	background: var(--dsw-hover);
+	border-color: var(--dsw-border-l3);
+	color: var(--dsw-label-primary);
+}
+
+.catPill[data-active="true"] {
+	background: var(--dsw-label-primary);
+	border-color: var(--dsw-label-primary);
+	color: var(--dsw-bg-base);
+}
+
+.catalogCard {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+	padding: 14px;
+	border-radius: 16px;
+	border: 1px solid var(--pw-surface-border, var(--dsw-border-l2));
+	background: var(--dsw-bg-elevated, transparent);
+	cursor: pointer;
+	transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.catalogCard:hover {
+	border-color: var(--pw-pane-border, var(--dsw-border-l3));
+	transform: translateY(-1px);
+	box-shadow: var(--pw-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.06));
+}
+
+.catalogCardTop {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.brandTile {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	border-radius: 10px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.catalogTitle {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font-size: var(--dsh-ui-font-135);
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--dsw-label-primary);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.catalogActionBtn {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 11px;
+	border-radius: 8px;
+	border: 1px solid transparent;
+	font-size: var(--dsh-ui-font-xs);
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.catalogActionBtn:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.catalogActionConnect {
+	background: var(--m-success-bg);
+	color: var(--m-success-fg);
+	border-color: rgba(34, 197, 94, 0.25);
+}
+
+.catalogActionConnect:hover:not(:disabled) {
+	background: rgba(34, 197, 94, 0.24);
+}
+
+.catalogActionInstall {
+	background: var(--m-blue-bg);
+	color: var(--m-blue-fg);
+	border-color: rgba(59, 130, 246, 0.25);
+}
+
+.catalogActionInstall:hover:not(:disabled) {
+	background: rgba(59, 130, 246, 0.24);
+}
+
+.catalogActionWarn {
+	background: var(--m-warn-bg);
+	color: var(--m-warn-fg);
+	border-color: rgba(245, 158, 11, 0.25);
+}
+
+.catalogActionWarn:hover:not(:disabled) {
+	background: rgba(245, 158, 11, 0.24);
+}
+
+.catalogConnectedText {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: var(--dsh-ui-font-xs);
+	font-weight: 500;
+	color: var(--m-success-fg);
+	white-space: nowrap;
+}
+
+.catalogMutedText {
+	flex: none;
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-caption);
+	white-space: nowrap;
+}
+
+.catalogDesc {
+	margin: 0;
+	font-size: var(--dsh-ui-font-xs);
+	line-height: 1.5;
+	color: var(--dsw-label-secondary);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	min-height: 2.95em;
+}
+
+.catalogFooter {
+	margin-top: auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-top: 8px;
+	border-top: 0.5px solid var(--dsw-border-l1);
+}
+
+.catalogPublisher {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	font-size: var(--dsh-ui-font-2xs);
+	color: var(--dsw-label-caption);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.verifiedDot {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #3b82f6;
+}
+
+.catalogTransportTag {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	line-height: 1;
+	padding: 3px 6px;
+	border-radius: 6px;
+	background: var(--dsw-hover);
+	color: var(--dsw-label-caption);
+}
+
+/* GitHub / API Key 连接弹窗选项卡片 */
+.modeOptionCard {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--dsw-border-l2);
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.modeOptionCard:hover:not(:disabled) {
+	background: var(--dsw-hover);
+}
+
+.modeOptionCard[data-active="true"] {
+	border-color: var(--dsw-accent);
+	background: var(--dsw-active);
+	box-shadow: 0 0 0 1px var(--dsw-accent-soft);
+}
+
+:global(html[data-ds-dark-theme]) .modeOptionCard[data-active="true"],
+:global(body[data-ds-dark-theme]) .modeOptionCard[data-active="true"] {
+	background: var(--dsw-layer-3);
+}
+
+.modeOptionCard:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.modeOptionHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.modeOptionTitle {
+	font-size: var(--dsh-ui-font-sm);
+	font-weight: 600;
+	color: var(--dsw-label-primary);
+}
+
+.oauthBox {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid var(--dsw-border-l2);
+	background: var(--dsw-hover);
+}
+
+.oauthStatusText {
+	font-size: var(--dsh-ui-font-xs);
+	color: var(--dsw-label-secondary);
+}
+
+.pendingBanner {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--m-blue-bg);
+	color: var(--m-blue-fg);
+	font-size: var(--dsh-ui-font-xs);
+}

@@ -9,6 +9,31 @@ export type McpTransportKind = "stdio" | "http";
 
 export type McpScope = "user" | "project";
 
+export type McpCatalogCategory = "dev" | "cloud" | "design" | "docs" | "web" | "productivity";
+
+export interface McpOAuthClientConfig {
+	clientName?: string;
+	clientId?: string;
+	scope?: string;
+	clientRegistration?: "auto" | "dcr" | "cimd";
+}
+
+export interface McpGhAuthStatus {
+	available: boolean;
+	login?: string;
+}
+
+export interface McpOAuthStartResult {
+	status: "authorized" | "redirect";
+	loginId?: string;
+	authorizationUrl?: string;
+}
+
+export interface McpOAuthStatusResult {
+	status: "pending" | "authorized" | "error";
+	error?: string;
+}
+
 export interface McpServerView {
 	name: string;
 	scope: McpScope;
@@ -26,14 +51,17 @@ export interface McpServerView {
 	url?: string;
 	/** All env keys present on the server config (literal secret values are never exposed). */
 	envKeys: string[];
-	/** Env entries whose configured value is a `${VAR}` reference string (empty string if secret literal). */
+	/** Env entries whose configured value is a `${VAR}` or safe command reference string (empty string if secret literal). */
 	envRefs: Record<string, string>;
 	/** All HTTP header keys present on the server config (literal secret values are never exposed). */
 	headerKeys: string[];
-	/** Header entries whose configured value is a `${VAR}` / `Bearer ${VAR}` reference string (empty string if secret literal). */
+	/** Header entries whose configured value is a `${VAR}` / `Bearer ${VAR}` / safe command reference string (empty string if secret literal). */
 	headerRefs: Record<string, string>;
 	timeout?: number;
 	invalidError?: string;
+	hasAuthHeader?: boolean;
+	oauthAuthorized?: boolean;
+	oauthClientName?: string;
 }
 
 export interface McpListPayload {
@@ -42,6 +70,7 @@ export interface McpListPayload {
 	globalConfigPath: string;
 	projectConfigPath?: string;
 	cwd: string;
+	ghAuth?: McpGhAuthStatus;
 }
 
 export interface McpUpsertInput {
@@ -60,6 +89,7 @@ export interface McpUpsertInput {
 	/** Empty string for an existing key preserves the saved secret value unless listed in `clearHeaderKeys`. */
 	headers?: Record<string, string>;
 	clearHeaderKeys?: string[];
+	oauth?: McpOAuthClientConfig;
 	timeout?: number;
 }
 

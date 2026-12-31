@@ -3,7 +3,17 @@ import { apiError } from "@/lib/api-error";
 import { APP_ROOT } from "@/lib/app-root";
 import type { McpUpsertInput } from "@/lib/contracts/marketplace-settings";
 import { parseMcpImportInput } from "@/lib/mcp-import-parser";
-import { enableBuiltinMcp, listMcpServers, removeMcpServer, testMcpServer, toggleMcpServer, upsertMcpServer } from "@/lib/mcp-service";
+import {
+	enableBuiltinMcp,
+	getMcpOAuthStatus,
+	listMcpServers,
+	logoutMcpOAuth,
+	removeMcpServer,
+	startMcpOAuth,
+	testMcpServer,
+	toggleMcpServer,
+	upsertMcpServer,
+} from "@/lib/mcp-service";
 import { BoundaryError, resolveWorkspacePath } from "@/lib/path-security";
 import { ResourceRefreshError } from "@/lib/plugins-service";
 import { redactSecrets } from "@/lib/secret-redaction";
@@ -66,6 +76,15 @@ export async function POST(req: Request) {
 				return json({ success: true, data: { removed: await removeMcpServer({ ...target(body), cwd }) } });
 			case "test":
 				return json({ success: true, data: await testMcpServer({ ...target(body), cwd }) });
+			case "oauthStart":
+				return json({ success: true, data: await startMcpOAuth({ ...target(body), cwd }) });
+			case "oauthStatus": {
+				const { loginId } = body;
+				if (typeof loginId !== "string" || !loginId.trim()) throw new BoundaryError("缺少有效的授权会话标识。");
+				return json({ success: true, data: getMcpOAuthStatus(loginId) });
+			}
+			case "oauthLogout":
+				return json({ success: true, data: { removed: await logoutMcpOAuth({ ...target(body), cwd }) } });
 			case "enableBuiltin":
 				await enableBuiltinMcp(cwd);
 				break;

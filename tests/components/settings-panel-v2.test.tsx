@@ -191,6 +191,26 @@ describe("SettingsPanel v2 shell", () => {
 		expect(document.documentElement.getAttribute("data-pw-border-style")).toBe("sharp");
 		expect(getUiPrefs().paneBorderStyle).toBe("sharp");
 	});
+
+	it("renders visual Git diff layout preview cards and updates uiPrefs.gitDiffLayout", async () => {
+		setup();
+		render(<SettingsPanel open onClose={vi.fn()} />);
+		fireEvent.click(screen.getByTestId("settings-nav-dev"));
+		await screen.findByTestId("settings-section-dev");
+
+		const unified = screen.getByTestId("git-diff-card-unified");
+		const split = screen.getByTestId("git-diff-card-split");
+		expect(unified.getAttribute("aria-pressed")).toBe("true");
+		expect(split.getAttribute("aria-pressed")).toBe("false");
+		expect(unified.textContent).toContain("单栏");
+		expect(split.textContent).toContain("并排");
+
+		fireEvent.click(split);
+		expect(split.getAttribute("data-active")).toBe("true");
+		expect(unified.getAttribute("aria-pressed")).toBe("false");
+		expect(getUiPrefs().gitDiffLayout).toBe("split");
+		expect(JSON.parse(localStorage.getItem(UI_PREFS_STORAGE_KEY) ?? "{}").gitDiffLayout).toBe("split");
+	});
 });
 
 describe("SettingsPanel v2 mobile drill-down", () => {

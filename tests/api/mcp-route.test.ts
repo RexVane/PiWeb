@@ -133,6 +133,9 @@ describe("/api/mcp", () => {
 			{ action: "toggle", enabled: "true", scope: "user", name: "web" }, { action: "toggle", enabled: true, projectOverride: 1 },
 			{ action: "remove", name: "../web", scope: "user" }, { action: "test", name: "web", scope: "scope" },
 			{ action: "test", name: "absent", scope: "user", command: "node" }, { action: "enableBuiltin", cwd: missing },
+			{ action: "oauthStart", name: "absent", scope: "user" },
+			{ action: "oauthStatus", loginId: "" },
+			{ action: "oauthLogout", name: "absent", scope: "user" },
 		];
 		const responses = await Promise.all([get(missing), POST(new Request(url, { method: "POST", body: "{" })), ...invalid.map(post)]);
 		for (const response of responses) {

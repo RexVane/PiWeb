@@ -301,4 +301,38 @@ describe("MCP connection tests", () => {
 		}
 		expect(probe.connect).not.toHaveBeenCalled();
 	});
+
+	it("preserves oauth settings across upsert and exposes safe !command header refs with hasAuthHeader", async () => {
+		await upsertMcpServer({
+			name: "figma",
+			scope: "user",
+			transport: "http",
+			url: "https://mcp.figma.com/mcp",
+			oauth: { clientName: "Claude Code" },
+		}, cwd);
+		await upsertMcpServer({
+			name: "figma",
+			scope: "user",
+			transport: "http",
+			url: "https://mcp.figma.com/mcp",
+			description: "Figma updated",
+		}, cwd);
+		await upsertMcpServer({
+			name: "github",
+			scope: "user",
+			transport: "http",
+			url: "https://api.githubcopilot.com/mcp/",
+			headers: { Authorization: "!echo Bearer $(gh auth token)" },
+		}, cwd);
+		const { servers } = await listMcpServers(cwd);
+		const figma = servers.find((s) => s.name === "figma");
+		const github = servers.find((s) => s.name === "github");
+		expect(figma).toMatchObject({ oauthClientName: "Claude Code", description: "Figma updated" });
+		expect(figma?.hasAuthHeader).toBeUndefined();
+		expect(github).toMatchObject({
+			hasAuthHeader: true,
+			headerRefs: { Authorization: "!echo Bearer $(gh auth token)" },
+		});
+		expect((await read("user")).mcpServers.figma.oauth).toEqual({ clientName: "Claude Code" });
+	});
 });

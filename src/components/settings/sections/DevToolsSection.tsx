@@ -2,6 +2,7 @@
 
 /** 终端与开发：默认终端 Shell（/api/terminal）与 Git 差异布局（本地偏好）。 */
 import { clientFetch as fetch } from "@/lib/client-fetch";
+import { IconCheckOutline14 } from "@/components/icons";
 import styles from "@/components/SettingsPanel.module.css";
 import { useEffect, useState } from "react";
 import { useModuleT } from "@/lib/module-i18n";
@@ -49,9 +50,9 @@ export function DevToolsSection() {
 		? preferredShell
 		: resolvePreferredTerminalShell(shells, defaultShell) ?? shells[0]?.path ?? "";
 
-	const diffOptions: { id: GitDiffLayout; label: string }[] = [
-		{ id: "unified", label: t.s2GitDiffUnified },
-		{ id: "split", label: t.s2GitDiffSplit },
+	const diffOptions: { id: GitDiffLayout; label: string; desc: string }[] = [
+		{ id: "unified", label: t.s2GitDiffUnified, desc: t.s2GitDiffUnifiedDesc },
+		{ id: "split", label: t.s2GitDiffSplit, desc: t.s2GitDiffSplitDesc },
 	];
 
 	return (
@@ -80,19 +81,94 @@ export function DevToolsSection() {
 					<div style={{ fontSize: "var(--dsh-content-font-size)" }}>{t.s2GitDiffLayout}</div>
 					<div style={{ fontSize: "var(--dsh-ui-font-xs)", color: "var(--dsw-label-caption)" }}>{t.s2GitDiffLayoutDesc}</div>
 				</div>
-				<div className={styles.segmented}>
-					{diffOptions.map((item) => (
-						<button
-							key={item.id}
-							type="button"
-							aria-pressed={prefs.gitDiffLayout === item.id}
-							data-active={prefs.gitDiffLayout === item.id ? "true" : undefined}
-							className={styles.segBtn}
-							onClick={() => updateUiPref("gitDiffLayout", item.id)}
-						>
-							{item.label}
-						</button>
-					))}
+				<div className={styles.diffLayoutGrid}>
+					{diffOptions.map((item) => {
+						const active = prefs.gitDiffLayout === item.id;
+						return (
+							<button
+								key={item.id}
+								type="button"
+								data-testid={`git-diff-card-${item.id}`}
+								aria-pressed={active}
+								data-active={active ? "true" : undefined}
+								className={styles.diffLayoutCard}
+								onClick={() => updateUiPref("gitDiffLayout", item.id)}
+							>
+								<span className={styles.diffPreview} aria-hidden="true">
+									<span className={styles.diffPreviewBar}>
+										<span className={styles.diffPreviewDot} />
+										<span className={styles.diffPreviewDot} />
+										<span className={styles.diffPreviewDot} />
+										<span className={styles.diffPreviewFile} />
+									</span>
+									{item.id === "unified" ? (
+										<span className={styles.diffPreviewUnified}>
+											<span className={styles.diffLineRow}>
+												<span className={styles.diffGutter}>12</span>
+												<span className={styles.diffCodeCtx} style={{ width: "54%" }} />
+											</span>
+											<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
+												<span className={styles.diffMarker}>-</span>
+												<span className={styles.diffCodeDel} style={{ width: "74%" }} />
+											</span>
+											<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+												<span className={styles.diffMarker}>+</span>
+												<span className={styles.diffCodeAdd} style={{ width: "82%" }} />
+											</span>
+											<span className={styles.diffLineRow}>
+												<span className={styles.diffGutter}>14</span>
+												<span className={styles.diffCodeCtx} style={{ width: "42%" }} />
+											</span>
+										</span>
+									) : (
+										<span className={styles.diffPreviewSplit}>
+											<span className={styles.diffSplitCol}>
+												<span className={styles.diffLineRow}>
+													<span className={styles.diffCodeCtx} style={{ width: "68%" }} />
+												</span>
+												<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
+													<span className={styles.diffMarker}>-</span>
+													<span className={styles.diffCodeDel} style={{ width: "76%" }} />
+												</span>
+												<span className={styles.diffLineRow}>
+													<span className={styles.diffCodeCtx} style={{ width: "52%" }} />
+												</span>
+												<span className={styles.diffLineRow}>
+													<span className={styles.diffCodeCtx} style={{ width: "60%" }} />
+												</span>
+											</span>
+											<span className={styles.diffSplitBridge} />
+											<span className={styles.diffSplitCol}>
+												<span className={styles.diffLineRow}>
+													<span className={styles.diffCodeCtx} style={{ width: "68%" }} />
+												</span>
+												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+													<span className={styles.diffMarker}>+</span>
+													<span className={styles.diffCodeAdd} style={{ width: "82%" }} />
+												</span>
+												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
+													<span className={styles.diffMarker}>+</span>
+													<span className={styles.diffCodeAdd} style={{ width: "64%" }} />
+												</span>
+												<span className={styles.diffLineRow}>
+													<span className={styles.diffCodeCtx} style={{ width: "60%" }} />
+												</span>
+											</span>
+										</span>
+									)}
+								</span>
+								<span className={styles.diffCardMeta}>
+									<span className={styles.diffCardLabel}>{item.label}</span>
+									<span className={styles.diffCardDesc}>{item.desc}</span>
+								</span>
+								{active && (
+									<span className={styles.themeCheck} aria-hidden="true">
+										<IconCheckOutline14 size={12} />
+									</span>
+								)}
+							</button>
+						);
+					})}
 				</div>
 			</div>
 		</div>

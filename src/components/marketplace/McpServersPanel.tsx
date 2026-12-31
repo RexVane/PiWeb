@@ -6,6 +6,7 @@ import { clientFetch } from "@/lib/client-fetch";
 import { useConfirmDialog } from "@/components/ConfirmDialog";
 import {
 	IconAlertCircle14,
+	IconCheckOutline14,
 	IconCloseOutline14,
 	IconGlobeOutline14,
 	IconPlusOutline16,
@@ -18,13 +19,22 @@ import { ScopeWorkspaceFilterBar } from "@/components/settings/SharedControls";
 import { useDialog } from "@/hooks/useDialog";
 import { useMarketplaceT, type MarketplaceDict } from "@/i18n-marketplace";
 import type {
+	McpCatalogCategory,
+	McpGhAuthStatus,
 	McpListPayload,
+	McpOAuthStartResult,
+	McpOAuthStatusResult,
 	McpScope,
 	McpServerView,
 	McpTestResult,
 	McpUpsertInput,
 } from "@/lib/contracts/marketplace-settings";
+import { MCP_CATALOG, MCP_CATALOG_BY_ID, MCP_CATALOG_CATEGORIES, type McpCatalogItem } from "@/lib/mcp-catalog";
+import { McpBrandIcon } from "./McpBrandIcon";
 import styles from "./Marketplace.module.css";
+
+const GH_TOKEN_HEADER_CMD = "!echo Bearer $(gh auth token)";
+const OAUTH_POLL_INTERVAL_MS = 1_500;
 
 export interface McpServersPanelProps {
 	cwd: string;
@@ -62,9 +72,32 @@ function keyOf(server: { scope: McpScope; name: string }): string {
 	return `${server.scope}:${server.name}`;
 }
 
+function normalizeServerName(name: string): string {
+	return name.toLowerCase().replace(/-/g, "_");
+}
+
 function commandPreview(server: McpServerView): string {
 	if (server.transport === "http") return server.url ?? "";
 	return [server.command, ...(server.args ?? [])].filter(Boolean).join(" ");
+}
+
+function categoryLabel(category: "all" | McpCatalogCategory, t: MarketplaceDict): string {
+	switch (category) {
+		case "dev":
+			return t.mCatDev;
+		case "cloud":
+			return t.mCatCloud;
+		case "design":
+			return t.mCatDesign;
+		case "docs":
+			return t.mCatDocs;
+		case "web":
+			return t.mCatWeb;
+		case "productivity":
+			return t.mCatProductivity;
+		default:
+			return t.mCatAll;
+	}
 }
 
 function IconMcpPlug16({ size = 16 }: { size?: number }) {
@@ -84,6 +117,16 @@ function IconMcpPlug16({ size = 16 }: { size?: number }) {
 			<path d="M9 8V2" />
 			<path d="M15 8V2" />
 			<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+		</svg>
+	);
+}
+
+function IconVerifiedCheck12() {
+	return (
+		<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+			<circle cx="8" cy="8" r="7" fill="currentColor" fillOpacity="0.18" />
+			<circle cx="8" cy="8" r="5.5" fill="currentColor" />
+			<path d="m5.5 8.1 1.7 1.7 3.5-3.6" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	);
 }
@@ -207,7 +250,10 @@ interface McpServerDetailModalProps {
 	projectConfigPath?: string;
 	testResult?: McpTestResult;
 	testing: boolean;
+	oauthBusy: boolean;
 	onTest: () => void;
+	onOAuthSignIn: () => void;
+	onOAuthSignOut: () => void;
 	onClose: () => void;
 	onSave: (input: McpUpsertInput) => Promise<void>;
 	onDelete: () => Promise<void>;
@@ -221,7 +267,10 @@ function McpServerDetailModal({
 	projectConfigPath,
 	testResult,
 	testing,
+	oauthBusy,
 	onTest,
+	onOAuthSignIn,
+	onOAuthSignOut,
 	onClose,
 	onSave,
 	onDelete,
@@ -231,6 +280,7 @@ function McpServerDetailModal({
 	const titleId = useId();
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const { confirm, confirmDialog } = useConfirmDialog();
+	const catalogItem = MCP_CATALOG_BY_ID.get(server.name);
 
 	const [envRows, setEnvRows] = useState<KeyValueRow[]>(() => buildExistingRows(server.envKeys, server.envRefs));
 	const [headerRows, setHeaderRows] = useState<KeyValueRow[]>(() => buildExistingRows(server.headerKeys, server.headerRefs));
@@ -251,7 +301,8 @@ function McpServerDetailModal({
 
 	const overrideDefined = server.projectOverrideEnabled !== undefined;
 	const overrideChecked = server.projectOverrideEnabled ?? server.effectiveEnabled;
-	const busy = saving || deleting || overriding;
+	const busy = saving || deleting || overriding || oauthBusy;
+	const supportsOAuth = server.transport === "http" && !server.hasAuthHeader && Boolean(server.url);
 
 	const handleOverrideToggle = async (next: boolean) => {
 		if (busy) return;
@@ -362,12 +413,22 @@ function McpServerDetailModal({
 					>
 						<div className={styles.modalHeader}>
 							<div className={styles.detailTitleWrap}>
-								<span
-									className={`${styles.iconTile} ${server.transport === "http" ? styles.toneTeal : styles.toneBlue}`}
-									aria-hidden="true"
-								>
-									{server.transport === "http" ? <IconGlobeOutline14 size={17} /> : <IconTerminalOutline16 size={17} />}
-								</span>
+								{catalogItem ? (
+									<span
+										className={styles.brandTile}
+										style={{ background: catalogItem.iconBg, color: catalogItem.iconColor }}
+										aria-hidden="true"
+									>
+										<McpBrandIcon id={catalogItem.id} size={20} />
+									</span>
+								) : (
+									<span
+										className={`${styles.iconTile} ${server.transport === "http" ? styles.toneTeal : styles.toneBlue}`}
+										aria-hidden="true"
+									>
+										{server.transport === "http" ? <IconGlobeOutline14 size={17} /> : <IconTerminalOutline16 size={17} />}
+									</span>
+								)}
 								<div className={styles.detailTitleText}>
 									<h2 id={titleId} className={styles.modalTitle} title={server.name}>
 										{server.name}
@@ -461,6 +522,37 @@ function McpServerDetailModal({
 									) : null}
 								</dl>
 							</section>
+
+							{supportsOAuth ? (
+								<section className={styles.detailSection}>
+									<div className={styles.oauthBox}>
+										<span className={styles.oauthStatusText}>
+											{server.oauthAuthorized ? t.mMcpOAuthAuthorized : t.mMcpOAuthNotAuthorized}
+										</span>
+										<div className={styles.detailTestControls}>
+											{server.oauthAuthorized ? (
+												<button
+													type="button"
+													className={styles.testBtn}
+													disabled={busy}
+													onClick={onOAuthSignOut}
+												>
+													{t.mMcpOAuthSignOut}
+												</button>
+											) : null}
+											<button
+												type="button"
+												className={`${styles.catalogActionBtn} ${styles.catalogActionConnect}`}
+												disabled={busy}
+												onClick={onOAuthSignIn}
+											>
+												{oauthBusy ? <span className={styles.spinner} aria-hidden="true" /> : null}
+												{t.mMcpOAuthSignIn}
+											</button>
+										</div>
+									</div>
+								</section>
+							) : null}
 
 							<section className={styles.detailSection}>
 								<div className={styles.detailSectionHead}>
@@ -606,6 +698,267 @@ function McpServerDetailModal({
 	);
 }
 
+function GitHubConnectModal({
+	item,
+	ghAuth,
+	onClose,
+	onConnect,
+}: {
+	item: McpCatalogItem;
+	ghAuth?: McpGhAuthStatus;
+	onClose: () => void;
+	onConnect: (authHeader: string) => Promise<void>;
+}) {
+	const { t } = useMarketplaceT();
+	const titleId = useId();
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const ghAvailable = Boolean(ghAuth?.available);
+	const [mode, setMode] = useState<"gh" | "pat">(ghAvailable ? "gh" : "pat");
+	const [pat, setPat] = useState("");
+	const [submitting, setSubmitting] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	useDialog({ open: true, onClose: () => { if (!submitting) onClose(); }, ref: dialogRef });
+	if (typeof document === "undefined") return null;
+
+	const handleSubmit = async () => {
+		if (submitting) return;
+		setError(null);
+		let headerValue = GH_TOKEN_HEADER_CMD;
+		if (mode === "pat") {
+			const trimmed = pat.trim();
+			if (!trimmed) {
+				setError(t.mGithubPatPlaceholder);
+				return;
+			}
+			headerValue = /^(?:Bearer|Basic)\s+/i.test(trimmed) || trimmed.startsWith("!") ? trimmed : `Bearer ${trimmed}`;
+		}
+		setSubmitting(true);
+		try {
+			await onConnect(headerValue);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
+			setSubmitting(false);
+		}
+	};
+
+	return createPortal(
+		<div
+			className="modal-mask fixed inset-0 z-[10000] flex items-center justify-center p-4 animate-in fade-in duration-150"
+			onClick={() => { if (!submitting) onClose(); }}
+		>
+			<div
+				ref={dialogRef}
+				className={`glass-modal ${styles.palette} ${styles.detailDialog}`}
+				style={{ maxWidth: 500, boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
+				onClick={(event) => event.stopPropagation()}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={titleId}
+				data-testid="mcp-github-modal"
+			>
+				<div className={styles.modalHeader}>
+					<div className={styles.detailTitleWrap}>
+						<span className={styles.brandTile} style={{ background: item.iconBg, color: item.iconColor }} aria-hidden="true">
+							<McpBrandIcon id={item.id} size={20} />
+						</span>
+						<div className={styles.detailTitleText}>
+							<h2 id={titleId} className={styles.modalTitle}>{t.mGithubConnectTitle}</h2>
+							<p className={styles.fieldHint}>{t.mGithubConnectDesc}</p>
+						</div>
+					</div>
+					<button
+						type="button"
+						className="icon-btn"
+						style={{ width: 28, height: 28 }}
+						aria-label={t.mClose}
+						disabled={submitting}
+						onClick={onClose}
+					>
+						<IconCloseOutline14 size={15} />
+					</button>
+				</div>
+				<div className={styles.modalBody}>
+					{error ? <div role="alert" className={styles.inlineError}>{error}</div> : null}
+					<div className="flex flex-col gap-3">
+						<button
+							type="button"
+							className={styles.modeOptionCard}
+							data-active={mode === "gh" ? "true" : undefined}
+							aria-pressed={mode === "gh"}
+							disabled={submitting}
+							onClick={() => setMode("gh")}
+						>
+							<span className={styles.modeOptionHead}>
+								<span className={styles.modeOptionTitle}>
+									{t.mGithubModeGh}
+									{ghAuth?.login ? ` · ${ghAuth.login}` : ""}
+								</span>
+								<span className={`${styles.badge} ${ghAvailable ? styles.badgeSuccess : styles.badgeWarn}`}>
+									{t.mGithubModeGhRecommended}
+								</span>
+							</span>
+							<span className={styles.fieldHint}>
+								{ghAvailable ? t.mGithubModeGhHint : t.mGithubModeGhMissing}
+							</span>
+						</button>
+
+						<button
+							type="button"
+							className={styles.modeOptionCard}
+							data-active={mode === "pat" ? "true" : undefined}
+							aria-pressed={mode === "pat"}
+							disabled={submitting}
+							onClick={() => setMode("pat")}
+						>
+							<span className={styles.modeOptionTitle}>{t.mGithubModePat}</span>
+							<span className={styles.fieldHint}>{t.mGithubPatHint}</span>
+						</button>
+
+						{mode === "pat" ? (
+							<div className="flex flex-col gap-1.5">
+								<label className={styles.kvLabel} htmlFor="github-pat-input">Authorization Token</label>
+								<input
+									id="github-pat-input"
+									type="password"
+									autoComplete="off"
+									className={`${styles.input} ${styles.mono}`}
+									value={pat}
+									placeholder={t.mGithubPatPlaceholder}
+									disabled={submitting}
+									onChange={(event) => setPat(event.target.value)}
+								/>
+							</div>
+						) : null}
+					</div>
+				</div>
+				<div className={styles.modalFooter}>
+					<span />
+					<div className={styles.modalFooterRight}>
+						<button type="button" className="btn-outline" disabled={submitting} onClick={onClose}>
+							{t.mCancel}
+						</button>
+						<button type="button" className="btn-primary-white" disabled={submitting} onClick={() => void handleSubmit()}>
+							{submitting ? <span className={styles.spinner} aria-hidden="true" /> : null}
+							{t.mMcpConnect}
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>,
+		document.body,
+	);
+}
+
+function KeyConnectModal({
+	item,
+	onClose,
+	onConnect,
+}: {
+	item: McpCatalogItem;
+	onClose: () => void;
+	onConnect: (value: string) => Promise<void>;
+}) {
+	const { t } = useMarketplaceT();
+	const titleId = useId();
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const keyName = item.keyName ?? "API_KEY";
+	const [value, setValue] = useState("");
+	const [submitting, setSubmitting] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	useDialog({ open: true, onClose: () => { if (!submitting) onClose(); }, ref: dialogRef });
+	if (typeof document === "undefined") return null;
+
+	const handleSubmit = async () => {
+		if (submitting) return;
+		const trimmed = value.trim();
+		if (!trimmed) {
+			setError(`${keyName}`);
+			return;
+		}
+		setSubmitting(true);
+		setError(null);
+		try {
+			await onConnect(trimmed);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
+			setSubmitting(false);
+		}
+	};
+
+	return createPortal(
+		<div
+			className="modal-mask fixed inset-0 z-[10000] flex items-center justify-center p-4 animate-in fade-in duration-150"
+			onClick={() => { if (!submitting) onClose(); }}
+		>
+			<div
+				ref={dialogRef}
+				className={`glass-modal ${styles.palette} ${styles.detailDialog}`}
+				style={{ maxWidth: 460, boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
+				onClick={(event) => event.stopPropagation()}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={titleId}
+				data-testid="mcp-key-modal"
+			>
+				<div className={styles.modalHeader}>
+					<div className={styles.detailTitleWrap}>
+						<span className={styles.brandTile} style={{ background: item.iconBg, color: item.iconColor }} aria-hidden="true">
+							<McpBrandIcon id={item.id} size={20} />
+						</span>
+						<div className={styles.detailTitleText}>
+							<h2 id={titleId} className={styles.modalTitle}>
+								{t.mMcpKeyConnectTitle.replace("{name}", item.title)}
+							</h2>
+							<p className={styles.fieldHint}>{t.mMcpKeyOptionalHint.replace("{KEY}", keyName)}</p>
+						</div>
+					</div>
+					<button
+						type="button"
+						className="icon-btn"
+						style={{ width: 28, height: 28 }}
+						aria-label={t.mClose}
+						disabled={submitting}
+						onClick={onClose}
+					>
+						<IconCloseOutline14 size={15} />
+					</button>
+				</div>
+				<div className={styles.modalBody}>
+					{error ? <div role="alert" className={styles.inlineError}>{error}</div> : null}
+					<div className="flex flex-col gap-1.5">
+						<label className={styles.kvLabel} htmlFor="mcp-key-input">{keyName}</label>
+						<input
+							id="mcp-key-input"
+							type="password"
+							autoComplete="off"
+							className={`${styles.input} ${styles.mono}`}
+							value={value}
+							placeholder={`\${${keyName}}`}
+							disabled={submitting}
+							onChange={(event) => setValue(event.target.value)}
+						/>
+					</div>
+				</div>
+				<div className={styles.modalFooter}>
+					<span />
+					<div className={styles.modalFooterRight}>
+						<button type="button" className="btn-outline" disabled={submitting} onClick={onClose}>
+							{t.mCancel}
+						</button>
+						<button type="button" className="btn-primary-white" disabled={submitting} onClick={() => void handleSubmit()}>
+							{submitting ? <span className={styles.spinner} aria-hidden="true" /> : null}
+							{item.transport === "http" ? t.mMcpConnect : t.mMcpInstall}
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>,
+		document.body,
+	);
+}
+
 export function McpServersPanel({
 	cwd,
 	workspaceOptions,
@@ -614,7 +967,7 @@ export function McpServersPanel({
 	reloadSeq = 0,
 	onAdd,
 }: McpServersPanelProps) {
-	const { t } = useMarketplaceT();
+	const { t, lang } = useMarketplaceT();
 	const [servers, setServers] = useState<McpServerView[]>([]);
 	const [payload, setPayload] = useState<McpListPayload | null>(null);
 	const [builtinEnabled, setBuiltinEnabled] = useState(true);
@@ -622,14 +975,28 @@ export function McpServersPanel({
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [scopeFilter, setScopeFilter] = useState<"all" | McpScope>("all");
+	const [categoryFilter, setCategoryFilter] = useState<"all" | McpCatalogCategory>("all");
 	const [toggleBusyKey, setToggleBusyKey] = useState<string | null>(null);
 	const [testingKeys, setTestingKeys] = useState<Record<string, boolean>>({});
 	const [testResults, setTestResults] = useState<Record<string, McpTestResult>>({});
 	const [detailKey, setDetailKey] = useState<string | null>(null);
 	const [enablingBuiltin, setEnablingBuiltin] = useState(false);
+	const [catalogBusyId, setCatalogBusyId] = useState<string | null>(null);
+	const [githubModalOpen, setGithubModalOpen] = useState(false);
+	const [keyModalItem, setKeyModalItem] = useState<McpCatalogItem | null>(null);
+	const [oauthWaitingName, setOauthWaitingName] = useState<string | null>(null);
 
 	const workspaceSeqRef = useRef(0);
 	const loadSeqRef = useRef(0);
+	const oauthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	const stopOAuthPolling = useCallback(() => {
+		if (oauthTimerRef.current) {
+			clearTimeout(oauthTimerRef.current);
+			oauthTimerRef.current = null;
+		}
+		setOauthWaitingName(null);
+	}, []);
 
 	const load = useCallback(async () => {
 		const workspaceSeq = workspaceSeqRef.current;
@@ -660,6 +1027,7 @@ export function McpServersPanel({
 
 	useEffect(() => {
 		workspaceSeqRef.current += 1;
+		stopOAuthPolling();
 		setServers([]);
 		setPayload(null);
 		setBuiltinEnabled(true);
@@ -671,12 +1039,19 @@ export function McpServersPanel({
 		setDetailKey(null);
 		setToggleBusyKey(null);
 		setEnablingBuiltin(false);
+		setCatalogBusyId(null);
+		setGithubModalOpen(false);
+		setKeyModalItem(null);
 		setLoading(true);
 		return () => {
 			workspaceSeqRef.current += 1;
 			loadSeqRef.current += 1;
+			if (oauthTimerRef.current) {
+				clearTimeout(oauthTimerRef.current);
+				oauthTimerRef.current = null;
+			}
 		};
-	}, [cwd]);
+	}, [cwd, stopOAuthPolling]);
 
 	useEffect(() => {
 		void load();
@@ -695,6 +1070,95 @@ export function McpServersPanel({
 		},
 		[t.mErrorGeneric],
 	);
+
+	const runTestByRef = useCallback(
+		async (name: string, scope: McpScope) => {
+			const key = `${scope}:${name}`;
+			const workspaceSeq = workspaceSeqRef.current;
+			setTestingKeys((prev) => ({ ...prev, [key]: true }));
+			try {
+				const data = (await postMcp({ action: "test", name, scope, cwd })) as McpTestResult;
+				if (workspaceSeq !== workspaceSeqRef.current) return;
+				if (!data || typeof data.status !== "string") throw new Error(t.mMcpTestErrorFallback);
+				setTestResults((prev) => ({ ...prev, [key]: { ...data, tools: Array.isArray(data.tools) ? data.tools : [] } }));
+			} catch (failure) {
+				if (workspaceSeq !== workspaceSeqRef.current) return;
+				setTestResults((prev) => ({
+					...prev,
+					[key]: {
+						name,
+						status: "error",
+						latencyMs: 0,
+						tools: [],
+						error: failure instanceof Error ? failure.message : t.mMcpTestErrorFallback,
+					},
+				}));
+			} finally {
+				if (workspaceSeq === workspaceSeqRef.current) {
+					setTestingKeys((prev) => {
+						const next = { ...prev };
+						delete next[key];
+						return next;
+					});
+				}
+			}
+		},
+		[cwd, postMcp, t.mMcpTestErrorFallback],
+	);
+
+	const startOAuthForServer = useCallback(
+		async (name: string, scope: McpScope) => {
+			stopOAuthPolling();
+			setError(null);
+			setNotice(null);
+			const workspaceSeq = workspaceSeqRef.current;
+			const start = (await postMcp({ action: "oauthStart", name, scope, cwd })) as McpOAuthStartResult;
+			if (workspaceSeq !== workspaceSeqRef.current) return;
+			if (start.status === "authorized") {
+				setNotice(t.mMcpOAuthSuccess);
+				await load();
+				await runTestByRef(name, scope);
+				return;
+			}
+			if (start.authorizationUrl) {
+				window.open(start.authorizationUrl, "_blank", "noopener,noreferrer");
+			}
+			if (!start.loginId) return;
+			const loginId = start.loginId;
+			setOauthWaitingName(name);
+			const poll = async () => {
+				if (workspaceSeq !== workspaceSeqRef.current) return;
+				try {
+					const status = (await postMcp({ action: "oauthStatus", loginId, cwd })) as McpOAuthStatusResult;
+					if (workspaceSeq !== workspaceSeqRef.current) return;
+					if (status.status === "authorized") {
+						stopOAuthPolling();
+						setNotice(t.mMcpOAuthSuccess);
+						await load();
+						await runTestByRef(name, scope);
+						return;
+					}
+					if (status.status === "error") {
+						stopOAuthPolling();
+						setError(status.error || t.mErrorGeneric);
+						return;
+					}
+					oauthTimerRef.current = setTimeout(() => void poll(), OAUTH_POLL_INTERVAL_MS);
+				} catch (failure) {
+					stopOAuthPolling();
+					setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
+				}
+			};
+			oauthTimerRef.current = setTimeout(() => void poll(), OAUTH_POLL_INTERVAL_MS);
+		},
+		[cwd, load, postMcp, runTestByRef, stopOAuthPolling, t.mErrorGeneric, t.mMcpOAuthSuccess],
+	);
+
+	const handleLogoutOAuth = async (server: McpServerView) => {
+		setError(null);
+		await postMcp({ action: "oauthLogout", name: server.name, scope: server.scope, cwd });
+		await load();
+	};
 
 	const handleEnableBuiltin = async () => {
 		if (enablingBuiltin) return;
@@ -745,39 +1209,7 @@ export function McpServersPanel({
 	const handleTest = async (server: McpServerView) => {
 		const key = keyOf(server);
 		if (testingKeys[key]) return;
-		const workspaceSeq = workspaceSeqRef.current;
-		setTestingKeys((prev) => ({ ...prev, [key]: true }));
-		try {
-			const data = (await postMcp({
-				action: "test",
-				name: server.name,
-				scope: server.scope,
-				cwd,
-			})) as McpTestResult;
-			if (workspaceSeq !== workspaceSeqRef.current) return;
-			if (!data || typeof data.status !== "string") throw new Error(t.mMcpTestErrorFallback);
-			setTestResults((prev) => ({ ...prev, [key]: { ...data, tools: Array.isArray(data.tools) ? data.tools : [] } }));
-		} catch (failure) {
-			if (workspaceSeq !== workspaceSeqRef.current) return;
-			setTestResults((prev) => ({
-				...prev,
-				[key]: {
-					name: server.name,
-					status: "error",
-					latencyMs: 0,
-					tools: [],
-					error: failure instanceof Error ? failure.message : t.mMcpTestErrorFallback,
-				},
-			}));
-		} finally {
-			if (workspaceSeq === workspaceSeqRef.current) {
-				setTestingKeys((prev) => {
-					const next = { ...prev };
-					delete next[key];
-					return next;
-				});
-			}
-		}
+		await runTestByRef(server.name, server.scope);
 	};
 
 	const handleSaveServer = async (input: McpUpsertInput) => {
@@ -806,6 +1238,79 @@ export function McpServersPanel({
 		await load();
 	};
 
+	const upsertCatalogServer = async (
+		item: McpCatalogItem,
+		extra: Partial<McpUpsertInput> = {},
+		runOAuth = false,
+	) => {
+		const description = lang.startsWith("zh") ? item.description.zh : item.description.en;
+		const input: McpUpsertInput = {
+			name: item.id,
+			scope: "user",
+			transport: item.transport,
+			enabled: true,
+			description,
+			...(item.transport === "http"
+				? {
+						url: item.url,
+						...(item.oauth ? { oauth: item.oauth } : {}),
+					}
+				: {
+						command: item.command,
+						args: item.args ?? [],
+					}),
+			...extra,
+		};
+		setCatalogBusyId(item.id);
+		setError(null);
+		try {
+			await postMcp({ action: "upsert", server: input, cwd });
+			await load();
+			if (runOAuth) {
+				await startOAuthForServer(item.id, "user");
+			} else {
+				await runTestByRef(item.id, "user");
+			}
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
+			throw failure;
+		} finally {
+			setCatalogBusyId((current) => (current === item.id ? null : current));
+		}
+	};
+
+	const handleCatalogAction = (item: McpCatalogItem, existing?: McpServerView) => {
+		if (existing) {
+			if (
+				item.authMode === "oauth" &&
+				existing.effectiveEnabled &&
+				!existing.hasAuthHeader &&
+				!existing.oauthAuthorized
+			) {
+				setCatalogBusyId(item.id);
+				void startOAuthForServer(existing.name, existing.scope)
+					.catch((failure) => setError(failure instanceof Error ? failure.message : t.mErrorGeneric))
+					.finally(() => setCatalogBusyId((current) => (current === item.id ? null : current)));
+				return;
+			}
+			setDetailKey(keyOf(existing));
+			return;
+		}
+		if (item.authMode === "github") {
+			setGithubModalOpen(true);
+			return;
+		}
+		if (item.authMode === "env_key") {
+			setKeyModalItem(item);
+			return;
+		}
+		if (item.authMode === "oauth") {
+			void upsertCatalogServer(item, {}, true).catch(() => undefined);
+			return;
+		}
+		void upsertCatalogServer(item, {}, false).catch(() => undefined);
+	};
+
 	const counts = useMemo(() => {
 		let user = 0;
 		let project = 0;
@@ -829,7 +1334,28 @@ export function McpServersPanel({
 		[servers, scopeFilter, normalizedQuery],
 	);
 
+	const serverByNormalizedName = useMemo(() => {
+		const map = new Map<string, McpServerView>();
+		for (const server of servers) {
+			const norm = normalizeServerName(server.name);
+			if (!map.has(norm) || server.scope === "project") map.set(norm, server);
+		}
+		return map;
+	}, [servers]);
+
+	const showCatalog = scopeFilter !== "project";
+	const filteredCatalog = useMemo(() => {
+		if (!showCatalog) return [];
+		return MCP_CATALOG.filter((item) => {
+			if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
+			if (!normalizedQuery) return true;
+			const haystack = `${item.id} ${item.title} ${item.publisher} ${item.description.zh} ${item.description.en} ${item.transport} ${item.url ?? ""} ${item.command ?? ""}`.toLowerCase();
+			return haystack.includes(normalizedQuery);
+		});
+	}, [showCatalog, categoryFilter, normalizedQuery]);
+
 	const detailServer = detailKey ? servers.find((server) => keyOf(server) === detailKey) ?? null : null;
+	const githubCatalogItem = MCP_CATALOG_BY_ID.get("github");
 
 	return (
 		<div className={`${styles.palette} ${styles.mcpPanel}`} data-testid="mcp-servers-panel">
@@ -851,6 +1377,18 @@ export function McpServersPanel({
 					>
 						{enablingBuiltin ? <span className={styles.spinner} aria-hidden="true" /> : null}
 						{enablingBuiltin ? t.mMcpEnablingBuiltin : t.mMcpEnableBuiltin}
+					</button>
+				</div>
+			) : null}
+
+			{oauthWaitingName ? (
+				<div className={styles.pendingBanner} role="status">
+					<span className={styles.spinner} aria-hidden="true" />
+					<span className={styles.errorBannerText}>
+						{t.mMcpOAuthPending} ({oauthWaitingName})
+					</span>
+					<button type="button" className={styles.retryBtn} onClick={stopOAuthPolling}>
+						{t.mCancel}
 					</button>
 				</div>
 			) : null}
@@ -890,7 +1428,7 @@ export function McpServersPanel({
 					onTabChange={setScopeFilter}
 					ariaLabel={t.mMcpScopeFilterAria}
 					workspace={{
-						visible: true,
+						visible: scopeFilter === "project",
 						cwd,
 						label: t.mWorkspaceLabel,
 						options: workspaceOptions,
@@ -926,137 +1464,267 @@ export function McpServersPanel({
 				</div>
 			) : null}
 
-			{!loading && servers.length === 0 && !error ? (
-				<div className={styles.empty} data-testid="mcp-empty">
-					<span className={`${styles.emptyIcon} ${styles.toneTeal}`} aria-hidden="true">
-						<IconMcpPlug16 size={22} />
-					</span>
-					<div className={styles.emptyTitle}>{t.mMcpEmptyTitle}</div>
-					<p className={styles.emptyDesc}>{t.mMcpEmptyDesc}</p>
-					{onAdd ? (
-						<button type="button" className={styles.primaryBtn} onClick={onAdd}>
-							<IconPlusOutline16 size={14} />
-							<span>{t.mMcpAdd}</span>
-						</button>
-					) : null}
-				</div>
+			{!loading && scopeFilter === "project" && filteredServers.length === 0 && !error ? (
+				normalizedQuery ? (
+					<div className={styles.noMatch} role="status">{t.mMcpNoMatch}</div>
+				) : (
+					<div className={styles.empty} data-testid="mcp-empty">
+						<span className={`${styles.emptyIcon} ${styles.toneTeal}`} aria-hidden="true">
+							<IconMcpPlug16 size={22} />
+						</span>
+						<div className={styles.emptyTitle}>{t.mMcpEmptyTitle}</div>
+						<p className={styles.emptyDesc}>{t.mMcpEmptyDesc}</p>
+						{onAdd ? (
+							<button type="button" className={styles.primaryBtn} onClick={onAdd}>
+								<IconPlusOutline16 size={14} />
+								<span>{t.mMcpAdd}</span>
+							</button>
+						) : null}
+					</div>
+				)
 			) : null}
 
-			{!loading && servers.length > 0 && filteredServers.length === 0 ? (
+			{!loading && normalizedQuery && filteredServers.length === 0 && filteredCatalog.length === 0 && scopeFilter !== "project" ? (
 				<div className={styles.noMatch} role="status">
 					{t.mMcpNoMatch}
 				</div>
 			) : null}
 
 			{filteredServers.length > 0 ? (
-				<div className={styles.cardGrid}>
-					{filteredServers.map((server) => {
-						const key = keyOf(server);
-						const result = testResults[key];
-						const testing = Boolean(testingKeys[key]);
-						const preview = commandPreview(server);
-						const scopeLabel = server.scope === "user" ? t.mScopeUserShort : t.mScopeProjectShort;
-						return (
-							<article
-								key={key}
-								className={styles.mcpCard}
-								data-disabled={!server.effectiveEnabled ? "true" : undefined}
-								data-testid={`mcp-card-${server.scope}-${server.name}`}
-								onClick={() => setDetailKey(key)}
-							>
-								<div className={styles.cardTop}>
-									<span
-										className={`${styles.iconTile} ${server.transport === "http" ? styles.toneTeal : styles.toneBlue}`}
-										aria-hidden="true"
-									>
-										{server.transport === "http" ? <IconGlobeOutline14 size={17} /> : <IconTerminalOutline16 size={17} />}
-									</span>
-									<div className={styles.cardMain}>
-										<div className={styles.cardTitleRow}>
-											<button
-												type="button"
-												className={styles.cardName}
-												title={server.name}
-												onClick={(event) => {
-													event.stopPropagation();
-													setDetailKey(key);
-												}}
+				<section className={styles.mcpSectionBlock}>
+					<div className={styles.mcpSectionHead}>
+						<h2 className={styles.mcpSectionHeading}>{t.mMcpConfiguredHeading}</h2>
+					</div>
+					<div className={styles.cardGrid}>
+						{filteredServers.map((server) => {
+							const key = keyOf(server);
+							const result = testResults[key];
+							const testing = Boolean(testingKeys[key]);
+							const preview = commandPreview(server);
+							const scopeLabel = server.scope === "user" ? t.mScopeUserShort : t.mScopeProjectShort;
+							const catalogItem = MCP_CATALOG_BY_ID.get(server.name);
+							return (
+								<article
+									key={key}
+									className={styles.mcpCard}
+									data-disabled={!server.effectiveEnabled ? "true" : undefined}
+									data-testid={`mcp-card-${server.scope}-${server.name}`}
+									onClick={() => setDetailKey(key)}
+								>
+									<div className={styles.cardTop}>
+										{catalogItem ? (
+											<span
+												className={styles.brandTile}
+												style={{ background: catalogItem.iconBg, color: catalogItem.iconColor }}
+												aria-hidden="true"
 											>
-												{server.name}
-											</button>
-											<span className={`${styles.badge} ${styles.badgeMono}`}>
-												{server.transport === "http" ? t.mMcpTransportHttp : t.mMcpTransportStdio}
+												<McpBrandIcon id={catalogItem.id} size={19} />
 											</span>
-											<span className={`${styles.badge} ${server.scope === "user" ? styles.badgeUser : styles.badgeProject}`}>
-												{scopeLabel}
+										) : (
+											<span
+												className={`${styles.iconTile} ${server.transport === "http" ? styles.toneTeal : styles.toneBlue}`}
+												aria-hidden="true"
+											>
+												{server.transport === "http" ? <IconGlobeOutline14 size={17} /> : <IconTerminalOutline16 size={17} />}
 											</span>
-											{server.projectOverrideEnabled !== undefined ? (
-												<span
-													className={`${styles.badge} ${styles.badgeAccent}`}
-													title={t.mMcpProjectOverrideDesc}
+										)}
+										<div className={styles.cardMain}>
+											<div className={styles.cardTitleRow}>
+												<button
+													type="button"
+													className={styles.cardName}
+													title={server.name}
+													onClick={(event) => {
+														event.stopPropagation();
+														setDetailKey(key);
+													}}
 												>
-													{t.mMcpProjectOverrideBadge}
+													{server.name}
+												</button>
+												<span className={`${styles.badge} ${styles.badgeMono}`}>
+													{server.transport === "http" ? t.mMcpTransportHttp : t.mMcpTransportStdio}
 												</span>
+												<span className={`${styles.badge} ${server.scope === "user" ? styles.badgeUser : styles.badgeProject}`}>
+													{scopeLabel}
+												</span>
+												{server.projectOverrideEnabled !== undefined ? (
+													<span
+														className={`${styles.badge} ${styles.badgeAccent}`}
+														title={t.mMcpProjectOverrideDesc}
+													>
+														{t.mMcpProjectOverrideBadge}
+													</span>
+												) : null}
+											</div>
+											{server.invalidError ? (
+												<div className={styles.cardInvalid} title={server.invalidError}>
+													<IconWarningOutline16 size={12} />
+													<span>{server.invalidError}</span>
+												</div>
+											) : null}
+											{server.description ? (
+												<p className={styles.cardDesc} title={server.description}>
+													{server.description}
+												</p>
 											) : null}
 										</div>
-										{server.invalidError ? (
-											<div className={styles.cardInvalid} title={server.invalidError}>
-												<IconWarningOutline16 size={12} />
-												<span>{server.invalidError}</span>
-											</div>
-										) : null}
-										{server.description ? (
-											<p className={styles.cardDesc} title={server.description}>
-												{server.description}
-											</p>
-										) : null}
-									</div>
-									<button
-										type="button"
-										className="liq-sw flex-none"
-										role="switch"
-										aria-checked={server.effectiveEnabled}
-										aria-label={server.name}
-										disabled={toggleBusyKey === key}
-										data-on={server.effectiveEnabled ? "true" : undefined}
-										onClick={(event) => {
-											event.stopPropagation();
-											void handleToggle(server, !server.effectiveEnabled);
-										}}
-									>
-										<span className="liq-thumb" />
-									</button>
-								</div>
-								<code className={styles.cardCommand} title={preview}>
-									{preview || "—"}
-								</code>
-								<div className={styles.cardFooter}>
-									<div className={styles.cardTestRow}>
 										<button
 											type="button"
-											className={styles.testBtn}
-											disabled={testing}
-											aria-busy={testing || undefined}
+											className="liq-sw flex-none"
+											role="switch"
+											aria-checked={server.effectiveEnabled}
+											aria-label={server.name}
+											disabled={toggleBusyKey === key}
+											data-on={server.effectiveEnabled ? "true" : undefined}
 											onClick={(event) => {
 												event.stopPropagation();
-												void handleTest(server);
+												void handleToggle(server, !server.effectiveEnabled);
 											}}
 										>
-											{testing ? <span className={styles.spinner} aria-hidden="true" /> : null}
-											{testing ? t.mMcpTesting : t.mMcpTest}
+											<span className="liq-thumb" />
 										</button>
-										{result ? <TestResultBadge result={result} t={t} /> : null}
 									</div>
-									{result?.status === "connected" && result.latencyMs > 0 ? (
-										<span className={styles.latency}>
-											{t.mMcpTestLatency.replace("{ms}", String(Math.round(result.latencyMs)))}
+									<code className={styles.cardCommand} title={preview}>
+										{preview || "—"}
+									</code>
+									<div className={styles.cardFooter}>
+										<div className={styles.cardTestRow}>
+											<button
+												type="button"
+												className={styles.testBtn}
+												disabled={testing}
+												aria-busy={testing || undefined}
+												onClick={(event) => {
+													event.stopPropagation();
+													void handleTest(server);
+												}}
+											>
+												{testing ? <span className={styles.spinner} aria-hidden="true" /> : null}
+												{testing ? t.mMcpTesting : t.mMcpTest}
+											</button>
+											{result ? <TestResultBadge result={result} t={t} /> : null}
+										</div>
+										{result?.status === "connected" && result.latencyMs > 0 ? (
+											<span className={styles.latency}>
+												{t.mMcpTestLatency.replace("{ms}", String(Math.round(result.latencyMs)))}
+											</span>
+										) : null}
+									</div>
+								</article>
+							);
+						})}
+					</div>
+				</section>
+			) : null}
+
+			{showCatalog && (!normalizedQuery || filteredCatalog.length > 0) ? (
+				<section className={styles.mcpSectionBlock} data-testid="mcp-catalog-section">
+					<div className={styles.mcpSectionHead}>
+						<h2 className={styles.mcpSectionHeading}>{t.mMcpCatalogHeading}</h2>
+						<p className={styles.mcpSectionSub}>{t.mMcpCatalogSub}</p>
+					</div>
+					<div className={styles.catalogFilterRow} role="group" aria-label={t.mMcpCatalogHeading}>
+						{(["all", ...MCP_CATALOG_CATEGORIES] as const).map((cat) => (
+							<button
+								key={cat}
+								type="button"
+								className={styles.catPill}
+								aria-pressed={categoryFilter === cat}
+								data-active={categoryFilter === cat ? "true" : undefined}
+								onClick={() => setCategoryFilter(cat)}
+							>
+								{categoryLabel(cat, t)}
+							</button>
+						))}
+					</div>
+					<div className={styles.cardGrid}>
+						{filteredCatalog.map((item) => {
+							const existing = serverByNormalizedName.get(normalizeServerName(item.id));
+							const existingResult = existing ? testResults[keyOf(existing)] : undefined;
+							const busy = catalogBusyId === item.id;
+							const desc = lang.startsWith("zh") ? item.description.zh : item.description.en;
+							const needsOAuth = Boolean(
+								existing &&
+								existing.effectiveEnabled &&
+								item.authMode === "oauth" &&
+								!existing.hasAuthHeader &&
+								!existing.oauthAuthorized &&
+								existingResult?.status !== "connected",
+							);
+							const transportTag = item.authMode === "oauth" ? "OAuth" : item.transport === "http" ? "HTTP" : "npx";
+
+							return (
+								<article
+									key={item.id}
+									className={styles.catalogCard}
+									data-testid={`mcp-catalog-card-${item.id}`}
+									onClick={() => handleCatalogAction(item, existing)}
+								>
+									<div className={styles.catalogCardTop}>
+										<span
+											className={styles.brandTile}
+											style={{ background: item.iconBg, color: item.iconColor }}
+											aria-hidden="true"
+										>
+											<McpBrandIcon id={item.id} size={20} />
 										</span>
-									) : null}
-								</div>
-							</article>
-						);
-					})}
-				</div>
+										<h3 className={styles.catalogTitle}>{item.title}</h3>
+										{existing ? (
+											!existing.effectiveEnabled ? (
+												<span className={styles.catalogMutedText}>{t.mMcpDisabledBadge}</span>
+											) : needsOAuth ? (
+												<button
+													type="button"
+													className={`${styles.catalogActionBtn} ${styles.catalogActionWarn}`}
+													disabled={busy}
+													data-testid={`mcp-catalog-action-${item.id}`}
+													onClick={(event) => {
+														event.stopPropagation();
+														handleCatalogAction(item, existing);
+													}}
+												>
+													{busy ? <span className={styles.spinner} aria-hidden="true" /> : null}
+													{t.mMcpNeedsAuthBadge}
+												</button>
+											) : (
+												<span className={styles.catalogConnectedText} data-testid={`mcp-catalog-status-${item.id}`}>
+													<IconCheckOutline14 size={13} />
+													{existingResult?.status === "connected" || existing.oauthAuthorized || existing.hasAuthHeader
+														? t.mMcpConnectedBadge.replace(/^✓\s*/, "")
+														: t.mMcpConfiguredBadge.replace(/^✓\s*/, "")}
+												</span>
+											)
+										) : (
+											<button
+												type="button"
+												className={`${styles.catalogActionBtn} ${item.transport === "http" ? styles.catalogActionConnect : styles.catalogActionInstall}`}
+												disabled={busy}
+												data-testid={`mcp-catalog-action-${item.id}`}
+												onClick={(event) => {
+													event.stopPropagation();
+													handleCatalogAction(item);
+												}}
+											>
+												{busy ? <span className={styles.spinner} aria-hidden="true" /> : null}
+												{item.transport === "http" ? t.mMcpConnect : t.mMcpInstall}
+											</button>
+										)}
+									</div>
+									<p className={styles.catalogDesc} title={desc}>{desc}</p>
+									<div className={styles.catalogFooter}>
+										<span className={styles.catalogPublisher}>
+											<span>{item.publisher}</span>
+											<span className={styles.verifiedDot} title={t.mMcpOfficialVerified}>
+												<IconVerifiedCheck12 />
+											</span>
+										</span>
+										<span className={styles.catalogTransportTag}>{transportTag}</span>
+									</div>
+								</article>
+							);
+						})}
+					</div>
+				</section>
 			) : null}
 
 			{detailServer ? (
@@ -1068,11 +1736,63 @@ export function McpServersPanel({
 					projectConfigPath={payload?.projectConfigPath}
 					testResult={testResults[keyOf(detailServer)]}
 					testing={Boolean(testingKeys[keyOf(detailServer)])}
+					oauthBusy={oauthWaitingName === detailServer.name}
 					onTest={() => void handleTest(detailServer)}
+					onOAuthSignIn={() => {
+						void startOAuthForServer(detailServer.name, detailServer.scope).catch((failure) =>
+							setError(failure instanceof Error ? failure.message : t.mErrorGeneric),
+						);
+					}}
+					onOAuthSignOut={() => {
+						void handleLogoutOAuth(detailServer).catch((failure) =>
+							setError(failure instanceof Error ? failure.message : t.mErrorGeneric),
+						);
+					}}
 					onClose={() => setDetailKey(null)}
 					onSave={handleSaveServer}
 					onDelete={() => handleDeleteServer(detailServer)}
 					onToggleOverride={(enabled) => handleToggleOverride(detailServer, enabled)}
+				/>
+			) : null}
+
+			{githubModalOpen && githubCatalogItem ? (
+				<GitHubConnectModal
+					item={githubCatalogItem}
+					ghAuth={payload?.ghAuth}
+					onClose={() => setGithubModalOpen(false)}
+					onConnect={async (authHeader) => {
+						await upsertCatalogServer(
+							githubCatalogItem,
+							{ headers: { Authorization: authHeader } },
+							false,
+						);
+						setGithubModalOpen(false);
+					}}
+				/>
+			) : null}
+
+			{keyModalItem ? (
+				<KeyConnectModal
+					item={keyModalItem}
+					onClose={() => setKeyModalItem(null)}
+					onConnect={async (secretValue) => {
+						const keyName = keyModalItem.keyName ?? "API_KEY";
+						if (keyModalItem.keyTarget === "header") {
+							const prefix = keyModalItem.headerPrefix ?? "";
+							await upsertCatalogServer(
+								keyModalItem,
+								{ headers: { Authorization: `${prefix}${secretValue}` } },
+								false,
+							);
+						} else {
+							await upsertCatalogServer(
+								keyModalItem,
+								{ env: { [keyName]: secretValue } },
+								false,
+							);
+						}
+						setKeyModalItem(null);
+					}}
 				/>
 			) : null}
 		</div>

@@ -31,6 +31,9 @@ import { useDialog } from "@/hooks/useDialog";
 import { copyText } from "@/lib/clipboard";
 import { IconCopyOutline16, IconDownloadOutline16, IconEditOutline16 } from "@/components/icons";
 import type { FilePreview } from "@/lib/files-service";
+import { getUiPrefs, updateUiPref, useUiPrefs, type GitDiffLayout } from "@/lib/ui-prefs";
+
+const toViewerDiffLayout = (value: GitDiffLayout): DiffLayout => (value === "split" ? "split" : "inline");
 
 type Mode = "diff" | "content" | "render";
 const NO_HISTORY: GrowthApi["rounds"] = [];
@@ -327,7 +330,11 @@ export function FileViewer({
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState<number>(() => readStoredViewerZoom());
 	const [modeChoice, setModeChoice] = useState<{ source: string; mode: Mode } | null>(null);
-	const [diffLayout, setDiffLayout] = useState<DiffLayout>("inline");
+	const uiPrefs = useUiPrefs();
+	const [diffLayout, setDiffLayout] = useState<DiffLayout>(() => toViewerDiffLayout(getUiPrefs().gitDiffLayout));
+	useEffect(() => {
+		setDiffLayout(toViewerDiffLayout(uiPrefs.gitDiffLayout));
+	}, [uiPrefs.gitDiffLayout]);
 	const [folded, setFolded] = useState(true);
 	const [busyHunk, setBusyHunk] = useState<number | null>(null);
 	const [busyFileAction, setBusyFileAction] = useState(false);
@@ -1234,7 +1241,10 @@ export function FileViewer({
 												role="radio"
 												aria-checked={diffLayout === layoutOption}
 												data-active={diffLayout === layoutOption}
-												onClick={() => setDiffLayout(layoutOption)}
+												onClick={() => {
+													setDiffLayout(layoutOption);
+													updateUiPref("gitDiffLayout", layoutOption === "split" ? "split" : "unified");
+												}}
 											>
 												{layoutOption === "split" ? t.viewerDiffSplit : t.viewerDiffInline}
 											</button>

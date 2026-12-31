@@ -153,13 +153,16 @@ describe("McpServersPanel", () => {
 		const timeSwitch = within(timeCard).getByRole("switch", { name: "time" }) as HTMLButtonElement;
 		expect(timeSwitch.getAttribute("aria-checked")).toBe("false");
 
-		// Scope pills
+		// Scope pills & workspace dropdown visibility (only visible in 当前项目)
 		expect(screen.getByRole("tab", { name: /全部/ })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "当前工作区" })).toBeNull();
 		fireEvent.click(screen.getByRole("tab", { name: /当前项目/ }));
+		expect(screen.getByRole("button", { name: "当前工作区" })).toBeTruthy();
 		expect(screen.queryByText("filesystem")).toBeNull();
 		expect(screen.getByText("github")).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("tab", { name: /全局/ }));
+		expect(screen.queryByRole("button", { name: "当前工作区" })).toBeNull();
 		expect(screen.getByText("filesystem")).toBeTruthy();
 		expect(screen.queryByText("github")).toBeNull();
 
@@ -201,14 +204,91 @@ describe("McpServersPanel", () => {
 		);
 	});
 
-	it("shows the empty state and invokes the add callback", async () => {
+	it("shows the built-in catalog by default and the project empty state when filtered to current project", async () => {
 		setupMcp({ servers: [] });
 		const onAdd = vi.fn();
-		render(<McpServersPanel cwd="/ws" onAdd={onAdd} />);
+		render(<McpServersPanel cwd="/ws" workspaceOptions={[{ value: "/ws", label: "Workspace" }]} onCwdChange={() => {}} onAdd={onAdd} />);
+		const catalog = await screen.findByTestId("mcp-catalog-section");
+		expect(within(catalog).getByTestId("mcp-catalog-card-github")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "当前工作区" })).toBeNull();
+
+		fireEvent.click(screen.getByRole("tab", { name: /当前项目/ }));
+		expect(screen.getByRole("button", { name: "当前工作区" })).toBeTruthy();
 		const empty = await screen.findByTestId("mcp-empty");
 		expect(screen.getByText("暂无 MCP 服务器")).toBeTruthy();
 		fireEvent.click(within(empty).getByRole("button", { name: /添加 MCP 服务器/ }));
 		expect(onAdd).toHaveBeenCalledTimes(1);
+	});
+
+	it("renders GitHub #1 in built-in catalog, filters categories, and connects via gh CLI or PAT", async () => {
+		const api = setupMcp({ servers: [] }, (body, state) => {
+			if (body.action === "upsert") {
+				const server = body.server as Record<string, unknown>;
+				state.servers = [
+					makeServer({
+						name: String(server.name),
+						scope: "user",
+						transport: server.transport as "http" | "stdio",
+						url: server.url as string | undefined,
+						hasAuthHeader: Boolean((server.headers as Record<string, string> | undefined)?.Authorization),
+					}),
+				];
+				return ok({});
+			}
+			if (body.action === "test") {
+				return ok({ name: body.name, status: "connected", latencyMs: 15, tools: [{ name: "get_me" }] });
+			}
+			return undefined;
+		});
+		render(<McpServersPanel cwd="/ws" />);
+		const catalog = await screen.findByTestId("mcp-catalog-section");
+		const cards = within(catalog).getAllByTestId(/^mcp-catalog-card-/);
+		expect(cards[0].getAttribute("data-testid")).toBe("mcp-catalog-card-github");
+
+		// Category filter
+		fireEvent.click(within(catalog).getByRole("button", { name: "文档与数据" }));
+		expect(within(catalog).queryByTestId("mcp-catalog-card-github")).toBeNull();
+		expect(within(catalog).getByTestId("mcp-catalog-card-cloudflare-docs")).toBeTruthy();
+		fireEvent.click(within(catalog).getByRole("button", { name: "全部" }));
+
+		// GitHub connect modal (gh CLI mode)
+		fireEvent.click(within(catalog).getByTestId("mcp-catalog-action-github"));
+		const modal = await screen.findByTestId("mcp-github-modal");
+		fireEvent.click(within(modal).getByRole("button", { name: /复用本机 GitHub CLI/ }));
+		fireEvent.click(within(modal).getByRole("button", { name: "连接" }));
+		await waitFor(() =>
+			expect(api.posts).toContainEqual(
+				expect.objectContaining({
+					action: "upsert",
+					cwd: "/ws",
+					server: expect.objectContaining({
+						name: "github",
+						scope: "user",
+						transport: "http",
+						url: "https://api.githubcopilot.com/mcp/",
+						headers: { Authorization: "!echo Bearer $(gh auth token)" },
+					}),
+				}),
+			),
+		);
+		await waitFor(() => expect(screen.queryByTestId("mcp-github-modal")).toBeNull());
+		await waitFor(() => expect(screen.getByTestId("mcp-catalog-status-github").textContent).toContain("已连接"));
+
+		// 1-click connect for public HTTP MCP (Cloudflare Docs)
+		fireEvent.click(within(catalog).getByTestId("mcp-catalog-action-cloudflare-docs"));
+		await waitFor(() =>
+			expect(api.posts).toContainEqual(
+				expect.objectContaining({
+					action: "upsert",
+					server: expect.objectContaining({
+						name: "cloudflare-docs",
+						scope: "user",
+						transport: "http",
+						url: "https://docs.mcp.cloudflare.com/mcp",
+					}),
+				}),
+			),
+		);
 	});
 
 	it("shows the builtin MCP warning banner and enables builtin support in one click", async () => {
@@ -480,6 +560,8 @@ describe("McpServersPanel", () => {
 			expect(api.posts).toContainEqual({ action: "remove", name: "filesystem", scope: "user", cwd: "/ws" }),
 		);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(screen.queryByTestId("mcp-card-user-filesystem")).toBeNull());
+		fireEvent.click(screen.getByRole("tab", { name: /当前项目/ }));
 		await screen.findByText("暂无 MCP 服务器");
 	});
 
