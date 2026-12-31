@@ -46,9 +46,7 @@ function isDrawerSectionValue(value: unknown): value is DrawerSection {
 }
 
 // 首屏不需要的重组件按需加载（设置面板含供应商配置与代码高亮，轨迹/文件只在打开时才用）
-const SkillsWorkspaceView = dynamic(() => import("@/components/workspace/SkillsPluginsViews").then((m) => m.SkillsWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
-const PluginsWorkspaceView = dynamic(() => import("@/components/workspace/SkillsPluginsViews").then((m) => m.PluginsWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
-const PromptTemplatesWorkspaceView = dynamic(() => import("@/components/workspace/PromptTemplatesWorkspaceView").then((m) => m.PromptTemplatesWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
+const MarketplaceWorkspaceView = dynamic(() => import("@/components/marketplace/MarketplaceWorkspaceView").then((m) => m.MarketplaceWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
 const UsageWorkspaceView = dynamic(() => import("@/components/usage/UsageWorkspaceView").then((m) => m.UsageWorkspaceView), { ssr: false, loading: WorkspaceViewLoading });
 const BoardFloatingRail = dynamic(() => import("@/components/board/BoardFloatingRail").then((m) => m.BoardFloatingRail), { ssr: false });
 const SettingsPanel = dynamic(() => import("@/components/SettingsPanel").then((m) => m.SettingsPanel), { ssr: false });
@@ -89,6 +87,7 @@ import { useAttentionNotifications } from "@/hooks/useAttentionNotifications";
 import { requestAttentionPermissionOnce } from "@/lib/attention-notify";
 import type { TreeNode } from "@/lib/growth-tree";
 import { syncPebrelTheme } from "@/lib/theme";
+import { applyPaneBorderStyle, getUiPrefs, UI_PREFS_STORAGE_KEY } from "@/lib/ui-prefs";
 import type { ModelChoice } from "@/components/ModelSelector";
 import { OPEN_SETTINGS_EVENT } from "@/components/ModelSelector";
 import type { SettingsSection } from "@/components/SettingsPanel";
@@ -579,15 +578,18 @@ export function AppShell() {
 		};
 	}, []);
 
-	// 全局 Pebrel 主题初始化与系统亮暗/跨标签动态监听
+	// 全局 Pebrel 主题与分栏边框清晰度初始化，及系统亮暗/跨标签动态监听
 	useEffect(() => {
 		const sync = () => syncPebrelTheme();
+		const syncBorder = () => applyPaneBorderStyle(getUiPrefs().paneBorderStyle);
 		sync();
+		syncBorder();
 		const mq = window.matchMedia("(prefers-color-scheme: dark)");
 		mq.addEventListener("change", sync);
 		const onStorage = (e: StorageEvent) => {
 			// 配色、亮暗任一变化或 storage 清空都重放（跨标签同步）
 			if (e.key === null || e.key === "piweb.pebrelTheme" || e.key === "piweb.theme") sync();
+			if (e.key === null || e.key === UI_PREFS_STORAGE_KEY) syncBorder();
 		};
 		window.addEventListener("storage", onStorage);
 		return () => {
@@ -1700,26 +1702,15 @@ export function AppShell() {
 					{activeView !== "chat" && sidebarExpandBtn && (
 						<div className="flex shrink-0 items-center px-5 pt-3">{sidebarExpandBtn}</div>
 					)}
-					{activeView === "skills" ? (
-						<SkillsWorkspaceView
+					{activeView === "marketplace" || activeView === "skills" || activeView === "plugins" || activeView === "prompts" ? (
+						<MarketplaceWorkspaceView
 							knownCwds={knownCwds}
 							defaultCwd={panelCwd}
 							getWorkspaceName={getWorkspaceName}
-							onOpenFileContent={viewer.openStatic}
-						/>
-					) : activeView === "plugins" ? (
-						<PluginsWorkspaceView
-							knownCwds={knownCwds}
-							defaultCwd={panelCwd}
-							getWorkspaceName={getWorkspaceName}
-						/>
-					) : activeView === "prompts" ? (
-						<PromptTemplatesWorkspaceView
-							knownCwds={knownCwds}
-							defaultCwd={panelCwd}
-							getWorkspaceName={getWorkspaceName}
-							externalReloadSeq={promptsReloadSeq}
-							onOpenFileContent={openTemplateInViewer}
+							initialTab={activeView === "skills" || activeView === "plugins" || activeView === "prompts" ? activeView : "discover"}
+							promptsReloadSeq={promptsReloadSeq}
+							onOpenSkillFile={viewer.openStatic}
+							onOpenTemplateFile={openTemplateInViewer}
 						/>
 					) : activeView === "usage" ? (
 						<UsageWorkspaceView />

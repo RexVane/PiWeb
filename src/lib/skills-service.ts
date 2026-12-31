@@ -9,9 +9,10 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { stringify } from "yaml";
 import { getAgentDir, getResourceLoader, reloadAllLoaders, resourceLoaderReady } from "./pi";
 import { reloadSessionsForCwd } from "./agent-manager";
-import { resolveDiscoveredPath } from "./path-security";
+import { BoundaryError, resolveDiscoveredPath } from "./path-security";
 import { APP_ROOT } from "./app-root";
 import type { SourceInfo } from "@earendil-works/pi-coding-agent";
 import type { SkillOrigin, SkillScope, SkillView } from "./types";
@@ -189,6 +190,40 @@ export async function listSkills(cwd?: string): Promise<SkillEntry[]> {
 	}
 	out.sort((a, b) => a.name.localeCompare(b.name));
 	return out;
+}
+
+export async function createSkill({ name, description, content, scope, cwd }: {
+	name: string; description: string; content: string; scope: "user" | "project"; cwd: string;
+}): Promise<{ filePath: string; name: string; scope: "user" | "project"; warning?: string }> {
+	if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) {
+		throw new BoundaryError("技能名称须以小写字母或数字开头，只能包含小写字母、数字、下划线和连字符，最长 64 个字符。");
+	}
+	if (scope !== "user" && scope !== "project") throw new BoundaryError("技能作用域必须是 user 或 project。");
+	if (typeof description !== "string" || !description.trim() || typeof content !== "string" || !content.trim()) {
+		throw new BoundaryError("技能描述和正文不能为空。");
+	}
+	if (Buffer.byteLength(description) + Buffer.byteLength(content) > MAX_SKILL_BYTES) throw new BoundaryError("技能文件不能超过 1 MB。");
+	const frontmatter = stringify({ name, description: description.trim() }, { lineWidth: 0 });
+	const text = `---\n${frontmatter}---\n\n${content}${content.endsWith("\n") ? "" : "\n"}`;
+	if (Buffer.byteLength(text) > MAX_SKILL_BYTES) throw new BoundaryError("技能文件不能超过 1 MB。");
+	let directory = scope === "project" ? cwd : getAgentDir();
+	for (const part of scope === "project" ? [".pi", "skills", name] : ["skills", name]) {
+		directory = path.join(directory, part);
+		await fs.mkdir(directory, { recursive: true });
+		const stat = await fs.lstat(directory);
+		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new BoundaryError("技能目录不能是链接。");
+	}
+	const filePath = path.join(directory, "SKILL.md");
+	try {
+		await fs.writeFile(filePath, text, { encoding: "utf8", flag: "wx" });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new BoundaryError("同名技能已存在。", "SKILL_EXISTS");
+		throw error;
+	}
+	let warning: string | undefined;
+	try { await reloadAllLoaders(); } catch { warning = "技能已创建，加载器刷新失败，请重载会话。"; }
+	try { await reloadSessionsForCwd(scope === "project" ? cwd : undefined); } catch { warning = "技能已创建，会话刷新失败，请重载会话。"; }
+	return { filePath, name, scope, ...(warning && { warning }) };
 }
 
 export async function setSkillDisabled(filePath: string, disabled: boolean, cwd?: string): Promise<{ changed: boolean; warning?: string }> {

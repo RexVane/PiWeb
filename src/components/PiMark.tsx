@@ -34,7 +34,7 @@ export function PiMark({
 	);
 }
 
-/** 品牌字标：无底框极简纯文字 Piweb，自动适配深浅色与各外观背景 */
+/** 品牌字标：无底框极简纯文字 PiWeb，自动适配深浅色与各外观背景 */
 export function BrandPi({ compact = false }: { compact?: boolean }) {
 	if (compact) {
 		return <PiMark size={18} style={{ color: "var(--dsw-label-primary)" }} />;
@@ -50,7 +50,7 @@ export function BrandPi({ compact = false }: { compact?: boolean }) {
 				lineHeight: 1.1,
 			}}
 		>
-			Piweb
+			PiWeb
 		</span>
 	);
 }

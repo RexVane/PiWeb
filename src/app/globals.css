@@ -3367,6 +3367,24 @@ body[data-pebrel-theme="frost-sky"][data-ds-dark-theme] {
 	--pw-user-bubble-text: #eaf3ff;
 }
 
+/* 设置 › 外观 › 分栏边框清晰度（覆盖四套外观默认的 --pw-pane-border） */
+html[data-pebrel-theme][data-pw-border-style="soft"],
+html[data-pw-border-style="soft"] {
+	--pw-pane-border: rgba(15, 23, 42, 0.1);
+}
+html[data-pebrel-theme][data-ds-dark-theme][data-pw-border-style="soft"],
+html[data-ds-dark-theme][data-pw-border-style="soft"] {
+	--pw-pane-border: rgba(255, 255, 255, 0.08);
+}
+html[data-pebrel-theme][data-pw-border-style="sharp"],
+html[data-pw-border-style="sharp"] {
+	--pw-pane-border: rgba(15, 23, 42, 0.28);
+}
+html[data-pebrel-theme][data-ds-dark-theme][data-pw-border-style="sharp"],
+html[data-ds-dark-theme][data-pw-border-style="sharp"] {
+	--pw-pane-border: rgba(255, 255, 255, 0.28);
+}
+
 /* 素雪晴空专属柔和列表选中/悬停胶囊（摒弃厚重纯黑反色条，与浅冰蓝侧栏协调） */
 html[data-pebrel-theme="frost-sky"] .isx-menu-item:hover:not(:disabled):not([data-no-invert="true"]):not([data-danger="true"]),
 body[data-pebrel-theme="frost-sky"] .isx-menu-item:hover:not(:disabled):not([data-no-invert="true"]):not([data-danger="true"]) {

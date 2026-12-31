@@ -293,7 +293,8 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
 	return <code className={className}>{children}</code>;
 }
 
-const REMARK_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [remarkGfm, remarkMath];
+// singleTilde: false —— 中文数字范围（如 1~3）不该被当成 GFM 删除线
+const REMARK_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [[remarkGfm, { singleTilde: false }], remarkMath];
 const REHYPE_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]> = [
 	[rehypeKatex, { strict: "ignore" }],
 	[rehypeHighlight, { detect: false, ignoreMissing: true }],

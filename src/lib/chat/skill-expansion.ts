@@ -40,12 +40,29 @@ export function parseExpandedSkill(text: string): ExpandedSkill | null {
 	return { name, args: trimmed.slice(close + "</skill>".length).trim() };
 }
 
+/** 宿主注入在用户提示词开头的包裹块：展示会话标题前要逐层剥掉，否则标题全是注入的指引正文 */
+const LEADING_WRAPPER_RE =
+	/^<(kettu-guide|kettu-memory|earlier_conversation|system_message|SYSTEM_MESSAGE|CONTEXT_SUMMARY)(?:\s[^>]*)?>[\s\S]*?<\/\1>\s*/;
+
+function stripLeadingWrappers(text: string): string {
+	let rest = text.trimStart();
+	for (;;) {
+		const match = LEADING_WRAPPER_RE.exec(rest);
+		if (!match) return rest;
+		rest = rest.slice(match[0].length).trimStart();
+	}
+}
+
 /**
- * 拿用户消息当标题 / 摘要时用的文本：技能展开还原成用户当初打的 `/skill:name 参数`，
- * 别的原样返回。会话列表、窗口标题、增长树的轮次标题都走它，不再露出 `<skill name=…>` 和 SKILL.md 正文。
+ * 拿用户消息当标题 / 摘要时用的文本：先剥掉开头宿主注入的包裹块，再把技能展开还原成
+ * 用户当初打的 `/skill:name 参数`。会话列表、窗口标题、增长树的轮次标题都走它，
+ * 不再露出 `<skill name=…>`、SKILL.md 正文或 `<kettu-*>` 注入内容。
  */
 export function promptTitleText(text: string): string {
-	const skill = parseExpandedSkill(text);
-	if (!skill) return text;
+	const stripped = stripLeadingWrappers(text);
+	const title = stripped.trim();
+	const source = title ? title : text.trim();
+	const skill = parseExpandedSkill(source);
+	if (!skill) return source;
 	return skill.args ? `/skill:${skill.name} ${skill.args}` : `/skill:${skill.name}`;
 }

@@ -192,7 +192,8 @@ interface CachedSummary {
  * 4：头时间戳坏掉的会话不再摘要成 null，旧索引里缓存的 null 要重读才能回到侧栏
  * 6：短暂读取失败（如 EACCES/IO 错误）不再缓存或落盘为 null，升级版本以清掉旧索引里残留的错误 null
  */
-const INDEX_VERSION = 6;
+/** 7：会话标题剥离开头的 `<kettu-*>`/`<system-*>` 包裹标签，旧索引（含 v6）的标题要重新摘要 */
+const INDEX_VERSION = 7;
 const INDEX_FILENAME = "piweb-session-index.json";
 const INDEX_MAX_ENTRIES = 5000;
 const INDEX_SAVE_DELAY_MS = 1500;

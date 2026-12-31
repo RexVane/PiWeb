@@ -57,4 +57,35 @@ describe("promptTitleText", () => {
 		expect(promptTitleText("普通提问")).toBe("普通提问");
 		expect(promptTitleText("帮我看看 <skill name=\"x\"> 这个标签")).toBe("帮我看看 <skill name=\"x\"> 这个标签");
 	});
+
+	it("strips leading kettu-guide / kettu-memory wrappers to reveal the real prompt", () => {
+		const text = [
+			"<kettu-guide>You are working in Kettu.\n<kettu-memory>\n- [piweb] 偏好\n</kettu-memory>\n</kettu-guide>",
+			"<kettu-memory>\n- [global] 用户偏好\n</kettu-memory>",
+			"",
+			"帮我实现 Agent 4 的三个修复",
+		].join("\n");
+		expect(promptTitleText(text)).toBe("帮我实现 Agent 4 的三个修复");
+	});
+
+	it("strips multiple stacked uppercase wrapper blocks", () => {
+		const text = [
+			"<CONTEXT_SUMMARY>\n摘要正文\n</CONTEXT_SUMMARY>",
+			"<SYSTEM_MESSAGE>\n系统提示\n</SYSTEM_MESSAGE>",
+			"真实提问内容",
+		].join("\n");
+		expect(promptTitleText(text)).toBe("真实提问内容");
+	});
+
+	it("preserves skill commands after wrapper stripping", () => {
+		const text = `<kettu-guide>指引正文</kettu-guide>\n${expanded("pdf-tools")}\n\nextract report.pdf`;
+		expect(promptTitleText(text)).toBe("/skill:pdf-tools extract report.pdf");
+		expect(promptTitleText(expanded("pdf-tools"))).toBe("/skill:pdf-tools");
+	});
+
+	it("falls back safely when the entire text is wrapper blocks", () => {
+		const wrapped = "<kettu-guide>指引正文</kettu-guide>\n<kettu-memory>记忆条目</kettu-memory>";
+		expect(promptTitleText(wrapped)).toBe(wrapped);
+		expect(promptTitleText(wrapped).length).toBeGreaterThan(0);
+	});
 });

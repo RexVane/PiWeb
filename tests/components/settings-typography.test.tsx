@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Kettu 4×3 字体设置表集成到通用设置面板的回归测试。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { clearRetiredFontPreferences } from "@/lib/theme";
 
@@ -33,6 +33,8 @@ afterEach(() => {
 
 async function renderSettings() {
 	render(<SettingsPanel open onClose={vi.fn()} />);
+	// 设置 v2：字体排版表在「外观」分区
+	fireEvent.click(screen.getByRole("button", { name: "外观" }));
 	await waitFor(() => expect(screen.getByText("跟代码一样")).toBeTruthy());
 }
 

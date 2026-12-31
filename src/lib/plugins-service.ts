@@ -452,6 +452,36 @@ export async function toggleExtension(
 	await applyResourceChange(cwd, isProject ? "project" : "user");
 }
 
+export async function installPackage(source: string, local: boolean, cwd: string): Promise<void> {
+	validatePackageSource(source);
+	const pm = getPackageManager(cwd);
+	const scope = local ? "project" : "user";
+	const settingsPath = local ? path.join(cwd, ".pi", "settings.json") : path.join(getAgentDir(), "settings.json");
+	await withPackageInstallLock(cwd, local, () => withSettingsWriteLock(settingsPath, async () => {
+		const sm = await prepareSettingsWrite(cwd, settingsPath);
+		const install = async () => {
+			await pm.install(source, { local });
+			pm.addSourceToSettings(source, { local });
+			await flushSettingsOrThrow(sm);
+			await verifySettingsField(settingsPath, "packages", (local ? sm.getProjectSettings() : sm.getGlobalSettings()).packages);
+		};
+		if (!source.startsWith("npm:")) return install();
+		const current = await readSettingsFileStrict(settingsPath);
+		const packages = [...(Array.isArray(current.packages) ? current.packages : [])];
+		const internal = pm as unknown as PackageManagerInternals;
+		const index = packages.findIndex((entry) => internal.packageSourcesMatch(entry, source, scope));
+		if (index < 0) packages.push(source);
+		else packages[index] = typeof packages[index] === "string" ? source : { ...packages[index], source };
+		const after = { packages, ...(Object.hasOwn(current, "disabledPackages") ? { disabledPackages: current.disabledPackages } : {}) };
+		const project = local ? { projectRoot: cwd } : {};
+		await runNpmMutation([{
+			root: path.join(path.dirname(settingsPath), "npm"), ...project,
+			settings: { file: settingsPath, ...project, after },
+		}], sm, install);
+	}));
+	await applyResourceChange(cwd, scope);
+}
+
 export async function removePackage(source: string, local: boolean, cwd: string): Promise<boolean> {
 	validatePackageSource(source);
 	const pm = getPackageManager(cwd);

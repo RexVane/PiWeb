@@ -26,7 +26,6 @@ import {
 	IconDownloadOutline16,
 	IconEditOutline16,
 	IconEllipsisOutline16,
-	IconFileOutline16,
 	IconFolderClose16,
 	IconFolderOpenOutline16,
 	IconNewChatOutline16,
@@ -39,7 +38,6 @@ import {
 	IconSearchOutline16,
 	IconCloseOutline14,
 	IconSettingsOutline16,
-	IconSkillOutline16,
 	IconTrashOutline16,
 } from "@/components/icons";
 import {
@@ -50,6 +48,7 @@ import {
 	IconSidebarSplit16,
 } from "@/components/icons-kettu";
 import { useI18n } from "@/i18n";
+import { useMarketplaceT } from "@/i18n-marketplace";
 import { useShellKettuT } from "@/i18n-shell-kettu";
 import type { SessionListItem } from "@/hooks/usePiWeb";
 import { useDialog } from "@/hooks/useDialog";
@@ -116,7 +115,7 @@ function basename(p: string): string {
 
 type GroupBy = "workspace" | "flat";
 type OrderBy = "updated" | "manual";
-export type WorkspaceView = "chat" | "skills" | "plugins" | "prompts" | "usage";
+export type WorkspaceView = "chat" | "marketplace" | "usage" | "skills" | "plugins" | "prompts";
 
 interface WorkspaceGroup {
 	cwd: string;
@@ -224,6 +223,7 @@ function SessionSidebarImpl({
 	/** 已启用的资源面板（placement=panel）：在侧栏各占一项，点开在主区域渲染 */
 }) {
 	const { t, lang } = useI18n();
+	const { t: marketT } = useMarketplaceT();
 	const { t: shellT } = useShellKettuT();
 	const missingSet = useMemo(() => new Set(missingWorkspaces.map(normPath)), [missingWorkspaces]);
 	const [q, setQ] = useState("");
@@ -549,11 +549,11 @@ function SessionSidebarImpl({
 		});
 	};
 
-	const workspaceNavItems: { id: Exclude<WorkspaceView, "chat">; label: string; icon: React.ReactNode; railIcon: React.ReactNode }[] = [
-		{ id: "skills", label: t.navSkills, icon: <IconSkillOutline16 size={20} />, railIcon: <IconSkillOutline16 size={20} /> },
-		{ id: "plugins", label: t.navPlugins, icon: <IconPluginOutline16 size={20} />, railIcon: <IconPluginOutline16 size={20} /> },
-		{ id: "prompts", label: t.navPromptTemplates, icon: <IconFileOutline16 size={20} />, railIcon: <IconFileOutline16 size={20} /> },
-		{ id: "usage", label: shellT.usageNavLabel, icon: <IconDataOutline16 size={20} />, railIcon: <IconDataOutline16 size={20} /> },
+	const isMarketplaceActive =
+		activeView === "marketplace" || activeView === "skills" || activeView === "plugins" || activeView === "prompts";
+	const workspaceNavItems: { id: Exclude<WorkspaceView, "chat">; label: string; icon: React.ReactNode; railIcon: React.ReactNode; active: boolean }[] = [
+		{ id: "marketplace", label: marketT.mTitle, icon: <IconPluginOutline16 size={20} />, railIcon: <IconPluginOutline16 size={20} />, active: isMarketplaceActive },
+		{ id: "usage", label: shellT.usageNavLabel, icon: <IconDataOutline16 size={20} />, railIcon: <IconDataOutline16 size={20} />, active: activeView === "usage" },
 	];
 
 	if (collapsed) {
@@ -586,7 +586,7 @@ function SessionSidebarImpl({
 								className="rail-btn"
 								title={item.label}
 								aria-label={item.label}
-								data-active={activeView === item.id ? "true" : undefined}
+								data-active={item.active ? "true" : undefined}
 								onClick={() => onSelectView(item.id)}
 							>
 								{item.railIcon}
@@ -1052,11 +1052,11 @@ function SessionSidebarImpl({
 				</button>
 			</div>
 
-			{/* 顶部工作区导航：技能 → 扩展 → 提示词模板 */}
+			{/* 顶部工作区导航：市场（聚合 MCP / 技能 / 扩展 / 提示词模板）→ 用量 */}
 			{onSelectView && (
 				<nav className="flex flex-col gap-0.5 px-3 pt-2.5">
 					{workspaceNavItems.map((item) => {
-						const active = activeView === item.id;
+						const active = item.active;
 						return (
 							<button
 								key={item.id}

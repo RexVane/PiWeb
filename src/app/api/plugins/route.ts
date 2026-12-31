@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { PackageSourceValidationError } from "@/lib/package-manager-safe";
+import * as pi from "@/lib/pi";
 import {
 	ExtensionToggleError,
 	ResourceRefreshError,
+	installPackage,
 	listLoadedExtensions,
 	listPackages,
 	reloadExtensions,
@@ -35,7 +37,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
 	try {
 		const body = (await req.json()) as {
-			action: "remove" | "update" | "reload" | "toggle";
+			action: "remove" | "update" | "reload" | "toggle" | "install";
 			source?: string;
 			path?: string;
 			kind?: "package" | "extension";
@@ -62,6 +64,15 @@ export async function POST(req: Request) {
 				return NextResponse.json({ success: true });
 			}
 			return NextResponse.json({ success: false, error: "invalid toggle payload" }, { status: 400 });
+		}
+		if (body.action === "install" && "refreshSettingsManagerIfStale" in pi) {
+			if (typeof body.source !== "string" || !body.source.trim() || (body.local !== undefined && typeof body.local !== "boolean")) {
+				return NextResponse.json({ success: false, error: "invalid install payload" }, { status: 400 });
+			}
+			await pi.refreshSettingsManagerIfStale(cwd);
+			if (body.local && !pi.getSettingsManager(cwd).isProjectTrusted()) throw new BoundaryError("请先信任此项目，再安装项目插件。");
+			await installPackage(body.source, body.local === true, cwd);
+			return NextResponse.json({ success: true });
 		}
 		if (body.action === "remove") {
 			if (!body.source) return NextResponse.json({ success: false, error: "missing source" }, { status: 400 });

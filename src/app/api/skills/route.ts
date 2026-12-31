@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { deleteSkill, previewDeleteSkill, listSkills, readSkillFile, setSkillDisabled } from "@/lib/skills-service";
+import { createSkill, deleteSkill, previewDeleteSkill, listSkills, readSkillFile, setSkillDisabled } from "@/lib/skills-service";
 import { BoundaryError, resolveWorkspacePath } from "@/lib/path-security";
 import { APP_ROOT } from "@/lib/app-root";
 import { apiError } from "@/lib/api-error";
@@ -19,8 +19,25 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
 	try {
-		const body = (await req.json()) as { action: "toggle" | "read" | "delete" | "previewDelete"; filePath?: string; disabled?: boolean; cwd?: string; expectedPath?: string };
+		const body = (await req.json()) as {
+			action: "toggle" | "read" | "delete" | "previewDelete" | "create"; filePath?: string; disabled?: boolean; cwd?: string; expectedPath?: string;
+			name?: string; description?: string; content?: string; scope?: "user" | "project";
+		};
 		const cwd = await resolveWorkspacePath(body.cwd || APP_ROOT);
+		if (body.action === "create") {
+			const { name, description, content, scope } = body;
+			if (typeof name !== "string" || typeof description !== "string" || typeof content !== "string" || (scope !== "user" && scope !== "project")) {
+				return NextResponse.json({ success: false, error: "invalid create payload" }, { status: 400 });
+			}
+			try {
+				return NextResponse.json({ success: true, data: await createSkill({ name, description, content, scope, cwd }) });
+			} catch (error) {
+				if (error instanceof BoundaryError && error.code === "SKILL_EXISTS") {
+					return NextResponse.json({ success: false, ...apiError(error) }, { status: 409 });
+				}
+				throw error;
+			}
+		}
 		if (body.action === "toggle") {
 			if (!body.filePath || typeof body.disabled !== "boolean")
 				return NextResponse.json({ success: false, error: "missing fields" }, { status: 400 });

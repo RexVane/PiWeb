@@ -1,18 +1,59 @@
 "use client";
 
 /**
- * 设置弹窗（对齐 dsh SettingsRoot）：居中模态、左导航 + 右侧行式内容。
- * 四节：General / Models / 远程连接 / 归档管理。
+ * 设置弹窗 v2（账号无关）：宽居中模态、左侧 224px 分组导航（4 组 / 11 节）、右侧分区内容。
+ * 无顶部搜索、无账号登录；≤768px 手机端下钻：先显示分组列表，点进详情带「‹ 设置」返回。
+ * pi 设置状态只在面板挂载一次（usePiSettingsState），切换分区零重复请求。
  */
 import dynamic from "next/dynamic";
-import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { IconArchiveOutline20, IconCloseOutline14, IconModelOutline16, IconSettingsOutline16, IconShieldOutline16 } from "@/components/icons";
-import { useI18n } from "@/i18n";
+import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+	IconAlertCircle14,
+	IconArchiveOutline20,
+	IconChevronLeft14,
+	IconCloseOutline14,
+	IconCmdPrompt14,
+	IconGlobeOutline14,
+	IconInfoOutline16,
+	IconModelOutline16,
+	IconPersonalizationOutline16,
+	IconSettingsOutline16,
+	IconShieldOutline16,
+	IconSparkOutline14,
+	IconTerminalOutline16,
+} from "@/components/icons";
 import { useDialog } from "@/hooks/useDialog";
-import { GeneralSection } from "./settings/GeneralSection";
+import { usePiSettingsState, type PiSettingsState } from "@/hooks/usePiSettingsState";
+import { clientFetch as fetch } from "@/lib/client-fetch";
+import type { SettingsSectionId } from "@/lib/contracts/marketplace-settings";
+import { useModuleT } from "@/lib/module-i18n";
+import { AboutUpdateSection } from "./settings/sections/AboutUpdateSection";
+import { AppearanceSection } from "./settings/sections/AppearanceSection";
+import { ChatBehaviorSection } from "./settings/sections/ChatBehaviorSection";
+import { DevToolsSection } from "./settings/sections/DevToolsSection";
+import { GeneralBasicSection } from "./settings/sections/GeneralBasicSection";
+import { NetworkProxySection } from "./settings/sections/NetworkProxySection";
+import { NotificationsSection } from "./settings/sections/NotificationsSection";
+import { ShortcutsSection } from "./settings/sections/ShortcutsSection";
+import { SETTINGS_V2_DICTS } from "./settings/sections/i18n-settings-v2";
+import { Row } from "./settings/SharedControls";
+import styles from "./SettingsPanel.module.css";
+
+const MOBILE_QUERY = "(max-width: 768px)";
+
+function subscribeMobileViewport(listener: () => void): () => void {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+	const query = window.matchMedia(MOBILE_QUERY);
+	query.addEventListener?.("change", listener);
+	return () => query.removeEventListener?.("change", listener);
+}
+
+function getMobileViewport(): boolean {
+	return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(MOBILE_QUERY).matches;
+}
 
 function SettingsSectionLoading() {
-	const { t } = useI18n();
+	const { t } = useModuleT(SETTINGS_V2_DICTS);
 	return (
 		<div className="flex min-h-[160px] items-center justify-center p-6" role="status" aria-label={t.panelLoading}>
 			<span
@@ -29,8 +70,51 @@ const ArchiveSection = dynamic(() => import("./settings/ArchiveSection").then((m
 
 export { SelectOption } from "./settings/SharedControls";
 
-type Section = "general" | "models" | "remote" | "archive";
-export type SettingsSection = Section;
+export type SettingsSection = SettingsSectionId;
+
+interface NavItem {
+	id: SettingsSectionId;
+	label: string;
+	icon: React.ReactNode;
+}
+
+interface NavGroup {
+	id: string;
+	label: string;
+	items: NavItem[];
+}
+
+/** 非本地访问时保留的退出登录行（访问认证开启且无本机免登录）。 */
+function RemoteLogoutRow({ pi }: { pi: PiSettingsState }) {
+	const { t } = useModuleT(SETTINGS_V2_DICTS);
+	const [logoutError, setLogoutError] = useState("");
+	if (!pi.webAuth?.enabled || pi.webAuth.localBypass) return null;
+	return (
+		<div className="mt-5">
+			<Row title={t.webAuth} desc={t.webAuthTokenOn}>
+				<button
+					type="button"
+					className="btn-outline"
+					style={{ height: "max(30px, calc(30px + var(--dsh-content-font-delta)))", padding: "0 14px", fontSize: "var(--dsh-ui-font-125)" }}
+					onClick={async () => {
+						setLogoutError("");
+						try {
+							const response = await fetch("/api/web-auth", { method: "DELETE" });
+							const result = await response.json();
+							if (!response.ok || !result?.success) throw new Error(result?.error || t.remoteFailed);
+							window.location.href = "/login";
+						} catch (failure) {
+							setLogoutError(failure instanceof Error ? failure.message : t.remoteFailed);
+						}
+					}}
+				>
+					{t.logout}
+				</button>
+			</Row>
+			{logoutError ? <p role="alert" style={{ color: "var(--dsw-danger)", marginTop: 8 }}>{logoutError}</p> : null}
+		</div>
+	);
+}
 
 export const SettingsPanel = memo(function SettingsPanel({
 	open,
@@ -44,17 +128,29 @@ export const SettingsPanel = memo(function SettingsPanel({
 	onClose: () => void;
 	onModelsChanged?: () => void | Promise<void>;
 	/** 从别处直达某一节（如模型菜单的「管理模型」）；每次打开时应用。 */
-	initialSection?: Section;
+	initialSection?: SettingsSection;
 	/** 当前会话或首页正在使用的提供方 ID，用于高亮订阅看板里的「当前使用」徽标。 */
 	activeProviderId?: string;
 	/** 从归档管理直接点开历史会话查看。 */
 	onOpenSession?: (path: string) => void;
 }) {
-	const { t, lang, setLang } = useI18n();
-	const [section, setSection] = useState<Section>(initialSection ?? "general");
+	const { t } = useModuleT(SETTINGS_V2_DICTS);
+	const [section, setSection] = useState<SettingsSection>(initialSection ?? "general");
+	const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+	const isMobile = useSyncExternalStore(subscribeMobileViewport, getMobileViewport, () => false);
+	const pi = usePiSettingsState({ enabled: open });
+
 	useEffect(() => {
-		if (open && initialSection) setSection(initialSection);
+		if (!open) {
+			setMobileDetailOpen(false);
+			return;
+		}
+		if (initialSection) {
+			setSection(initialSection);
+			setMobileDetailOpen(true);
+		}
 	}, [open, initialSection]);
+
 	const [catalogError, setCatalogError] = useState<string | null>(null);
 	const modelChangeGeneration = useRef(0);
 	const modelsChanged = useCallback(async () => {
@@ -68,24 +164,70 @@ export const SettingsPanel = memo(function SettingsPanel({
 			}
 		}
 	}, [onModelsChanged]);
+
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const titleId = useId();
 	useDialog({ open, onClose, ref: dialogRef });
 
+	const selectSection = useCallback((id: SettingsSectionId) => {
+		setSection(id);
+		setMobileDetailOpen(true);
+	}, []);
+
 	if (!open) return null;
 
-	const navItems: { id: Section; label: string; icon: React.ReactNode }[] = [
-		{ id: "general", label: t.setGeneral, icon: <IconSettingsOutline16 size={15} /> },
-		{ id: "models", label: t.setModels, icon: <IconModelOutline16 size={15} /> },
-		{ id: "remote", label: t.setRemote, icon: <IconShieldOutline16 size={15} /> },
-		{ id: "archive", label: t.setArchive, icon: <IconArchiveOutline20 size={15} /> },
+	const groups: NavGroup[] = [
+		{
+			id: "app",
+			label: t.s2GroupApp,
+			items: [
+				{ id: "general", label: t.setGeneral, icon: <IconSettingsOutline16 size={15} /> },
+				{ id: "appearance", label: t.appearance, icon: <IconPersonalizationOutline16 size={15} /> },
+				{ id: "chat", label: t.s2NavChat, icon: <IconSparkOutline14 size={15} /> },
+				{ id: "notifications", label: t.s2NavNotifications, icon: <IconAlertCircle14 size={15} /> },
+				{ id: "shortcuts", label: t.s2NavShortcuts, icon: <IconCmdPrompt14 size={15} /> },
+			],
+		},
+		{
+			id: "models-env",
+			label: t.s2GroupModelsEnv,
+			items: [
+				{ id: "models", label: t.setModels, icon: <IconModelOutline16 size={15} /> },
+				{ id: "proxy", label: t.s2NavProxy, icon: <IconGlobeOutline14 size={15} /> },
+				{ id: "dev", label: t.s2NavDev, icon: <IconTerminalOutline16 size={15} /> },
+			],
+		},
+		{
+			id: "data-remote",
+			label: t.s2GroupDataRemote,
+			items: [
+				{ id: "archive", label: t.s2NavArchive, icon: <IconArchiveOutline20 size={15} /> },
+				{ id: "remote", label: t.setRemote, icon: <IconShieldOutline16 size={15} /> },
+			],
+		},
+		{
+			id: "system",
+			label: t.s2GroupSystem,
+			items: [{ id: "about", label: t.s2NavAbout, icon: <IconInfoOutline16 size={15} /> }],
+		},
 	];
+
+	const activeLabel = groups.flatMap((group) => group.items).find((item) => item.id === section)?.label ?? t.settings;
+	const showNav = !isMobile || !mobileDetailOpen;
+	const showDetail = !isMobile || mobileDetailOpen;
+	const statusMessage = pi.error === "load"
+		? t.settingsLoadFailed
+		: pi.error === "save"
+			? `${t.settingsSaveFailed}${pi.saveErrorDetail ? ` (${pi.saveErrorDetail})` : ""}`
+			: pi.loading
+				? t.settingsLoading
+				: "";
 
 	return (
 		<div
 			className="modal-mask fixed inset-0 z-[100] flex items-center justify-center"
-			onMouseDown={(e) => {
-				if (e.target === e.currentTarget) onClose();
+			onMouseDown={(event) => {
+				if (event.target === event.currentTarget) onClose();
 			}}
 		>
 			<div
@@ -93,60 +235,114 @@ export const SettingsPanel = memo(function SettingsPanel({
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby={titleId}
-				className="settings-dialog glass-modal flex overflow-hidden"
-				style={{
-					width: 800,
-					maxWidth: "calc(100vw - 48px)",
-					height: "min(800px, calc(100vh - 48px))",
-					borderRadius: "var(--pw-radius-modal)",
-					boxShadow: "var(--pw-shadow-modal)",
-				}}
+				className={`settings-dialog glass-modal ${styles.dialog}`}
+				style={{ borderRadius: "var(--pw-radius-modal)", boxShadow: "var(--pw-shadow-modal)" }}
 			>
-				{/* 左导航（Iconsax .isx-menu-item：h42 r8，悬停/激活高对比反转 + 文字右移 + 右侧短竖条） */}
-				<div className="settings-nav flex w-52 flex-none flex-col gap-1 py-4 pl-4 pr-3">
-					<div id={titleId} className="settings-title px-2 pb-3" style={{ fontSize: "calc(16px + var(--dsh-content-font-delta))", fontWeight: 500 }}>
-						{t.settings}
-					</div>
-					{navItems.map((n) => (
-						<button
-							key={n.id}
-							data-active={section === n.id ? "true" : undefined}
-							className="isx-menu-item flex min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left"
-							style={{
-								paddingLeft: 10,
-								paddingRight: 14,
-								fontSize: "var(--dsh-content-font-size)",
-								color: section === n.id ? "var(--dsw-bg-base)" : "var(--dsw-label-secondary)",
-							}}
-							onClick={() => setSection(n.id)}
-						>
-							<span className="isx-menu-icon" style={{ display: "inline-flex" }}>{n.icon}</span>
-							<span className="isx-menu-shift">{n.label}</span>
-						</button>
-					))}
-				</div>
+				<span id={titleId} className={styles.srOnly}>
+					{t.settings}
+				</span>
 
-				{/* 右侧内容 */}
-				<div className="flex min-w-0 flex-1 flex-col">
-					<div className="flex items-center gap-2 px-6 py-3.5">
-						<div className="flex-1" />
-						<button type="button" className="icon-btn" aria-label={t.close} onClick={onClose}>
-							<IconCloseOutline14 size={15} />
-						</button>
+				{showNav && (
+					<nav className={styles.nav} aria-label={t.settings} data-testid="settings-nav">
+						<div className="flex items-center justify-between gap-2">
+							<div className={styles.navTitle}>{t.settings}</div>
+							{isMobile && (
+								<button type="button" className="icon-btn" aria-label={t.close} onClick={onClose}>
+									<IconCloseOutline14 size={15} />
+								</button>
+							)}
+						</div>
+						<div className={styles.navScroll}>
+							{groups.map((group) => (
+								<div key={group.id} className={styles.navGroup} role="group" aria-label={group.label}>
+									<div className={styles.navGroupLabel}>{group.label}</div>
+									{group.items.map((item) => {
+										const active = section === item.id;
+										return (
+											<button
+												key={item.id}
+												type="button"
+												data-testid={`settings-nav-${item.id}`}
+												data-active={active ? "true" : undefined}
+												aria-current={active ? "page" : undefined}
+												className={`${styles.navItem} ${active ? styles.navItemActive : ""}`}
+												onClick={() => selectSection(item.id)}
+											>
+												<span className={styles.navIcon} aria-hidden="true">
+													{item.icon}
+												</span>
+												<span className={styles.navLabel}>{item.label}</span>
+											</button>
+										);
+									})}
+								</div>
+							))}
+						</div>
+					</nav>
+				)}
+
+				{showDetail && (
+					<div className={styles.content} data-testid={`settings-panel-${section}`}>
+						<div className={styles.header}>
+							{isMobile && (
+								<button
+									type="button"
+									data-testid="settings-mobile-back"
+									className={styles.backBtn}
+									onClick={() => setMobileDetailOpen(false)}
+								>
+									<IconChevronLeft14 size={14} aria-hidden="true" />
+									<span>{t.s2MobileBack}</span>
+								</button>
+							)}
+							<div className={styles.headerTitle}>{activeLabel}</div>
+							<button type="button" className="icon-btn" aria-label={t.close} onClick={onClose}>
+								<IconCloseOutline14 size={15} />
+							</button>
+						</div>
+
+						<div className={styles.scroll}>
+							{(pi.loading || pi.error) && (
+								<div role={pi.error ? "alert" : "status"} className={`${styles.banner} ${pi.error ? styles.bannerDanger : ""}`}>
+									<span className={styles.bannerText}>{statusMessage}</span>
+									{pi.error === "load" && (
+										<button type="button" className="pw-chip" onClick={() => void pi.reload()}>
+											{t.settingsRetry}
+										</button>
+									)}
+								</div>
+							)}
+							{pi.warning && (
+								<p role="status" className={styles.warning}>
+									{pi.warning}
+								</p>
+							)}
+							{catalogError && (
+								<p role="alert" className={`${styles.banner} ${styles.bannerDanger}`}>
+									{t.s2ModelsCatalogRefreshFailed}
+									{catalogError}
+								</p>
+							)}
+
+							{section === "general" && <GeneralBasicSection pi={pi} />}
+							{section === "appearance" && <AppearanceSection />}
+							{section === "chat" && <ChatBehaviorSection pi={pi} />}
+							{section === "notifications" && <NotificationsSection />}
+							{section === "shortcuts" && <ShortcutsSection />}
+							{section === "models" && <ModelsSection onChanged={modelsChanged} activeProviderId={activeProviderId} />}
+							{section === "proxy" && <NetworkProxySection pi={pi} />}
+							{section === "dev" && <DevToolsSection />}
+							{section === "archive" && <ArchiveSection onOpenSession={onOpenSession} />}
+							{section === "remote" && (
+								<>
+									<RemoteSection />
+									<RemoteLogoutRow pi={pi} />
+								</>
+							)}
+							{section === "about" && <AboutUpdateSection pi={pi} />}
+						</div>
 					</div>
-					<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-						{catalogError && (
-							<p role="alert" className="mb-4 rounded-xl px-3 py-2" style={{ fontSize: "var(--dsh-ui-font-125)", background: "rgba(236,19,19,.1)", color: "var(--dsw-danger)" }}>
-								{lang === "en" ? "The configuration is saved, but the model catalog could not refresh: " : "配置已保存，但模型目录刷新失败："}
-								{catalogError}
-							</p>
-						)}
-						{section === "general" && <GeneralSection lang={lang} setLang={setLang} />}
-						{section === "models" && <ModelsSection onChanged={modelsChanged} activeProviderId={activeProviderId} />}
-						{section === "remote" && <RemoteSection />}
-						{section === "archive" && <ArchiveSection onOpenSession={onOpenSession} />}
-					</div>
-				</div>
+				)}
 			</div>
 		</div>
 	);
