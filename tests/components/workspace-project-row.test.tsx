@@ -91,7 +91,7 @@ afterEach(() => {
 });
 
 describe("sidebar shell header and project grouping", () => {
-	it("shows only the Piweb wordmark in the expanded header with a separate sidebar toggle", () => {
+	it("shows only the PiWeb wordmark in the expanded header with a separate sidebar toggle", () => {
 		const { onToggleCollapse } = renderSidebar();
 		const toggle = screen.getByTestId("sidebar-collapse-toggle");
 		const brand = screen.getByTestId("sidebar-brand");
@@ -99,7 +99,7 @@ describe("sidebar shell header and project grouping", () => {
 		expect(toggle.compareDocumentPosition(brand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(brand.parentElement).toBe(toggle.parentElement);
 		expect(brand.querySelector("svg")).toBeNull();
-		expect(brand.textContent).toBe("Piweb");
+		expect(brand.textContent).toBe("PiWeb");
 		expect(within(brand).queryAllByRole("button")).toHaveLength(0);
 		fireEvent.click(toggle);
 		expect(onToggleCollapse).toHaveBeenCalledTimes(1);

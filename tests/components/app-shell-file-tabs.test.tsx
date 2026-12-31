@@ -18,6 +18,11 @@ vi.mock("@/components/ChatWindow", () => ({
 }));
 vi.mock("@/components/SessionSidebar", () => ({ SessionSidebar: ({ onSelectView }: { onSelectView?: (view: "chat" | "skills" | "plugins" | "prompts") => void }) => <button onClick={() => onSelectView?.("skills")}>Open skills view</button> }));
 vi.mock("@/components/DrawerPanel", () => ({ DrawerPanel: () => null }));
+vi.mock("@/components/marketplace/MarketplaceWorkspaceView", () => ({
+	MarketplaceWorkspaceView: ({ onOpenSkillFile }: { onOpenSkillFile?: (path: string, content: string) => void }) => (
+		<button onClick={() => onOpenSkillFile?.("/skills/demo/SKILL.md", "global skill document")}>Read global skill</button>
+	),
+}));
 vi.mock("@/components/workspace/SkillsPluginsViews", () => ({
 	SkillsWorkspaceView: ({ onOpenFileContent }: { onOpenFileContent?: (path: string, content: string) => void }) => <button onClick={() => onOpenFileContent?.("/skills/demo/SKILL.md", "global skill document")}>Read global skill</button>,
 	PluginsWorkspaceView: () => null,
