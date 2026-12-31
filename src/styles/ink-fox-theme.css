@@ -26,6 +26,7 @@ body[data-pebrel-theme="ink-fox"] {
 	--dsw-border-l2: rgba(0, 0, 0, 0.10);
 	--dsw-border-l3: rgba(0, 0, 0, 0.16);
 	--dsw-border-l4: rgba(0, 0, 0, 0.24);
+	--pw-pane-border: rgba(0, 0, 0, 0.16);
 	--dsw-border-strong: rgba(0, 0, 0, 0.32);
 	--dsw-accent: #d94a14;
 	--dsw-accent-fill: #f2581b;
@@ -74,6 +75,7 @@ body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] {
 	--dsw-border-l2: rgba(255, 255, 255, 0.10);
 	--dsw-border-l3: rgba(255, 255, 255, 0.16);
 	--dsw-border-l4: rgba(255, 255, 255, 0.24);
+	--pw-pane-border: rgba(255, 255, 255, 0.18);
 	--dsw-border-strong: rgba(255, 255, 255, 0.30);
 	--dsw-accent: #f2581b;
 	--dsw-accent-fill: #f2581b;

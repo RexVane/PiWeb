@@ -271,23 +271,24 @@ describe("Track 5 CSS contracts", () => {
 
 	it("makes tab pills bigger, solid and elevated in active state", () => {
 		const tabItem = block(".tabItem");
-		expect(tabItem).toMatch(/height:\s*32px/);
+		expect(tabItem).toMatch(/height:\s*34px/);
 		expect(tabItem).toMatch(/border-radius:\s*10px/);
 		expect(tabItem).toMatch(/max-width:\s*184px/);
+		expect(tabItem).toMatch(/font-size:\s*14px/);
 
 		const active = block('.tabItem[data-active="true"]');
 		expect(active).toContain("var(--dsw-bg-elevated)");
 		expect(active).toContain("var(--dsw-layer-3)");
 		expect(active).toContain("1px solid var(--dsw-border-l3)");
 		expect(active).toContain("0 1px 3px rgba(0, 0, 0, 0.28)");
-		expect(active).toMatch(/font-size:\s*13\.5px/);
+		expect(active).toMatch(/font-size:\s*14px/);
 		expect(active).toMatch(/font-weight:\s*600/);
 
-		expect(source).toMatch(/\.tabIcon\s*\{[^}]*width:\s*16px/);
-		expect(source).toMatch(/\.tabIcon svg\s*\{[^}]*width:\s*16px/);
+		expect(source).toMatch(/\.tabIcon\s*\{[^}]*width:\s*19px/);
+		expect(source).toMatch(/\.tabIcon svg\s*\{[^}]*width:\s*19px/);
 		expect(block(".tabDot")).toMatch(/width:\s*7px/);
-		expect(block(".stripAction")).toMatch(/width:\s*30px/);
-		expect(block(".stripAction")).toMatch(/height:\s*30px/);
+		expect(block(".stripAction")).toMatch(/width:\s*34px/);
+		expect(block(".stripAction")).toMatch(/height:\s*34px/);
 	});
 
 	it("styles the + popover menu with crisp elevation for dark and light themes", () => {

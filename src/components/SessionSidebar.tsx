@@ -598,7 +598,7 @@ function SessionSidebarImpl({
 
 				<div className="flex flex-col items-center gap-1">
 					<button className="rail-btn" title={t.addWorkspace} aria-label={t.addWorkspace} onClick={onAddWorkspace}>
-						<IconProjectAddOutline16 size={16} />
+						<IconProjectAddOutline16 size={19} />
 					</button>
 					<button
 						className="rail-btn"
@@ -609,7 +609,7 @@ function SessionSidebarImpl({
 							onToggleCollapse();
 						}}
 					>
-						<IconSearchOutline16 size={16} />
+						<IconSearchOutline16 size={19} />
 					</button>
 				</div>
 
@@ -1031,13 +1031,13 @@ function SessionSidebarImpl({
 				<button
 					type="button"
 					className="icon-btn"
-					style={{ width: 30, height: 30 }}
+					style={{ width: 34, height: 34, borderRadius: 10 }}
 					onClick={onToggleCollapse}
 					title={shellT.collapseSidebar}
 					aria-label={shellT.collapseSidebar}
 					data-testid="sidebar-collapse-toggle"
 				>
-					<IconSidebarSplit16 size={20} />
+					<IconSidebarSplit16 size={19} />
 				</button>
 				<div className={styles.brand} data-testid="sidebar-brand">
 					<BrandPi />
@@ -1121,17 +1121,17 @@ function SessionSidebarImpl({
 						</span>
 					</span>
 					<div className="flex-1" />
-					<button className="icon-btn" style={{ width: 28, height: 28 }} title={t.search} onClick={() => setSearchOpen(true)}>
-						<IconSearchOutline16 size={17} />
+					<button className="icon-btn" style={{ width: 30, height: 30 }} title={t.search} onClick={() => setSearchOpen(true)}>
+						<IconSearchOutline16 size={19} />
 					</button>
 					<div className="relative" ref={viewMenu ? menuRef : undefined}>
 						<button
 							className="icon-btn"
-							style={{ width: 28, height: 28, background: viewMenu ? "var(--dsw-active)" : undefined, borderRadius: 8 }}
+							style={{ width: 30, height: 30, background: viewMenu ? "var(--dsw-active)" : undefined, borderRadius: 8 }}
 							title={t.groupBy}
 							onClick={() => setViewMenu((v) => !v)}
 						>
-							<IconPersonalizationOutline16 size={17} />
+							<IconPersonalizationOutline16 size={19} />
 						</button>
 						{viewMenu && (
 							<div className="popover absolute right-0 top-8 z-50 w-56 py-2">
@@ -1149,8 +1149,8 @@ function SessionSidebarImpl({
 							</div>
 						)}
 					</div>
-					<button className="icon-btn" style={{ width: 28, height: 28 }} title={t.addWorkspace} onClick={onAddWorkspace}>
-						<IconProjectAddOutline16 size={17} />
+					<button className="icon-btn" style={{ width: 30, height: 30 }} title={t.addWorkspace} onClick={onAddWorkspace}>
+						<IconProjectAddOutline16 size={19} />
 					</button>
 				</div>
 			)}

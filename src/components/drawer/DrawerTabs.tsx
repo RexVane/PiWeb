@@ -231,17 +231,17 @@ export const DrawerTabs = memo(function DrawerTabs({
 	const iconOf = (id: DrawerTabId): ReactNode => {
 		switch (id) {
 			case "project":
-				return <IconFolderOpenOutline16 size={16} />;
+				return <IconFolderOpenOutline16 size={19} />;
 			case "board":
-				return <IconOverviewOutline16 size={16} />;
+				return <IconOverviewOutline16 size={19} />;
 			case "import":
-				return <IconDownloadOutline16 size={16} />;
+				return <IconDownloadOutline16 size={19} />;
 			case "terminal":
-				return <IconTerminalOutline16 size={16} />;
+				return <IconTerminalOutline16 size={19} />;
 			case "git":
-				return <IconGitOutline16 size={16} />;
+				return <IconGitOutline16 size={19} />;
 			case "artifacts":
-				return <IconArtifacts size={16} />;
+				return <IconArtifacts size={19} />;
 		}
 	};
 
@@ -389,7 +389,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 					aria-label={t("drawerBackHome")}
 					onClick={onGoHome}
 				>
-					<IconChevronLeft14 size={16} aria-hidden="true" />
+					<IconChevronLeft14 size={19} aria-hidden="true" />
 				</button>
 			)}
 			<div ref={scrollRef} className={css.tabsScroll} role="tablist" aria-label={t("drawerTabsLabel")} data-testid="drawer-tablist">
@@ -442,7 +442,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 									onCloseTab(id);
 								}}
 							>
-								<IconCloseOutline14 size={10} aria-hidden="true" />
+								<IconCloseOutline14 size={13} aria-hidden="true" />
 							</button>
 						</div>
 					);
@@ -465,7 +465,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 				}}
 				onKeyDown={handleAddButtonKeyDown}
 			>
-				<IconPlusOutline16 size={16} aria-hidden="true" />
+				<IconPlusOutline16 size={19} aria-hidden="true" />
 			</button>
 			{addMenuPresent && typeof document !== "undefined" && createPortal(
 				<div
@@ -527,7 +527,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 					title={sizeLabel}
 					onClick={onToggleMaximize}
 				>
-					<svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+					<svg width="19" height="19" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
 						<path d={maximized
 							? "M10.5 3v4.5H15m-4.5 0L15.5 2.5M7.5 15v-4.5H3m4.5 0L2.5 15.5"
 							: "M11 2.5h4.5V7m0-4.5-5 5M7 15.5H2.5V11m0 4.5 5-5"} />
@@ -542,7 +542,7 @@ export const DrawerTabs = memo(function DrawerTabs({
 				title={t("drawerCollapsePanel")}
 				onClick={onCollapse}
 			>
-				<IconPanelRightOutline16 size={16} aria-hidden="true" />
+				<IconPanelRightOutline16 size={19} aria-hidden="true" />
 			</button>
 		</div>
 	);

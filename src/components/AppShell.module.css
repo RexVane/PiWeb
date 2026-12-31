@@ -67,7 +67,7 @@
 	min-width: 0;
 	min-height: 0;
 	background: var(--dsw-bg-base);
-	border: 1px solid var(--dsw-border-l1);
+	border: 1px solid var(--pw-pane-border, var(--dsw-border-l3));
 	border-radius: 12px;
 	overflow: hidden;
 	margin: 0 5px 2px 0;
@@ -108,7 +108,7 @@
 
 .trajCard {
 	background: var(--dsw-bg-base);
-	border: 1px solid var(--dsw-border-l1);
+	border: 1px solid var(--pw-pane-border, var(--dsw-border-l3));
 	border-radius: 12px;
 	margin-top: 5px;
 	overflow: hidden;

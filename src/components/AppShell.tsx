@@ -1532,7 +1532,7 @@ export function AppShell() {
 		<button
 			type="button"
 			className="icon-btn flex-none"
-			style={{ width: 32, height: 32 }}
+			style={{ width: 34, height: 34, borderRadius: 10 }}
 			title={shellT.expandSidebar}
 			aria-label={shellT.expandSidebar}
 			aria-expanded={false}
@@ -1540,7 +1540,7 @@ export function AppShell() {
 			data-testid="sidebar-expand-toggle"
 			onClick={toggleSidebar}
 		>
-			<IconSidebarSplit16 size={20} />
+			<IconSidebarSplit16 size={19} />
 		</button>
 	) : null;
 	// 最右一列(宽屏是网格列,窄屏是贴左右的 fixed 覆盖层):轨迹详情 ⇄ 抽屉互斥。
