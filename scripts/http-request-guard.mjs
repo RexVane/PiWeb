@@ -1,4 +1,5 @@
 /** Request head/body admission before Next clones the incoming stream. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -14,6 +15,8 @@ export const MAX_UPLOAD_BODY_BYTES = 101 * 1024 * 1024;
 export const MAX_INFLIGHT_BYTES = 128 * 1024 * 1024;
 const MAX_JSON_INFLIGHT_BYTES = 48 * 1024 * 1024;
 const GUARDED = Symbol("piweb-request-guard");
+const LOCAL_AUTHORITY = Symbol("piweb-local-authority");
+const LOCAL_TRUSTED_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const PROXY_FORWARD_HEADERS = [
 	"x-piweb-remote",
 	"x-forwarded-for",
@@ -38,9 +41,10 @@ function isLoopbackRemoteAddress(addr) {
 	const stripped = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
 	return stripped === "::1" || stripped === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/.test(stripped);
 }
-function isLocalDirectNodeRequest(req, authority, env) {
+function isLocalDirectNodeRequest(req, authority, env, trusted) {
 	if (String(env.PI_WEB_REQUIRE_LOCAL_AUTH ?? "").trim() === "1") return false;
 	if (String(env.PI_WEB_PUBLIC_URL ?? "").trim() !== "") return false;
+	if (trusted.some((host) => !LOCAL_TRUSTED_HOSTS.has(host))) return false;
 	const bindHost = String(env.PI_WEB_LISTEN_HOST ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1").trim();
 	if (!isLoopbackHostName(bindHost)) return false;
 	let hostname;
@@ -109,14 +113,13 @@ function cookie(header, name) {
 		try { return decodeURIComponent(part.slice(split + 1).trim()); } catch { return undefined; }
 	}
 }
-function authorityFor(req, env) {
+function authorityFor(req, trusted) {
 	const host = req.headers.host;
 	if (typeof host !== "string") return undefined;
 	try {
 		const url = new URL(`http://${host}`);
 		if (url.username || url.password || url.host.toLowerCase() !== host.toLowerCase()) return undefined;
 		const name = url.hostname.toLowerCase();
-		const trusted = `${env.PI_WEB_TRUSTED_HOSTS ?? ""},${env.PI_WEB_ALLOWED_HOSTS ?? ""}`.split(",").map((value) => value.trim().toLowerCase());
 		if (!(name === "localhost" || name.endsWith(".localhost") || net.isIP(name.replace(/^\[|\]$/g, "")) || trusted.includes(name))) return undefined;
 		return url.host.toLowerCase();
 	} catch { return undefined; }
@@ -140,7 +143,8 @@ export function createRequestGuard({ env = process.env, allowLocalDirect = false
 	let publicReservedBytes = 0;
 	return function admit(req, res) {
 		if (req[GUARDED]) return true;
-		const authority = authorityFor(req, env);
+		const trusted = `${env.PI_WEB_TRUSTED_HOSTS ?? ""},${env.PI_WEB_ALLOWED_HOSTS ?? ""}`.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+		const authority = authorityFor(req, trusted);
 		if (!authority) return reject(req, res, 403, "untrusted host");
 		const readOnly = req.method === "GET" || req.method === "HEAD";
 		if (!readOnly) {
@@ -154,7 +158,8 @@ export function createRequestGuard({ env = process.env, allowLocalDirect = false
 		const publicRoute = pathname === "/api/web-auth" || pathname === "/login" || pathname === "/pair";
 		const uploadRoute = pathname === "/api/files/upload";
 		const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0 || !readOnly;
-		const bypassLocalAuth = allowLocalDirect && isLocalDirectNodeRequest(req, authority, env);
+		const bypassLocalAuth = allowLocalDirect && isLocalDirectNodeRequest(req, authority, env, trusted);
+		if (bypassLocalAuth) req[LOCAL_AUTHORITY] = authority;
 		if (hasBody && !publicRoute && !bypassLocalAuth && String(env.PI_WEB_AUTH ?? "1").trim() !== "0") {
 			const candidate = cookie(req.headers.cookie, cookieNameForAuthority(authority));
 			if (!candidate || candidate.length > 4096 || !candidate.startsWith("v1.")) return reject(req, res, 401, "authentication required");
@@ -212,12 +217,16 @@ export function installRequestGuard({ env = process.env, ...options } = {}) {
 	if (http.Server.prototype[installed]) return;
 	const port = Number(env.PIWEB_PORT);
 	if (!Number.isInteger(port) || port < 1) return;
-	http.Server.prototype[installed] = { port };
+	const localAuthority = new AsyncLocalStorage();
+	http.Server.prototype[installed] = { port, localAuthority };
 	const admit = createRequestGuard({ env, allowLocalDirect: true, ...options });
 	for (const Server of [http.Server, https.Server]) {
 		const originalEmit = Server.prototype.emit;
 		Server.prototype.emit = function (event, ...args) {
-			if ((event === "request" || event === "checkContinue") && this.address()?.port === port && !admit(args[0], args[1])) return true;
+			if ((event === "request" || event === "checkContinue") && this.address()?.port === port) {
+				if (!admit(args[0], args[1])) return true;
+				return localAuthority.run(args[0][LOCAL_AUTHORITY], () => originalEmit.call(this, event, ...args));
+			}
 			return originalEmit.call(this, event, ...args);
 		};
 	}

@@ -1,4 +1,5 @@
 /** 公网探测必须读到 PiWeb 的健康响应；拿到域名、进程存活都不代表隧道能转发。 */
+import type { IncomingMessage } from "node:http";
 import https from "node:https";
 
 export interface TunnelHealth {
@@ -20,17 +21,18 @@ export function isDnsUnpublishedError(error: unknown): boolean {
 export function probeTunnel(url: string, signal: AbortSignal): Promise<TunnelHealth> {
 	return new Promise((resolve) => {
 		// 探测连接随超时或取消释放，沿用启动器的代理设置。
-		const agent = new https.Agent({ proxyEnv: process.env.NODE_USE_ENV_PROXY === "1" ? { ...process.env } : undefined });
+		let agent: https.Agent | undefined;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		let settled = false;
 		const finish = (ready: boolean, error: string | null, dnsUnpublished = false) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			agent.destroy();
+			agent?.destroy();
 			resolve({ ready, error, ...(dnsUnpublished ? { dnsUnpublished: true } : {}) });
 		};
-		const target = new URL(url);
-		const request = https.request({ host: target.hostname, port: target.port || 443, path: "/api/health", method: "GET", signal, agent }, (response) => {
+		const onError = (error: unknown) => finish(false, unavailable, isDnsUnpublishedError(error));
+		const onResponse = (response: IncomingMessage) => {
 			if (response.headers["cf-mitigated"] === "challenge") {
 				finish(false, "Cloudflare 要求浏览器验证，请在访问设备上打开公网地址完成验证。");
 				response.destroy();
@@ -63,10 +65,17 @@ export function probeTunnel(url: string, signal: AbortSignal): Promise<TunnelHea
 				} catch { /* HTML 错误页或无效响应不能算就绪 */ }
 				finish(false, "公网入口没有返回有效的 PiWeb 健康响应。");
 			});
-		});
-		const timer = setTimeout(() => { finish(false, unavailable); request.destroy(); }, 8_000);
-		timer.unref();
-		request.on("error", (error) => finish(false, unavailable, isDnsUnpublishedError(error)));
-		request.end();
+		};
+		try {
+			agent = new https.Agent({ proxyEnv: process.env.NODE_USE_ENV_PROXY === "1" ? { ...process.env } : undefined });
+			const target = new URL(url);
+			const request = https.request({ host: target.hostname, port: target.port || 443, path: "/api/health", method: "GET", signal, agent }, onResponse);
+			timer = setTimeout(() => { finish(false, unavailable); request.destroy(); }, 8_000);
+			timer.unref();
+			request.on("error", onError);
+			request.end();
+		} catch (error) {
+			onError(error);
+		}
 	});
 }

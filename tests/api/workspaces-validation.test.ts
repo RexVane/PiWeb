@@ -5,7 +5,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/workspaces/route";
 import { NO_WORKSPACE_CWD } from "@/lib/no-workspace";
 import * as workspaceStore from "@/lib/workspace-store";
@@ -79,7 +79,16 @@ describe("/api/workspaces registerCwds & strict boundary validation", () => {
 });
 
 describe("/api/workspaces native folder picker loopback detection", () => {
-	it("invokes pickFolderNative when Next.js attaches loopback x-forwarded-* headers on localhost", async () => {
+	beforeEach(() => {
+		vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
+		vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
+		vi.stubEnv("PI_WEB_PUBLIC_URL", "");
+		vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+		vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "");
+	});
+	afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+	it("invokes pickFolderNative on a direct local request", async () => {
 		const spy = vi.spyOn(workspaceStore, "pickFolderNative").mockResolvedValueOnce({ path: "D:\\proj\\demo", canceled: false });
 		try {
 			const res = await POST(new Request("http://127.0.0.1:30141/api/workspaces", {
@@ -87,10 +96,6 @@ describe("/api/workspaces native folder picker loopback detection", () => {
 				headers: {
 					"content-type": "application/json",
 					host: "127.0.0.1:30141",
-					"x-forwarded-for": "::ffff:127.0.0.1",
-					"x-forwarded-host": "127.0.0.1:30141",
-					"x-forwarded-port": "30141",
-					"x-forwarded-proto": "http",
 				},
 				body: JSON.stringify({ action: "pickDirectory" }),
 			}));
@@ -103,14 +108,32 @@ describe("/api/workspaces native folder picker loopback detection", () => {
 		}
 	});
 
+	it.each([
+		["PI_WEB_LISTEN_HOST", "0.0.0.0"],
+		["PI_WEB_REQUIRE_LOCAL_AUTH", "1"],
+		["PI_WEB_PUBLIC_URL", "https://pi.example.com"],
+		["PI_WEB_TRUSTED_HOSTS", "localhost,pi.example.com"],
+		["PI_WEB_ALLOWED_HOSTS", "pi.example.com"],
+	])("does not open a native picker for a loopback Host when %s disables direct access", async (name, value) => {
+		vi.stubEnv(name, value);
+		const picker = vi.spyOn(workspaceStore, "pickFolderNative").mockResolvedValue({ path: null, canceled: true });
+		for (const action of ["pick", "pickDirectory"]) {
+			const response = await post({ action });
+			expect(await response.json()).toEqual({ success: true, data: { path: null, canceled: false, remote: true } });
+		}
+		expect(picker).not.toHaveBeenCalled();
+	});
+
 	it("falls back to remote directory browser for proxied or tunnelled requests", async () => {
-		const spy = vi.spyOn(workspaceStore, "pickFolderNative");
+		const spy = vi.spyOn(workspaceStore, "pickFolderNative").mockResolvedValue({ path: null, canceled: true });
 		try {
 			for (const headers of [
 				{ "x-piweb-remote": "1" },
 				{ "x-forwarded-for": "192.168.1.25" },
 				{ "x-forwarded-for": "127.0.0.1, 203.0.113.10" },
 				{ "cf-connecting-ip": "203.0.113.11" },
+				{ forwarded: "for=127.0.0.1" },
+				{ "x-forwarded-host": "127.0.0.1:30141" },
 				{ "x-forwarded-host": "demo.trycloudflare.com", "x-forwarded-proto": "https" },
 			] as Record<string, string>[]) {
 				const res = await POST(new Request("http://127.0.0.1:30141/api/workspaces", {

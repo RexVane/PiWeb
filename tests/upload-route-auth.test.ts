@@ -20,13 +20,19 @@ const upload = (headers: Record<string, string> = {}) => POST(new Request("http:
 it("answers 503 when session revocations cannot be read, and 401 for a missing cookie on remote requests; skips cookie check on local direct loopback", async () => {
 	vi.stubEnv("PI_WEB_AUTH", "1");
 	vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
+	vi.stubEnv("PI_WEB_PUBLIC_URL", "");
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
+	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+	vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "");
 	revocations.unavailable = true;
 	expect((await upload({ "x-piweb-remote": "1" })).status).toBe(503);
 	revocations.unavailable = false;
 	expect((await upload({ "x-piweb-remote": "1" })).status).toBe(401);
 
-	const localBadSize = await POST(new Request("http://127.0.0.1/api/files/upload?name=a.txt", {
+	const localBadSize = () => POST(new Request("http://127.0.0.1/api/files/upload?name=a.txt", {
 		method: "POST", headers: { "x-upload-size": "0" }, body: "",
 	}));
-	expect(localBadSize.status).toBe(400);
+	expect((await localBadSize()).status).toBe(400);
+	vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "pi.example.com");
+	expect((await localBadSize()).status).toBe(401);
 });

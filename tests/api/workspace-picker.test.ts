@@ -41,6 +41,11 @@ describe("workspace picker API and native process", () => {
 			await fs.writeFile(executable, `#!${process.execPath}\nconst fs = require("node:fs");\nconst data = JSON.parse(fs.readFileSync(process.env.PIWEB_PICKER_FIXTURE_FILE, "utf8"));\nfs.writeFileSync(data.called, "yes");\nprocess.stdout.write(data.stdout || "");\nprocess.stderr.write(data.stderr || "");\nprocess.exitCode = data.code;\n`, { mode: 0o755 });
 		}
 		vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "agent"));
+		vi.stubEnv("PI_WEB_LISTEN_HOST", "127.0.0.1");
+		vi.stubEnv("PI_WEB_PUBLIC_URL", "");
+		vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
+		vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+		vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "");
 		vi.stubEnv("PIWEB_PICKER_FIXTURE_FILE", fixture);
 		vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
 	});

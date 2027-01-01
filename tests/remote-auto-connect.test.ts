@@ -48,6 +48,9 @@ async function loopbackFixture() {
 	await new Promise<void>((resolve) => socket.listen(0, "127.0.0.1", resolve));
 	const port = (socket.address() as net.AddressInfo).port;
 	await new Promise<void>((resolve) => socket.close(() => resolve()));
+	vi.stubEnv("PIWEB_REMOTE_LAN_BIND", "127.0.0.1");
+	vi.stubEnv("PIWEB_REMOTE_LAN_PORT", String(port));
+	vi.stubEnv("PIWEB_PORT", "1");
 	// The automatic supervisor reuses this test listener; no application or public tunnel is exposed.
 	await startLan(port, "127.0.0.1", 1);
 }
@@ -61,6 +64,40 @@ async function publishAddress(url = "https://automatic-fixture.trycloudflare.com
 }
 
 describe("automatic remote connections", () => {
+	const action = (name: string) => POST(new Request("http://localhost/api/remote", { method: "POST", body: JSON.stringify({ action: name }) }));
+
+	it("keeps stop-lan in effect across retries, drops the tunnel and permits an explicit restart", async () => {
+		await loopbackFixture();
+		await ensureRemoteAccess();
+		await publishAddress();
+		const response = await action("stop-lan");
+		expect((await response.json()).data).toMatchObject({ lan: { running: false }, public: { running: false, url: null } });
+		expect(children[0].kill).toHaveBeenCalledOnce();
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).toBe("");
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(90_000);
+		expect((await ensureRemoteAccess()).lan.running).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(mocks.spawn).toHaveBeenCalledOnce();
+		expect((await (await action("start-lan")).json()).data.lan.running).toBe(true);
+		expect((await ensureRemoteAccess({ public: true })).public.running).toBe(true);
+	});
+
+	it("cancels a registering tunnel and allows connect to restart without waiting for the retry interval", async () => {
+		await loopbackFixture();
+		await ensureRemoteAccess();
+		const registering = startPublic();
+		children[0].stdout.emit("data", Buffer.from("https://registering-fixture.trycloudflare.com\n"));
+		await action("stop-lan");
+		expect(await registering).toMatchObject({ running: false, ready: false, url: null });
+		expect(process.env.PI_WEB_TRUSTED_HOSTS).toBe("");
+		expect((await ensureRemoteAccess({ public: true })).lan.running).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		const response = await action("connect");
+		expect((await response.json()).data).toMatchObject({ lan: { running: true }, public: { running: true } });
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
+	});
+
 	it("keeps public exposure disabled until the operator explicitly connects", async () => {
 		vi.stubEnv("PIWEB_REMOTE_PUBLIC", "");
 		await loopbackFixture();

@@ -17,7 +17,7 @@ import {
 import { BoundaryError, resolveSessionPath, resolveWorkspacePath, strictWorkspaceModeEnabled } from "@/lib/path-security";
 import { isNoWorkspaceSentinel } from "@/lib/no-workspace";
 import { createVirtualWorkspaceDir, isNoWorkspaceDir } from "@/lib/no-workspace-server";
-import { isLoopbackClientRequest } from "@/lib/web-auth";
+import { isLocalDirectRequest } from "@/lib/web-auth";
 import { apiError } from "@/lib/api-error";
 import {
 	FolderChangeRefusedError,
@@ -50,17 +50,6 @@ async function archiveMutationResponse() {
 		...(error ? { error } : {}), ...(errorCode ? { errorCode } : {}),
 		...(warning ? { warning } : {}), ...(recovery ? { recovery } : {}),
 	} });
-}
-
-/**
- * 请求是否来自本机回环直连。
- * 原生文件夹对话框只会在运行 PiWeb 的那台机器上弹出，所以对手机/平板这类远程设备
- * 它等于没有反应——那种情况要让客户端改用应用内目录浏览器（/api/fs）。
- * 复用 web-auth 的 isLoopbackClientRequest：放行 Next.js 为本机回环连接自动注入的
- * x-forwarded-* 头，同时继续拦截局域网代理、隧道与外网转发请求。
- */
-function isLoopbackRequest(req: Request): boolean {
-	return isLoopbackClientRequest(req);
 }
 
 function isSafePathArg(value: string): boolean {
@@ -115,7 +104,7 @@ export async function POST(req: Request) {
 			return json({ success: false, error: "workspace name is too long", errorCode: "VALIDATION_ERROR" }, { status: 400 });
 		}
 		if (body.action === "pick" || body.action === "pickDirectory") {
-			if (!isLoopbackRequest(req)) {
+			if (!isLocalDirectRequest(req)) {
 				// 远程设备：不弹主机上的对话框，让前端改用应用内目录浏览器。
 				return json({ success: true, data: { path: null, canceled: false, remote: true } });
 			}

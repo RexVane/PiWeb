@@ -8,9 +8,9 @@ import fs from "node:fs";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSessionCookie } from "@/lib/web-auth";
+import { createSessionCookie, isLocalDirectRequest } from "@/lib/web-auth";
 import { recycleFixture } from "./fixtures/recycle";
-import { createRequestGuard } from "../scripts/http-request-guard.mjs";
+import { createRequestGuard, installRequestGuard } from "../scripts/http-request-guard.mjs";
 import { cookieNameForAuthority, encodeSessionCookie } from "../scripts/web-auth-protocol.mjs";
 import { TLS_KEY, TLS_CERT } from "./fixtures/localhost-tls";
 import { createMobileProxy } from "../src/lib/remote/mobile-proxy";
@@ -199,8 +199,43 @@ describe("HTTP admission ahead of body consumption", () => {
 		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", body: "ok" })).status).toBe(200);
 		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { "x-piweb-remote": "1" }, body: "ok" })).status).toBe(401);
 		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { "x-forwarded-for": "10.0.0.2" }, body: "ok" })).status).toBe(401);
+		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { forwarded: "for=127.0.0.1" }, body: "ok" })).status).toBe(401);
+		expect((await fetch(`http://${s.authority}/api/agent/a`, { method: "POST", headers: { "x-forwarded-host": s.authority }, body: "ok" })).status).toBe(401);
 
 		const exposed = await server({ env: { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "0.0.0.0" }, allowLocalDirect: true });
 		expect((await fetch(`http://${exposed.authority}/api/agent/a`, { method: "POST", body: "ok" })).status).toBe(401);
+	});
+
+	it.each(["PI_WEB_TRUSTED_HOSTS", "PI_WEB_ALLOWED_HOSTS"])("rechecks %s before allowing direct requests", async (name) => {
+		const env: Record<string, string> = { PI_WEB_AUTH: "1", [name]: " LOCALHOST,127.0.0.1, ::1, [::1], " };
+		const local = await server({ env, allowLocalDirect: true });
+		const post = () => fetch(`http://${local.authority}/api/agent/a`, { method: "POST", body: "ok" });
+		expect((await post()).status).toBe(200);
+		env[name] += ", pi.example.com";
+		expect((await post()).status).toBe(401);
+		expect(local.calls()).toBe(1);
+	});
+
+	it("distinguishes Next's synthesized host from an identical client header across concurrent requests", async () => {
+		const env = { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "127.0.0.1" };
+		const listener = http.createServer(async (incoming, response) => {
+			const host = incoming.headers.host!;
+			const request = new Request(`http://${host}/api/version`, { headers: {
+				host,
+				"x-forwarded-host": incoming.headers["x-forwarded-host"]?.toString() ?? host,
+				"x-forwarded-port": String(incoming.socket.localPort),
+				"x-forwarded-proto": "http",
+				"x-forwarded-for": incoming.socket.remoteAddress!,
+			} });
+			await Promise.resolve();
+			response.end(isLocalDirectRequest(request, env) ? "direct" : "remote");
+		});
+		await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+		cleanups.push(() => new Promise<void>((resolve) => { listener.closeAllConnections(); listener.close(() => resolve()); }));
+		const port = (listener.address() as net.AddressInfo).port;
+		installRequestGuard({ env: { ...env, PIWEB_PORT: String(port) } });
+		const authority = `127.0.0.1:${port}`;
+		const read = async (headers?: HeadersInit) => (await fetch(`http://${authority}/api/version`, { headers })).text();
+		expect(await Promise.all([read(), read({ "x-forwarded-host": authority }), read()])).toEqual(["direct", "remote", "direct"]);
 	});
 });

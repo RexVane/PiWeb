@@ -46,6 +46,7 @@ export async function POST(req: Request) {
 			local?: boolean;
 			cwd?: string;
 		};
+		if (!body || typeof body !== "object" || Array.isArray(body)) throw new BoundaryError("请提供有效的插件操作参数。");
 		const cwd = await resolveWorkspacePath(body.cwd || APP_ROOT);
 		if (body.source && body.source.length > 4096) {
 			return NextResponse.json({ success: false, error: "package source is too long" }, { status: 400 });

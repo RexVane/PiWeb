@@ -133,10 +133,8 @@ describe("proxy authentication gate", () => {
 		expect(cleaned.status).toBe(303);
 		expect(cleaned.headers.get("set-cookie")).toBeNull();
 		expect(proxy(remotePageRequest(`/?token=${LAUNCH_TOKEN}`)).status).toBe(303);
-		// Next.js 自身为本机回环连接注入的 x-forwarded-* 头应放行；多跳或端口不匹配仍拦截
 		expect(proxy(pageRequest("/", {
 			host: "127.0.0.1:30141",
-			"x-forwarded-host": "127.0.0.1:30141",
 			"x-forwarded-port": "30141",
 			"x-forwarded-proto": "http",
 			"x-forwarded-for": "::ffff:127.0.0.1",
@@ -156,6 +154,8 @@ describe("proxy authentication gate", () => {
 		for (const headers of [
 			{ "x-piweb-remote": "1" },
 			{ "x-forwarded-for": "203.0.113.10" },
+			{ "x-forwarded-host": HOST },
+			{ host: "127.0.0.1:30141", "x-forwarded-host": "127.0.0.1:30141", "x-forwarded-port": "30141", "x-forwarded-proto": "http", "x-forwarded-for": "::ffff:127.0.0.1" },
 			{ "x-forwarded-host": "tunnel.example.com" },
 			{ "x-forwarded-proto": "https" },
 			{ "x-forwarded-port": "443" },
@@ -178,6 +178,17 @@ describe("proxy authentication gate", () => {
 		process.env.PI_WEB_PUBLIC_URL = "https://pi.example.com";
 		expect(proxy(pageRequest("/")).status).toBe(307);
 		expect(proxy(pageRequest("/api/version")).status).toBe(401);
+	});
+
+	it.each(["PI_WEB_TRUSTED_HOSTS", "PI_WEB_ALLOWED_HOSTS"])("requires credentials on loopback when %s includes an external name", async (name) => {
+		const headers = { host: "127.0.0.1:30141" };
+		process.env[name] = " Localhost, 127.0.0.1, ::1, [::1], ";
+		expect(proxy(pageRequest("/api/version", headers)).headers.get("x-middleware-next")).toBe("1");
+		process.env[name] += ", pi.example.com";
+		expect(proxy(pageRequest("/", headers)).status).toBe(307);
+		expect(proxy(pageRequest("/api/version", headers)).status).toBe(401);
+		const response = await GET(localApiRequest("/api/web-auth", { headers }));
+		expect(await response.json()).toMatchObject({ data: { authenticated: false, localBypass: false } });
 	});
 
 	it("redirects anonymous remote page requests to the login page with a next target", () => {
@@ -320,6 +331,14 @@ describe("launch token exchange", () => {
 });
 
 describe("web-auth route", () => {
+	it("returns a non-cacheable error when the device registry cannot be read", async () => {
+		fs.writeFileSync(path.join(agentDir, "web-devices.json"), "{}");
+		const response = await GET(localApiRequest("/api/web-auth?devices=1"));
+		expect(response.status).toBe(500);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toEqual({ success: false, error: "设备列表读取失败。", errorCode: "REQUEST_FAILED" });
+	});
+
 	it("reports enabled + authenticated + localBypass state", async () => {
 		const local = await GET(localApiRequest("/api/web-auth"));
 		expect(await local.json()).toEqual({ success: true, data: { enabled: true, authenticated: true, localBypass: true } });

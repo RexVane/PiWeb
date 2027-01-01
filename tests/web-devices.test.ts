@@ -17,6 +17,8 @@ beforeEach(async () => {
 	vi.stubEnv("PI_WEB_HOSTNAME", "");
 	vi.stubEnv("PI_WEB_PUBLIC_URL", "");
 	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "");
+	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+	vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "");
 	resetWebSecretCache();
 });
 afterEach(async () => { await flushWebDevices(); vi.restoreAllMocks(); vi.unstubAllEnvs(); resetWebSecretCache(); await recycleFixture(root); });

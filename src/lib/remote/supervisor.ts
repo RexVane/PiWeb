@@ -195,6 +195,7 @@ interface ManagedTunnel {
 
 interface SupervisorState {
 	lan: { server: http.Server; port: number; styled: boolean } | null;
+	lanWanted: boolean;
 	tunnel: ManagedTunnel | null;
 	generation?: number;
 	lanGeneration?: number;
@@ -266,8 +267,11 @@ function state(): SupervisorState {
 	const store = globalThis as Record<PropertyKey, unknown>;
 	const key = Symbol.for(STATE_KEY);
 	const existing = store[key] as SupervisorState | undefined;
-	if (existing) return existing;
-	const created: SupervisorState = { lan: null, tunnel: null, lanError: null, publicError: null, enginePath: null, engineChecked: false };
+	if (existing) {
+		existing.lanWanted ??= true;
+		return existing;
+	}
+	const created: SupervisorState = { lan: null, lanWanted: true, tunnel: null, lanError: null, publicError: null, enginePath: null, engineChecked: false };
 	store[key] = created;
 	return created;
 }
@@ -431,7 +435,8 @@ export function setRemotePluginEnabled(enabled: boolean): void {
  */
 export function startLan(port = remoteLanPort(), host = remoteLanBind(), targetPort = piwebPort()): Promise<LanState> {
 	const current = state();
-	if (current.lanStopping) return current.lanStopping.then(() => startLan(port, host, targetPort));
+	current.lanWanted = true;
+	if (current.lanStopping) return current.lanStopping.then(() => current.lanWanted ? startLan(port, host, targetPort) : remoteStatus().lan);
 	if (current.lan) return Promise.resolve(remoteStatus().lan);
 	if (current.lanStarting) return current.lanStarting;
 	const starting = listenLan(port, host, targetPort).finally(() => {
@@ -445,16 +450,13 @@ export function startLan(port = remoteLanPort(), host = remoteLanBind(), targetP
 export async function ensureRemoteAccess(options: { public?: boolean } = {}): Promise<RemoteStatus> {
 	if (remoteBlocked() !== null || !remoteLanEnabled()) return remoteStatus();
 	const current = state();
+	if (!current.lanWanted) return remoteStatus();
 	if (options.public === true) current.publicEnabled = true;
 	current.publicEnabled ??= /^(1|true|yes)$/i.test(process.env.PIWEB_REMOTE_PUBLIC ?? "");
 	enableAutomaticRetry();
 	const generation = current.generation;
-	await startLan();
-	if (generation !== current.generation) {
-		await stopLan();
-		return remoteStatus();
-	}
-	if (!current.lan || !current.publicEnabled) return remoteStatus();
+	if (!current.lan) await startLan();
+	if (generation !== current.generation || !current.lanWanted || !current.lan || !current.publicEnabled) return remoteStatus();
 	if (!current.tunnel && !current.publicStarting && Date.now() >= (current.publicRetryAt ?? 0)) {
 		current.publicRetryAt = Date.now() + REMOTE_RETRY_MS;
 		// 安装好引擎后无需重启 PiWeb；下一次重试重新查找。
@@ -519,6 +521,19 @@ async function listenLan(port: number, host: string, targetPort: number): Promis
 }
 
 export async function stopLan(): Promise<void> {
+	const current = state();
+	current.lanWanted = false;
+	current.publicRetryAt = undefined;
+	await Promise.all([stopPublic(), closeLanListener()]);
+}
+
+export async function applyLanStyle(enabled: boolean): Promise<void> {
+	const current = state();
+	if (current.lan && current.lan.styled !== enabled) await closeLanListener();
+	if (current.lanWanted && remoteBlocked() === null && remoteLanEnabled()) await startLan();
+}
+
+async function closeLanListener(): Promise<void> {
 	const current = state();
 	if (current.lanStopping) return current.lanStopping;
 	current.lanGeneration = (current.lanGeneration ?? 0) + 1;
@@ -703,13 +718,7 @@ export async function stopPublic(): Promise<void> {
 	await starting;
 }
 
-export async function stopAll(): Promise<void> {
-	const current = state();
-	if (current.automaticRetry) clearInterval(current.automaticRetry);
-	current.automaticRetry = undefined;
-	await stopPublic();
-	await stopLan();
-}
+export const stopAll = stopLan;
 
 /**
  * 统一的远程入口停机收尾：停止自动重试定时器、公网隧道与局域网入口。
@@ -733,6 +742,6 @@ export function resetRemoteSupervisor(): void {
 	if (previous.automaticRetry) clearInterval(previous.automaticRetry);
 	const store = globalThis as Record<PropertyKey, unknown>;
 	store[Symbol.for(STATE_KEY)] = {
-		lan: null, tunnel: null, lanError: null, publicError: null, enginePath: null, engineChecked: false,
+		lan: null, lanWanted: true, tunnel: null, lanError: null, publicError: null, enginePath: null, engineChecked: false,
 	} satisfies SupervisorState;
 }

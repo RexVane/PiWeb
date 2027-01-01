@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { PairingError, refreshPairCode } from "@/lib/remote/pairing";
 import { refreshPublicStatus, remoteBlocked, remoteStatus } from "@/lib/remote/supervisor";
 import { authEnabled } from "@/lib/web-auth";
@@ -33,8 +34,13 @@ export async function POST(request: Request) {
 		/* 没有 body 就使用统一连接地址 */
 	}
 
-	if (base !== "lan") await refreshPublicStatus();
-	const status = remoteStatus();
+	let status: ReturnType<typeof remoteStatus>;
+	try {
+		if (base !== "lan") await refreshPublicStatus();
+		status = remoteStatus();
+	} catch (error) {
+		return NextResponse.json({ success: false, ...apiError(error, "远程连接状态刷新失败。") }, { status: 500, headers: NO_STORE });
+	}
 	const publicReady = status.public.running && status.public.ready && Boolean(status.public.url);
 	const selected = base;
 	const origin = selected === "public" ? (publicReady ? status.public.url : null) : (status.lan.running ? status.lan.urls[0] ?? null : null);

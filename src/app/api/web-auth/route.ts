@@ -5,6 +5,7 @@
  * 没启用认证时整体关闭（GET 返回 enabled:false）。
  */
 import { NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { configuredTrustedHosts, isSafeHost, isSafeOrigin } from "@/lib/auth";
 import { getAuthRetryAfterMs, recordAuthFailure, recordAuthSuccess, retryAfterSeconds } from "@/lib/auth-throttle";
 import { authEnabled, clearSessionCookie, clearedCookieOptions, createSessionCookie, decodeSessionCookie, isLocalDirectRequest, requestAuthority, requestDeviceType, sessionCookieFromRequest, sessionCookieId, sessionCookieOptions, validSessionCookie } from "@/lib/web-auth";
@@ -47,8 +48,13 @@ export async function GET(request: Request) {
 	const authenticated = !enabled || localBypass || validSessionCookie(request, loadWebSecret(), Date.now(), loadSessionRevocations());
 	if (new URL(request.url).searchParams.get("devices") === "1") {
 		if (!authenticated || !enabled) return NextResponse.json({ success: false, error: "authentication required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-		const current = sessionCookieFromRequest(request, loadWebSecret())?.id;
-		return NextResponse.json({ success: true, data: { enabled, authenticated, localBypass, devices: (await listWebDevices()).map((device) => ({ ...device, current: device.id === current })) } }, { headers: { "Cache-Control": "no-store" } });
+		try {
+			const current = sessionCookieFromRequest(request, loadWebSecret())?.id;
+			const devices = (await listWebDevices()).map((device) => ({ ...device, current: device.id === current }));
+			return NextResponse.json({ success: true, data: { enabled, authenticated, localBypass, devices } }, { headers: { "Cache-Control": "no-store" } });
+		} catch (error) {
+			return NextResponse.json({ success: false, ...apiError(error, "设备列表读取失败。") }, { status: 500, headers: { "Cache-Control": "no-store" } });
+		}
 	}
 	return NextResponse.json(
 		{ success: true, data: { enabled, authenticated, localBypass } },

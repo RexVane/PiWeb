@@ -23,6 +23,7 @@ export async function POST(req: Request) {
 			action: "toggle" | "read" | "delete" | "previewDelete" | "create"; filePath?: string; disabled?: boolean; cwd?: string; expectedPath?: string;
 			name?: string; description?: string; content?: string; scope?: "user" | "project";
 		};
+		if (!body || typeof body !== "object" || Array.isArray(body)) throw new BoundaryError("请提供有效的技能操作参数。");
 		const cwd = await resolveWorkspacePath(body.cwd || APP_ROOT);
 		if (body.action === "create") {
 			const { name, description, content, scope } = body;

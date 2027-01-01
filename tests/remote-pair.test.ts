@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { POST } from "@/app/api/remote/pair/route";
+import { GET as getRemote } from "@/app/api/remote/route";
+import { refreshPublicStatus } from "@/lib/remote/supervisor";
 import { GET as redeem, HEAD as probe } from "@/app/pair/route";
 import { proxy } from "@/proxy";
 import { pendingPairCount, resetPairingState, verifyPairCode } from "@/lib/remote/pairing";
@@ -47,6 +49,18 @@ afterEach(async () => {
 });
 
 describe("unified remote pairing", () => {
+	it("returns a non-cacheable status failure instead of using stale public readiness", async () => {
+		for (const endpoint of [getRemote, pair]) {
+			vi.mocked(refreshPublicStatus).mockRejectedValueOnce(new Error("private probe details"));
+			const response = await endpoint();
+			expect(response.status).toBe(500);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.json()).toEqual({ success: false, error: "远程连接状态刷新失败。", errorCode: "REQUEST_FAILED" });
+		}
+		expect(pendingPairCount()).toBe(0);
+		expect((await pair({ base: "lan" })).status).toBe(200);
+	});
+
 	it("replaces another instance's revoked pending QR before returning it to the panel", async () => {
 		const previous = (await (await pair()).json()).data;
 		// An external commit advances the shared file, leaving this map untouched.

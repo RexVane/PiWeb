@@ -63,6 +63,8 @@ it("enforces host, same-origin, cookie authority, expiration, revocation and una
 	expect(open).not.toHaveBeenCalled();
 });
 it("allows loopback direct bypass by default while still enforcing host, origin and proxy-header auth", async () => {
+	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "");
+	vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "");
 	await fs.writeFile(path.join(root, "large.txt"), "loopback-ok");
 	const direct = await GET(request("large.txt", { cookie: "" }));
 	expect(direct.status).toBe(200);
@@ -72,6 +74,8 @@ it("allows loopback direct bypass by default while still enforcing host, origin 
 	expect((await GET(request("large.txt", { cookie: "", "sec-fetch-site": "cross-site" }))).status).toBe(403);
 	expect((await GET(request("large.txt", { cookie: "", "x-forwarded-for": "203.0.113.10" }))).status).toBe(401);
 	expect((await GET(request("large.txt", { cookie: "", "x-piweb-remote": "1" }))).status).toBe(401);
+	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "pi.example.com");
+	expect((await GET(request("large.txt", { cookie: "" }))).status).toBe(401);
 });
 it("serves byte/suffix ranges, rejects invalid ranges, and closes empty/HEAD handles", async () => {
 	await fs.writeFile(path.join(root, "large.txt"), "0123456789"); await fs.writeFile(path.join(root, "empty.txt"), ""); const closes = await trackOpen();

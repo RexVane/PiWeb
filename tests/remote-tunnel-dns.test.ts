@@ -42,6 +42,18 @@ const HOST = "https://delayed-dns-fixture.trycloudflare.com";
 describe("probeTunnel DNS classification", () => {
 	afterEach(() => { vi.restoreAllMocks(); });
 
+	it("cleans up and reports an unhealthy tunnel on malformed URLs or synchronous request failures", async () => {
+		const signal = new AbortController().signal;
+		const request = vi.spyOn(https, "request").mockImplementation(() => { throw new Error("request setup failed"); });
+		const destroy = vi.spyOn(https.Agent.prototype, "destroy");
+		const expected = { ready: false, error: DNS_UNAVAILABLE };
+		await expect(mocks.actualProbe!("invalid URL", signal)).resolves.toEqual(expected);
+		expect(request).not.toHaveBeenCalled();
+		await expect(mocks.actualProbe!(HOST, signal)).resolves.toEqual(expected);
+		expect(request).toHaveBeenCalledOnce();
+		expect(destroy).toHaveBeenCalledTimes(2);
+	});
+
 	it("marks only ENOTFOUND / EAI_AGAIN as dnsUnpublished, not other network, TLS or HTTP failures", async () => {
 		const probe = mocks.actualProbe!;
 		const signal = new AbortController().signal;

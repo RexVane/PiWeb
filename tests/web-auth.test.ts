@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SESSION_MAX_AGE_SECONDS, authEnabled, cookieNameForAuthority, createSessionCookie, decodeSessionCookie, readCookieHeader, requestAuthority, safeNextPath, validSessionCookie } from "../src/lib/web-auth";
+import { SESSION_MAX_AGE_SECONDS, authEnabled, cookieNameForAuthority, createSessionCookie, decodeSessionCookie, isLocalBypassAllowed, readCookieHeader, requestAuthority, safeNextPath, validSessionCookie } from "../src/lib/web-auth";
 
 const AUTHORITY = "127.0.0.1:30141";
 const SECRET = Buffer.alloc(32, 7);
@@ -18,6 +18,17 @@ function flipLastChar(value: string): string {
 	const last = value.slice(-1);
 	return value.slice(0, -1) + (last === "A" ? "B" : "A");
 }
+
+describe("local authentication policy", () => {
+	it("accepts only the four explicit loopback names across both trusted-host settings", () => {
+		const local = { PI_WEB_TRUSTED_HOSTS: " Localhost, 127.0.0.1, ", PI_WEB_ALLOWED_HOSTS: "::1, [::1]" };
+		expect(isLocalBypassAllowed(local)).toBe(true);
+		for (const name of ["app.localhost", "127.0.0.2", "pi.example.com"]) {
+			expect(isLocalBypassAllowed({ ...local, PI_WEB_ALLOWED_HOSTS: `::1, ${name}` })).toBe(false);
+			expect(isLocalBypassAllowed({ ...local, PI_WEB_TRUSTED_HOSTS: `${name}, localhost` })).toBe(false);
+		}
+	});
+});
 
 describe("session cookies", () => {
 	it("binds an in-flight exchange to its revocation generation across concurrent all-device logout", () => {
