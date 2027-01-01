@@ -112,44 +112,44 @@ export function DevToolsSection() {
 													<span>12</span>
 													<span>12</span>
 												</span>
-												<span className={styles.diffMarker}> </span>
-												<span className={styles.diffCodeText}>const port = config.port;</span>
+												<span className={styles.diffMarker}>{"\u00A0"}</span>
+												<span className={styles.diffCodeText}>const port = 3000;</span>
 											</span>
 											<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
 												<span className={styles.diffGutterDual}>
 													<span>13</span>
-													<span> </span>
+													<span>{"\u00A0"}</span>
 												</span>
 												<span className={styles.diffMarker}>-</span>
 												<span className={styles.diffCodeText}>
-													const host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
+													host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
 												</span>
 											</span>
 											<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
 												<span className={styles.diffGutterDual}>
-													<span> </span>
+													<span>{"\u00A0"}</span>
 													<span>13</span>
 												</span>
 												<span className={styles.diffMarker}>+</span>
 												<span className={styles.diffCodeText}>
-													const host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
+													host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
 												</span>
 											</span>
 											<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
 												<span className={styles.diffGutterDual}>
-													<span> </span>
+													<span>{"\u00A0"}</span>
 													<span>14</span>
 												</span>
 												<span className={styles.diffMarker}>+</span>
-												<span className={styles.diffCodeText}>const local = true;</span>
+												<span className={styles.diffCodeText}>const tls = true;</span>
 											</span>
 											<span className={styles.diffLineRow}>
 												<span className={styles.diffGutterDual}>
 													<span>14</span>
 													<span>15</span>
 												</span>
-												<span className={styles.diffMarker}> </span>
-												<span className={styles.diffCodeText}>listen(host, port);</span>
+												<span className={styles.diffMarker}>{"\u00A0"}</span>
+												<span className={styles.diffCodeText}>serve(host, port);</span>
 											</span>
 										</span>
 									) : (
@@ -157,64 +157,66 @@ export function DevToolsSection() {
 											<span className={styles.diffSplitCol}>
 												<span className={styles.diffLineRow}>
 													<span className={styles.diffGutter}>12</span>
-													<span className={styles.diffMarker}> </span>
-													<span className={styles.diffCodeText}>const port = config.port;</span>
+													<span className={styles.diffMarker}>{"\u00A0"}</span>
+													<span className={styles.diffCodeText}>const port = 3000;</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineDel}`}>
 													<span className={styles.diffGutter}>13</span>
 													<span className={styles.diffMarker}>-</span>
 													<span className={styles.diffCodeText}>
-														const host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
+														host = <span className={styles.diffWordDel}>&quot;0.0.0.0&quot;</span>;
 													</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineEmpty}`}>
-													<span className={styles.diffGutter}> </span>
-													<span className={styles.diffMarker}> </span>
-													<span className={styles.diffCodeText}> </span>
+													<span className={styles.diffGutter}>{"\u00A0"}</span>
+													<span className={styles.diffMarker}>{"\u00A0"}</span>
+													<span className={styles.diffCodeText}>{"\u00A0"}</span>
 												</span>
 												<span className={styles.diffLineRow}>
 													<span className={styles.diffGutter}>14</span>
-													<span className={styles.diffMarker}> </span>
-													<span className={styles.diffCodeText}>listen(host, port);</span>
+													<span className={styles.diffMarker}>{"\u00A0"}</span>
+													<span className={styles.diffCodeText}>serve(host, port);</span>
 												</span>
 											</span>
 											<span className={styles.diffSplitBridge} />
 											<span className={styles.diffSplitCol}>
 												<span className={styles.diffLineRow}>
 													<span className={styles.diffGutter}>12</span>
-													<span className={styles.diffMarker}> </span>
-													<span className={styles.diffCodeText}>const port = config.port;</span>
+													<span className={styles.diffMarker}>{"\u00A0"}</span>
+													<span className={styles.diffCodeText}>const port = 3000;</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
 													<span className={styles.diffGutter}>13</span>
 													<span className={styles.diffMarker}>+</span>
 													<span className={styles.diffCodeText}>
-														const host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
+														host = <span className={styles.diffWordAdd}>&quot;127.0.0.1&quot;</span>;
 													</span>
 												</span>
 												<span className={`${styles.diffLineRow} ${styles.diffLineAdd}`}>
 													<span className={styles.diffGutter}>14</span>
 													<span className={styles.diffMarker}>+</span>
-													<span className={styles.diffCodeText}>const local = true;</span>
+													<span className={styles.diffCodeText}>const tls = true;</span>
 												</span>
 												<span className={styles.diffLineRow}>
 													<span className={styles.diffGutter}>15</span>
-													<span className={styles.diffMarker}> </span>
-													<span className={styles.diffCodeText}>listen(host, port);</span>
+													<span className={styles.diffMarker}>{"\u00A0"}</span>
+													<span className={styles.diffCodeText}>serve(host, port);</span>
 												</span>
 											</span>
 										</span>
 									)}
 								</span>
 								<span className={styles.diffCardMeta}>
-									<span className={styles.diffCardLabel}>{item.label}</span>
+									<span className={styles.diffCardHead}>
+										<span className={styles.diffCardLabel}>{item.label}</span>
+										{active && (
+											<span className={styles.diffCardCheck} aria-hidden="true">
+												<IconCheckOutline14 size={12} />
+											</span>
+										)}
+									</span>
 									<span className={styles.diffCardDesc}>{item.desc}</span>
 								</span>
-								{active && (
-									<span className={styles.themeCheck} aria-hidden="true">
-										<IconCheckOutline14 size={12} />
-									</span>
-								)}
 							</button>
 						);
 					})}

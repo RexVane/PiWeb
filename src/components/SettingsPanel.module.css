@@ -534,9 +534,9 @@
 .diffLineRow {
 	display: flex;
 	align-items: center;
-	gap: 5px;
+	gap: 3px;
 	height: 19px;
-	padding: 0 7px;
+	padding: 0 5px;
 	min-width: 0;
 }
 
@@ -563,10 +563,11 @@
 }
 
 .diffGutter {
-	width: 15px;
+	width: 14px;
 	flex: none;
 	font-family: var(--font-mono);
 	font-size: 9px;
+	font-variant-numeric: tabular-nums;
 	line-height: 1;
 	text-align: right;
 	color: var(--dsw-label-caption);
@@ -581,6 +582,7 @@
 	flex: none;
 	font-family: var(--font-mono);
 	font-size: 9px;
+	font-variant-numeric: tabular-nums;
 	line-height: 1;
 	text-align: right;
 	color: var(--dsw-label-caption);
@@ -622,7 +624,7 @@
 	flex: 1;
 	min-width: 0;
 	font-family: var(--font-mono);
-	font-size: 10px;
+	font-size: 9.5px;
 	line-height: 19px;
 	color: var(--dsw-label-secondary);
 	white-space: nowrap;
@@ -662,8 +664,29 @@
 .diffCardMeta {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 3px;
 	padding: 0 2px 2px;
+}
+
+.diffCardHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 18px;
+}
+
+.diffCardCheck {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 999px;
+	background: var(--dsw-accent);
+	color: #fff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .diffCardLabel {
