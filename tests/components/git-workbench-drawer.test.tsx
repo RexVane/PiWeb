@@ -25,6 +25,7 @@ const terminalMock = vi.hoisted(() => ({
 	},
 	refreshTerminalState: vi.fn(async () => ({ terminals: [] })),
 	retainTerminalStream: vi.fn(() => () => {}),
+	createTerminalTab: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/terminal-client", () => ({
@@ -32,6 +33,7 @@ vi.mock("@/lib/terminal-client", () => ({
 	terminalsForScope: (state: { byScope: Record<string, TerminalInfo[]> }, scopeKey: string) => state.byScope[scopeKey] ?? [],
 	retainTerminalStream: terminalMock.retainTerminalStream,
 	refreshTerminalState: terminalMock.refreshTerminalState,
+	createTerminalTab: terminalMock.createTerminalTab,
 }));
 
 vi.mock("@/components/ProjectPanel", () => ({

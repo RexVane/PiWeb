@@ -174,4 +174,55 @@ describe("恢复页签时丢掉工作区外的绝对路径", () => {
 		// active 指向被丢的页签时回退到剩下的最后一个
 		expect(hook.result.current.state.active).toBe("/skills/demo/references/guide.md");
 	});
+
+	it("replaceTab preserves lazy, kind, from, and source metadata unless opts explicitly overrides them", () => {
+		const hook = renderHook(() => useFileViewer(scope("/replace-session")));
+		act(() => {
+			hook.result.current.open("old.txt", { from: "orig.txt", lazy: true, kind: "file" });
+		});
+		act(() => {
+			hook.result.current.replaceTab("old.txt", "new.txt");
+		});
+		expect(hook.result.current.state.tabs).toEqual([
+			{ path: "new.txt", from: "orig.txt", lazy: true, kind: "file" },
+		]);
+		expect(hook.result.current.state.active).toBe("new.txt");
+
+		// opts 显式覆盖时以 opts 为准
+		act(() => {
+			hook.result.current.replaceTab("new.txt", "explicit.txt", { lazy: false, from: "explicit-from.txt" });
+		});
+		expect(hook.result.current.state.tabs[0]).toMatchObject({
+			path: "explicit.txt",
+			lazy: false,
+			from: "explicit-from.txt",
+			kind: "file",
+		});
+
+		// 保留 sourcePath / staticContent 的静态文档替换后仍保留来源边界
+		act(() => {
+			hook.result.current.openStatic("old-doc.md", "body text", "source-doc.md", "/other-ws", { editableTemplate: true });
+		});
+		act(() => {
+			hook.result.current.replaceTab("old-doc.md", "renamed-doc.md");
+		});
+		expect(hook.result.current.state.tabs.find((tab) => tab.path === "renamed-doc.md")).toMatchObject({
+			path: "renamed-doc.md",
+			staticContent: "body text",
+			sourcePath: "source-doc.md",
+			sourceCwd: "/other-ws",
+			editableTemplate: true,
+			lazy: true,
+		});
+
+		// 原页签 kind=upload 时，未显式传 kind 也沿用 upload 路径处理（不转成工作区相对路径）
+		act(() => {
+			hook.result.current.open("C:/uploads/a.png", { kind: "upload" });
+			hook.result.current.replaceTab("C:/uploads/a.png", "C:/uploads/b.png");
+		});
+		expect(hook.result.current.state.tabs.find((tab) => tab.path === "C:/uploads/b.png")).toMatchObject({
+			path: "C:/uploads/b.png",
+			kind: "upload",
+		});
+	});
 });

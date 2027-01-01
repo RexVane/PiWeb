@@ -237,9 +237,19 @@ function SessionSidebarImpl({
 		const timer = setInterval(() => setTimeNow(Date.now()), 60_000);
 		return () => clearInterval(timer);
 	}, []);
+	const lastSearchQueryRef = useRef("");
 	useEffect(() => {
-		if (!searchOpen || !q.trim()) { onSearchQuery?.(""); return; }
-		const timer = setTimeout(() => onSearchQuery?.(q.trim()), 300);
+		const query = searchOpen ? q.trim() : "";
+		if (!query) {
+			// 仅之前有非空查询、现在清空（或关闭搜索）时才通知空查询，避免刚打开空搜索框重置分页
+			if (lastSearchQueryRef.current) {
+				lastSearchQueryRef.current = "";
+				onSearchQuery?.("");
+			}
+			return;
+		}
+		lastSearchQueryRef.current = query;
+		const timer = setTimeout(() => onSearchQuery?.(query), 300);
 		return () => clearTimeout(timer);
 	}, [onSearchQuery, searchOpen, q]);
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -1177,7 +1187,7 @@ function SessionSidebarImpl({
 					// 搜索结果：会话平铺
 					searchSessions.length === 0 ? (
 						<div className="px-2 py-6 text-center" style={{ fontSize: "var(--dsh-ui-font-125)", color: "var(--dsw-label-caption)" }}>
-							{loadingMore ? t.panelLoading : "—"}
+							{loadingMore ? t.panelLoading : t.noSessions}
 						</div>
 					) : (
 						searchSessions.map((s) => sessionRow(s, false))

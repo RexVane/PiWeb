@@ -187,18 +187,21 @@ export function useFileViewer(scope?: ViewerScope) {
 		});
 	}, [setState, cwd]);
 	const replaceTab = useCallback((fromPath: string, rawToPath: string, opts: ViewerOpenOptions = {}) => {
-		const path = opts.kind === "upload" ? rawToPath : workspaceTabPath(rawToPath, cwd) ?? rawToPath;
 		setState((s) => {
+			const prevTab = s.tabs.find((tab) => tab.path === fromPath);
+			const kind = opts.kind ?? prevTab?.kind;
+			const path = kind === "upload" ? rawToPath : workspaceTabPath(rawToPath, cwd) ?? rawToPath;
 			if (fromPath === path) return s;
 			const nextTab: ViewerTab = {
+				...(prevTab ? { ...prevTab } : {}),
 				path,
-				...(opts.from ? { from: opts.from } : {}),
+				...(opts.from !== undefined ? { from: opts.from } : {}),
 				...(opts.lazy !== undefined ? { lazy: opts.lazy } : {}),
-				...(opts.kind ? { kind: opts.kind } : {}),
-				...(opts.git ? { git: opts.git } : {}),
+				...(opts.kind !== undefined ? { kind: opts.kind } : {}),
+				...(opts.git !== undefined ? { git: opts.git } : {}),
 			};
 			const hasTarget = s.tabs.some((tab) => tab.path === path);
-			const hasFrom = s.tabs.some((tab) => tab.path === fromPath);
+			const hasFrom = Boolean(prevTab);
 			let tabs: ViewerTab[];
 			if (hasTarget) {
 				tabs = s.tabs.filter((tab) => tab.path !== fromPath).map((tab) => (tab.path === path ? nextTab : tab));

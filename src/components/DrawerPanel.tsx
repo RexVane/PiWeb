@@ -280,6 +280,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	useEffect(() => {
 		if (safeSection !== "home" || typeof document === "undefined") return;
 		const handleKeyDown = (event: KeyboardEvent) => {
+			// 顶层有弹窗或文件查看器时，home 全局快捷键不穿透触发
+			if (document.querySelector('[data-dialog-root], [role="dialog"], [data-testid="file-viewer"]')) return;
 			if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 			if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 			const target = event.target;
@@ -347,7 +349,8 @@ export const DrawerPanel = memo(function DrawerPanel({
 	};
 
 	const handleNewTerminalFromMenu = useCallback(() => {
-		if (safeSection !== "terminal" || scopeTerminals.length === 0 || !cwd || !terminalScopeKey) return;
+		if (!cwd || !terminalScopeKey) return;
+		onSectionChange("terminal");
 		void createTerminalTab({
 			scopeKey: terminalScopeKey,
 			sessionPath,
@@ -357,7 +360,7 @@ export const DrawerPanel = memo(function DrawerPanel({
 		}).catch((error) => {
 			onError(error instanceof Error ? error.message : t.terminalFailed);
 		});
-	}, [cwd, onError, safeSection, scopeTerminals.length, sessionPath, t.terminalFailed, terminalScopeKey]);
+	}, [cwd, onError, onSectionChange, sessionPath, t.terminalFailed, terminalScopeKey]);
 
 	return (
 		<div className={css.root} data-testid="drawer-panel" data-section={safeSection} data-scope={scopeKey}>

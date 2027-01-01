@@ -54,6 +54,7 @@ const terminalMock = vi.hoisted(() => ({
 	},
 	refreshTerminalState: vi.fn(async () => ({ terminals: [] })),
 	retainTerminalStream: vi.fn(() => () => {}),
+	createTerminalTab: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/terminal-client", () => ({
@@ -61,6 +62,7 @@ vi.mock("@/lib/terminal-client", () => ({
 	terminalsForScope: (state: { byScope: Record<string, TerminalInfo[]> }, scopeKey: string) => state.byScope[scopeKey] ?? [],
 	retainTerminalStream: terminalMock.retainTerminalStream,
 	refreshTerminalState: terminalMock.refreshTerminalState,
+	createTerminalTab: terminalMock.createTerminalTab,
 }));
 
 vi.mock("@/components/ProjectPanel", () => ({
@@ -210,6 +212,7 @@ beforeEach(() => {
 	terminalMock.state.activeIdByScope = {};
 	terminalMock.refreshTerminalState.mockClear();
 	terminalMock.retainTerminalStream.mockClear();
+	terminalMock.createTerminalTab.mockClear();
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL) => {
@@ -939,5 +942,85 @@ describe("board integration", () => {
 		expect(body.getAttribute("data-focus-attention")).toBe("1");
 		expect(body.getAttribute("data-open-terminal")).toBe("1");
 		expect(body.getAttribute("data-open-git-pane")).toBe("1");
+	});
+});
+
+describe("drawer regressions: + terminal creation and home shortcut isolation", () => {
+	it("creates a terminal from + → 终端 on home (with 0 terminals) and switches to the terminal section", async () => {
+		renderHarness({ initial: "home" });
+		expect(sectionAttr()).toBe("home");
+		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
+
+		expect(sectionAttr()).toBe("terminal");
+		expect(screen.getByTestId("terminal-body")).toBeTruthy();
+		await waitFor(() => expect(terminalMock.createTerminalTab).toHaveBeenCalledTimes(1));
+		expect(terminalMock.createTerminalTab).toHaveBeenCalledWith({
+			scopeKey: "/s/demo.jsonl",
+			sessionPath: "/s/demo.jsonl",
+			cwd: "/w",
+			cols: 100,
+			rows: 28,
+		});
+	});
+
+	it("creates another terminal from + → 终端 on a non-terminal page even when terminals already exist", async () => {
+		terminalMock.state.byScope = {
+			"/s/demo.jsonl": [makeTerminal({ id: "t-existing" })],
+		};
+		terminalMock.state.activeIdByScope = { "/s/demo.jsonl": "t-existing" };
+		renderHarness({ initial: "project" });
+		expect(sectionAttr()).toBe("project");
+
+		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
+		expect(sectionAttr()).toBe("terminal");
+		await waitFor(() => expect(terminalMock.createTerminalTab).toHaveBeenCalledTimes(1));
+	});
+
+	it("does not create a terminal via + → 终端 when cwd is empty", async () => {
+		renderHarness({ initial: "home", cwd: "", sessionPath: "" });
+		fireEvent.click(screen.getByTestId("drawer-add-tool"));
+		fireEvent.click(screen.getByTestId("drawer-add-tool-terminal"));
+		expect(terminalMock.createTerminalTab).not.toHaveBeenCalled();
+	});
+
+	it("ignores home t/g/a/i shortcuts when a dialog, data-dialog-root, or file viewer is present", () => {
+		renderHarness({ initial: "home" });
+
+		const dialog = document.createElement("div");
+		dialog.setAttribute("role", "dialog");
+		document.body.appendChild(dialog);
+		try {
+			fireEvent.keyDown(document, { key: "t" });
+			expect(sectionAttr()).toBe("home");
+		} finally {
+			dialog.remove();
+		}
+
+		const dialogRoot = document.createElement("div");
+		dialogRoot.setAttribute("data-dialog-root", "dialog-1");
+		document.body.appendChild(dialogRoot);
+		try {
+			fireEvent.keyDown(document, { key: "g" });
+			expect(sectionAttr()).toBe("home");
+		} finally {
+			dialogRoot.remove();
+		}
+
+		const viewer = document.createElement("div");
+		viewer.setAttribute("data-testid", "file-viewer");
+		document.body.appendChild(viewer);
+		try {
+			fireEvent.keyDown(document, { key: "a" });
+			fireEvent.keyDown(document, { key: "i" });
+			expect(sectionAttr()).toBe("home");
+		} finally {
+			viewer.remove();
+		}
+
+		// 弹窗关闭后快捷键恢复可用
+		fireEvent.keyDown(document, { key: "t" });
+		expect(sectionAttr()).toBe("terminal");
 	});
 });

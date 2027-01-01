@@ -59,3 +59,37 @@ it("load-more action remains visible for paged search results and cannot be repe
 	fireEvent.click(pending);
 	expect(more).toHaveBeenCalledTimes(1);
 });
+it("opening an empty search box or closing it without typing does not reset pagination with onSearchQuery('')", async () => {
+	const search = vi.fn();
+	const shared = props();
+	const view = render(<SessionSidebar {...shared} sessions={[item("/a", "first page")]} onSearchQuery={search} />);
+	fireEvent.click(screen.getByTitle("搜索"));
+	expect(search).not.toHaveBeenCalled();
+
+	// 输入再清空：应当通知空查询
+	const input = screen.getByPlaceholderText("搜索会话...");
+	fireEvent.change(input, { target: { value: "foo" } });
+	await waitFor(() => expect(search).toHaveBeenLastCalledWith("foo"));
+	search.mockClear();
+	fireEvent.change(input, { target: { value: "   " } });
+	await waitFor(() => expect(search).toHaveBeenCalledWith(""));
+	expect(search).toHaveBeenCalledTimes(1);
+
+	// 再次输入未等到防抖就关闭：关闭时取消待发请求并通知空查询
+	search.mockClear();
+	fireEvent.change(input, { target: { value: "bar" } });
+	fireEvent.keyDown(input, { key: "Escape" });
+	await new Promise((resolve) => setTimeout(resolve, 350));
+	expect(search.mock.calls).toEqual([[""]]);
+});
+it("shows t.noSessions instead of a lone dash when search finds nothing and is not loading", () => {
+	const view = render(<SessionSidebar {...props()} sessions={[]} onSearchQuery={() => {}} />);
+	fireEvent.click(screen.getByTitle("搜索"));
+	fireEvent.change(screen.getByPlaceholderText("搜索会话..."), { target: { value: "no-match-at-all" } });
+	expect(screen.getByText("暂无会话")).toBeTruthy();
+	expect(screen.queryByText("—")).toBeNull();
+
+	// 正在加载更多时显示加载文案
+	view.rerender(<SessionSidebar {...props()} sessions={[]} onSearchQuery={() => {}} loadingMore />);
+	expect(screen.getByText("加载中…")).toBeTruthy();
+});

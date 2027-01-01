@@ -173,6 +173,7 @@ export function TerminalTab({
 	const termRef = useRef<XTermType | null>(null);
 	const attachmentRef = useRef<string>("");
 	const syncSizeRef = useRef<(() => void) | null>(null);
+	const controlSnapshotRef = useRef<((snapshot: { screen: string; sequence: number; info: TerminalInfo }) => Promise<void>) | null>(null);
 	const [phase, setPhase] = useState<AttachPhase>({ kind: "attaching" });
 	const [retryToken, setRetryToken] = useState(0);
 
@@ -465,6 +466,26 @@ export function TerminalTab({
 				document.addEventListener(TYPOGRAPHY_CHANGED_EVENT, applyTypography);
 
 				syncSizeNow();
+				// 接管控制复用序号同步路径：重置 resyncing 并排空旧帧，写权限状态更新后再同步尺寸
+				controlSnapshotRef.current = async (nextSnapshot) => {
+					if (cancelled || !term) return;
+					attachedScope = nextSnapshot.info.sessionPath;
+					attachedWritable = nextSnapshot.info.state === "running" && nextSnapshot.info.controllerId === attachmentId;
+					setPhase({ kind: "ready", info: nextSnapshot.info });
+					term.options.disableStdin = !attachedWritable;
+					resyncing = true;
+					try {
+						await paintSnapshot(nextSnapshot.screen, nextSnapshot.info);
+					} finally {
+						if (!cancelled) expectedSeq = nextSnapshot.sequence;
+						resyncing = false;
+					}
+					if (cancelled) return;
+					resyncRetries = 0;
+					if (drainBufferedContiguous()) void repairFromSnapshot();
+					// attachTerminal 已同步更新 store 中的 controllerId，确保 canControl() 通过后再同步尺寸
+					syncSizeNow();
+				};
 				if (snapshot.info.controllerId === attachmentId) term.focus();
 				if (typeof document !== "undefined" && document.fonts?.ready) {
 					void document.fonts.ready.then(() => {
@@ -576,6 +597,7 @@ export function TerminalTab({
 		return () => {
 			cancelled = true;
 			syncSizeRef.current = null;
+			controlSnapshotRef.current = null;
 			if (resizeTimer !== null) clearTimeout(resizeTimer);
 			window.removeEventListener("pagehide", detach);
 			window.removeEventListener("resize", scheduleSync);
@@ -605,6 +627,8 @@ export function TerminalTab({
 		if (termRef.current) {
 			termRef.current.options.disableStdin = !isWritable;
 		}
+		// 写权限就绪后再同步尺寸（只读期间 syncSizeNow 会被 canControl() 拦截）
+		if (isWritable) syncSizeRef.current?.();
 	}, [isWritable]);
 
 	useEffect(() => {
@@ -618,19 +642,8 @@ export function TerminalTab({
 	const takeControl = async () => {
 		try {
 			const snapshot = await attachTerminal(terminalId, attachmentRef.current);
-			const term = termRef.current;
-			if (term) {
-				if (snapshot.info.windowsPty) term.options.windowsPty = snapshot.info.windowsPty;
-				term.reset();
-				try {
-					term.resize(snapshot.info.cols, snapshot.info.rows);
-				} catch {
-					// Readable fallback.
-				}
-				if (snapshot.screen) term.write(snapshot.screen);
-				syncSizeRef.current?.();
-				term.focus();
-			}
+			await controlSnapshotRef.current?.(snapshot);
+			termRef.current?.focus();
 		} catch {
 			// Terminal closed concurrently; bus state frame will update store.
 		}

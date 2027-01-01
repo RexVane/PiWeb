@@ -5,6 +5,7 @@ import { createRef } from "react";
 import { FullDiff, type FullDiffHandle } from "@/components/FullDiff";
 import type { DiffLine } from "@/components/DiffView";
 import * as wordDiff from "@/lib/word-diff";
+import * as gitHunk from "@/lib/git-hunk";
 
 afterEach(cleanup);
 
@@ -148,5 +149,28 @@ describe("FullDiff split & inline modes", () => {
 			expect.arrayContaining(["old", "new"]),
 		);
 		spy.mockRestore();
+	});
+
+	it("memoizes inline extractDiffBlocks across scroll re-renders and recomputes when lines change", () => {
+		const lines = makeSampleLines();
+		const hunkAction = { label: "暂存此块", checked: false, onToggle: vi.fn() };
+		const spy = vi.spyOn(gitHunk, "extractDiffBlocks");
+		try {
+			const view = render(<FullDiff lines={lines} folded={false} layout="inline" hunkAction={hunkAction} />);
+			const initialCalls = spy.mock.calls.length;
+			expect(initialCalls).toBeGreaterThan(0);
+			const scroller = view.container.querySelector(".pw-fdiff-scroll") as HTMLElement;
+			for (let i = 1; i <= 6; i += 1) {
+				scroller.scrollTop = i * 37;
+				fireEvent.scroll(scroller);
+			}
+			expect(spy.mock.calls.length).toBe(initialCalls);
+
+			const nextLines = [...lines, { kind: "add" as const, new: 99, text: "extra change" }];
+			view.rerender(<FullDiff lines={nextLines} folded={false} layout="inline" hunkAction={hunkAction} />);
+			expect(spy.mock.calls.length).toBeGreaterThan(initialCalls);
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });

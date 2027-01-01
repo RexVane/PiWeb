@@ -691,15 +691,20 @@ export const FullDiff = memo(function FullDiff({
 	// 清理高亮缓存（语言切换时）
 	useEffect(() => { cache.current.clear(); }, [language]);
 
+	// 缓存 hunk 提取与起始行映射，避免滚动逐帧 O(n) 重建
+	const extractedBlocks = useMemo(() => (hunkAction ? extractDiffBlocks(lines) : []), [lines, hunkAction]);
+	const blockByStartRow = useMemo(() => {
+		const map = new Map<number, { index: number; anchor: DiffHunkAnchor }>();
+		if (!hunkAction || !inlineModel) return map;
+		const { blocks } = inlineModel;
+		for (let b = 0; b < blocks.length && b < extractedBlocks.length; b += 1) {
+			map.set(blocks[b]!, { index: b, anchor: extractedBlocks[b]! });
+		}
+		return map;
+	}, [extractedBlocks, hunkAction, inlineModel]);
+
 	if (layout === "inline" && inlineModel) {
 		const { rows, blocks } = inlineModel;
-		const blockByStartRow = new Map<number, { index: number; anchor: DiffHunkAnchor }>();
-		if (hunkAction) {
-			const extracted = extractDiffBlocks(lines);
-			for (let b = 0; b < blocks.length && b < extracted.length; b += 1) {
-				blockByStartRow.set(blocks[b], { index: b, anchor: extracted[b] });
-			}
-		}
 		const start = Math.max(0, Math.floor(inlineVp.top / rowHeight) - OVERSCAN);
 		const end = Math.min(rows.length, Math.ceil((inlineVp.top + inlineVp.height) / rowHeight) + OVERSCAN);
 

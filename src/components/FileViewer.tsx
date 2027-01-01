@@ -858,38 +858,53 @@ export function FileViewer({
 		onOpen(node.path, { from: node.from, lazy: node.lazy, kind: node.kind });
 	}, [onOpen]);
 	const closeQuickOpen = useCallback(() => setQuickOpen(false), []);
+	// 异步操作返回前用户可能已切走页签或关闭查看器；渲染期同步更新 ref 避免微任务抢在 useEffect 前执行
+	const viewScopeRef = useRef<{ open: boolean; active: string | null }>({ open: state.open, active: state.active });
+	viewScopeRef.current = { open: state.open, active: state.active };
+	const isViewScopeCurrent = useCallback((path: string) => {
+		const current = viewScopeRef.current;
+		return current.open && current.active === path;
+	}, []);
 	const toggleGitHunk = useCallback(async (blockIndex: number, anchor: DiffHunkAnchor) => {
 		if (!activeTab?.git || activeTab.git.mode === "commit" || busyHunk !== null || busyFileAction) return;
-		const action = activeTab.git.mode === "staged" ? "unstageHunk" : "stageHunk";
+		const tab = activeTab;
+		const git = activeTab.git;
+		const gitMode = git.mode;
+		const action = gitMode === "staged" ? "unstageHunk" : "stageHunk";
 		setBusyHunk(blockIndex);
 		setLinkError(null);
 		try {
 			const response = await fetch("/api/git", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action, cwd, path: activeTab.path, mode: activeTab.git.mode, blockIndex, anchor }),
+				body: JSON.stringify({ action, cwd, path: tab.path, mode: gitMode, blockIndex, anchor }),
 			});
 			const payload = await response.json();
 			if (!response.ok || !payload.success) throw new Error(payload.error || t.viewerLoadFailed);
-			const nextEntry = (payload.data?.info?.files as Array<{ path: string; from?: string; kind: string }> | undefined)?.find((f) => f.path === activeTab.path);
-			if (action === "unstageHunk" && nextEntry?.kind === "untracked") {
-				onOpen(activeTab.path, {
-					...(nextEntry.from ? { from: nextEntry.from } : {}),
-					git: { mode: "untracked", label: t.gitUntracked },
-				});
+			const nextEntry = (payload.data?.info?.files as Array<{ path: string; from?: string; kind: string }> | undefined)?.find((f) => f.path === tab.path);
+			// 只有仍停留在原页签时才更新当前页签模式或写错误提示，否则只刷新数据与通知变更
+			if (isViewScopeCurrent(tab.path)) {
+				if (action === "unstageHunk" && nextEntry?.kind === "untracked") {
+					onOpen(tab.path, {
+						...(nextEntry.from ? { from: nextEntry.from } : {}),
+						git: { mode: "untracked", label: t.gitUntracked },
+					});
+				}
 			}
 			setRefreshKey((k) => k + 1);
 			onGitMutated?.();
 		} catch (error) {
-			setLinkError(error instanceof Error ? error.message : t.viewerLoadFailed);
+			if (isViewScopeCurrent(tab.path)) setLinkError(error instanceof Error ? error.message : t.viewerLoadFailed);
 			setRefreshKey((k) => k + 1);
 		} finally {
 			setBusyHunk(null);
 		}
-	}, [activeTab, busyFileAction, busyHunk, cwd, onGitMutated, onOpen, t.gitUntracked, t.viewerLoadFailed]);
+	}, [activeTab, busyFileAction, busyHunk, cwd, isViewScopeCurrent, onGitMutated, onOpen, t.gitUntracked, t.viewerLoadFailed]);
 	const mutateActiveGitFile = useCallback(async () => {
 		if (!activeTab?.git || activeTab.git.mode === "commit" || busyFileAction || busyHunk !== null) return;
-		const isStaged = activeTab.git.mode === "staged";
+		const tab = activeTab;
+		const git = activeTab.git;
+		const isStaged = git.mode === "staged";
 		const action = isStaged ? "unstage" : "stage";
 		setBusyFileAction(true);
 		setLinkError(null);
@@ -897,28 +912,30 @@ export function FileViewer({
 			const response = await fetch("/api/git", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action, cwd, paths: activeTab.from ? [activeTab.from, activeTab.path] : [activeTab.path] }),
+				body: JSON.stringify({ action, cwd, paths: tab.from ? [tab.from, tab.path] : [tab.path] }),
 			});
 			const payload = await response.json();
 			if (!response.ok || !payload.success) throw new Error(payload.error || t.viewerLoadFailed);
-			const nextEntry = (payload.data?.info?.files as Array<{ path: string; from?: string; kind: string }> | undefined)?.find((f) => f.path === activeTab.path);
-			const nextMode = isStaged ? (nextEntry?.kind === "untracked" ? "untracked" : "worktree") : "staged";
-			const nextLabel = nextMode === "staged" ? t.gitStagedDiff : nextMode === "untracked" ? t.gitUntracked : t.gitWorktreeDiff;
-			onOpen(activeTab.path, {
-				...(nextEntry?.from ? { from: nextEntry.from } : {}),
-				git: { mode: nextMode, label: nextLabel },
-			});
+			const nextEntry = (payload.data?.info?.files as Array<{ path: string; from?: string; kind: string }> | undefined)?.find((f) => f.path === tab.path);
+			if (isViewScopeCurrent(tab.path)) {
+				const nextMode = isStaged ? (nextEntry?.kind === "untracked" ? "untracked" : "worktree") : "staged";
+				const nextLabel = nextMode === "staged" ? t.gitStagedDiff : nextMode === "untracked" ? t.gitUntracked : t.gitWorktreeDiff;
+				onOpen(tab.path, {
+					...(nextEntry?.from ? { from: nextEntry.from } : {}),
+					git: { mode: nextMode, label: nextLabel },
+				});
+			}
 			setRefreshKey((k) => k + 1);
 			onGitMutated?.();
 		} catch (error) {
-			setLinkError(error instanceof Error ? error.message : t.viewerLoadFailed);
+			if (isViewScopeCurrent(tab.path)) setLinkError(error instanceof Error ? error.message : t.viewerLoadFailed);
 		} finally {
 			setBusyFileAction(false);
 		}
-	}, [activeTab, busyFileAction, busyHunk, cwd, onGitMutated, onOpen, t.gitStagedDiff, t.gitUntracked, t.gitWorktreeDiff, t.viewerLoadFailed]);
+	}, [activeTab, busyFileAction, busyHunk, cwd, isViewScopeCurrent, onGitMutated, onOpen, t.gitStagedDiff, t.gitUntracked, t.gitWorktreeDiff, t.viewerLoadFailed]);
 
 	const currentLoaded = loaded?.key === contentKey ? loaded : null;
-	const isEditableTemplate = Boolean(activeTab?.editableTemplate && currentLoaded?.content !== null && !currentLoaded?.error);
+	const isEditableTemplate = Boolean(activeTab?.editableTemplate && currentLoaded?.content != null && !currentLoaded?.error);
 
 	const beginTemplateEdit = useCallback(() => {
 		if (!activeTab?.editableTemplate || !currentLoaded || currentLoaded.content === null) return;
@@ -935,6 +952,12 @@ export function FileViewer({
 			setTemplateError(t.promptTemplatesBodyRequired);
 			return;
 		}
+		const tab = activeTab;
+		const key = contentKey;
+		const content = templateSource;
+		const original = templateOriginal;
+		const sourceCwd = tab.sourceCwd || cwd;
+		const sourcePath = tab.sourcePath ?? tab.path;
 		setTemplateSaving(true);
 		setTemplateError(null);
 		try {
@@ -943,25 +966,32 @@ export function FileViewer({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					action: "update",
-					cwd: activeTab.sourceCwd || cwd,
-					filePath: activeTab.path,
-					content: templateSource,
-					expectedOriginal: templateOriginal,
+					cwd: sourceCwd,
+					filePath: tab.path,
+					content,
+					expectedOriginal: original,
 				}),
 			});
 			const payload = await response.json();
 			if (!response.ok || !payload.success) {
-				setTemplateError(payload.errorCode === "TEMPLATE_CHANGED" ? t.promptTemplatesConflictChanged : payload.error || t.toastError);
+				if (isViewScopeCurrent(tab.path)) {
+					setTemplateError(payload.errorCode === "TEMPLATE_CHANGED" ? t.promptTemplatesConflictChanged : payload.error || t.toastError);
+				}
 				return;
 			}
-			setLoaded((prev) => (prev && prev.key === contentKey ? { ...prev, content: templateSource } : prev));
-			if (onOpenContent) {
-				onOpenContent(activeTab.path, templateSource, activeTab.sourcePath ?? activeTab.path, activeTab.sourceCwd, { editableTemplate: true });
+			setLoaded((prev) => (prev && prev.key === key ? { ...prev, content } : prev));
+			// 切走页签后只刷新数据与通知模板已保存，不抢占当前页签的展示或编辑状态
+			if (isViewScopeCurrent(tab.path)) {
+				if (onOpenContent) {
+					onOpenContent(tab.path, content, sourcePath, tab.sourceCwd, { editableTemplate: true });
+				}
+				setTemplateEditing(false);
 			}
-			setTemplateEditing(false);
 			onTemplateSaved?.();
 		} catch (error) {
-			setTemplateError(error instanceof Error ? error.message : t.toastError);
+			if (isViewScopeCurrent(tab.path)) {
+				setTemplateError(error instanceof Error ? error.message : t.toastError);
+			}
 		} finally {
 			setTemplateSaving(false);
 		}
@@ -969,6 +999,7 @@ export function FileViewer({
 		activeTab,
 		contentKey,
 		cwd,
+		isViewScopeCurrent,
 		onOpenContent,
 		onTemplateSaved,
 		t.promptTemplatesBodyRequired,

@@ -225,6 +225,7 @@ export function BoardPanel({
 	useEffect(() => {
 		if (!active || !terminalScopeKey || activeTerminalCount === 0) return;
 		const timer = setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshTerminalState({ sessionPath, cwd, scopeKey: terminalScopeKey }).catch(() => {});
 		}, 3000);
 		return () => clearInterval(timer);
@@ -337,15 +338,22 @@ export function BoardPanel({
 	const prevFoldedRef = useRef<Partial<Record<BoardSectionId, string[] | null>>>({});
 	const prevActiveRef = useRef<Partial<Record<BoardSectionId, string[] | null>>>({});
 
+	const agentsActiveCount = attentionDialogs.length + runningTools.length;
 	const foldedKeysBySection = useMemo<Record<BoardSectionId, string[]>>(
 		() => ({
 			git: [],
-			agents: finishedTools.map((tool) => tool.id),
+			// 与 AgentsSection 的 foldedEnded 同口径：抽屉里没有的条目不应触发「更多」抽屉自动 peek
+			agents: (agentsActiveCount > 0
+				? finishedTools
+				: finishedTools.length > 5
+					? finishedTools.slice(3)
+					: []
+			).map((tool) => tool.id),
 			terminals: terminalPartition.folded.map((term) => term.id),
 			status: statusPartition.folded.map((item) => item.key),
 			artifacts: artifactPartition.folded.map((item) => item.path),
 		}),
-		[finishedTools, terminalPartition.folded, statusPartition.folded, artifactPartition.folded],
+		[agentsActiveCount, finishedTools, terminalPartition.folded, statusPartition.folded, artifactPartition.folded],
 	);
 	const activeKeysBySection = useMemo<Record<BoardSectionId, string[]>>(
 		() => ({

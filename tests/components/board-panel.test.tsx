@@ -505,6 +505,99 @@ describe("BoardPanel", () => {
 		}
 	});
 
+	it("pauses the 3s terminal polling while document is hidden and resumes when visible", () => {
+		terminalMock.state.byScope = {
+			[SCOPE_KEY]: [makeTerminal({ id: "t-poll", startedAt: Date.now() })],
+		};
+		vi.useFakeTimers();
+		const hiddenSpy = vi.spyOn(document, "hidden", "get");
+		try {
+			renderBoard();
+			terminalMock.refreshTerminalState.mockClear();
+			hiddenSpy.mockReturnValue(true);
+			act(() => {
+				vi.advanceTimersByTime(6500);
+			});
+			expect(terminalMock.refreshTerminalState).not.toHaveBeenCalled();
+
+			hiddenSpy.mockReturnValue(false);
+			act(() => {
+				vi.advanceTimersByTime(3000);
+			});
+			expect(terminalMock.refreshTerminalState).toHaveBeenCalledTimes(1);
+		} finally {
+			hiddenSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not auto-peek the agents more drawer when a tool finishes into the main area (no active tools, >5 ended)", async () => {
+		const now = Date.now();
+		const finishedAt = (offset: number): OverviewToolSnapshot => ({
+			name: "bash", args: { command: `cmd-${offset}` }, state: "done", startedAt: now - 100_000 + offset * 1000, endedAt: now - 50_000 + offset * 1000,
+		});
+		// 无 active 工具，7 个已完成工具：主区显示前 3 个（p1..p3），抽屉折叠 p4..p7
+		const initialTools: Record<string, OverviewToolSnapshot> = {
+			p1: finishedAt(10), p2: finishedAt(9), p3: finishedAt(8), p4: finishedAt(7), p5: finishedAt(6), p6: finishedAt(5), p7: finishedAt(4),
+		};
+		// 再跑一个新工具 runNew
+		const { view, props } = renderBoard({
+			tools: { ...initialTools, runNew: { name: "bash", args: { command: "new-cmd" }, state: "running", startedAt: now - 1000 } },
+		});
+		expect(screen.queryByTestId("board-drawer-agents")?.getAttribute("data-open") ?? "false").toBe("false");
+
+		// runNew 结束后不再有任何 active 工具：主区展示前 3 个已结束工具（runNew/p1/p2），runNew 不会进入折叠抽屉
+		const afterFinish: Record<string, OverviewToolSnapshot> = {
+			...initialTools,
+			runNew: { name: "bash", args: { command: "new-cmd" }, state: "done", startedAt: now - 1000, endedAt: now },
+		};
+		vi.useFakeTimers();
+		try {
+			view.rerender(
+				<I18nProvider initialLang="zh">
+					<BoardPanel {...props} tools={afterFinish} />
+				</I18nProvider>,
+			);
+			await act(async () => {});
+			// 旧口径把全部 finishedTools 当折叠键，会把刚进入主区的 runNew 误判为「从主区移入抽屉」而弹开 4 秒
+			expect(screen.queryByTestId("board-drawer-agents")?.getAttribute("data-open") ?? "false").toBe("false");
+			expect(getBoardStoreState().moreDrawerOpen.agents).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still auto-peeks the agents more drawer when a running tool genuinely moves into the folded drawer", async () => {
+		const now = Date.now();
+		// 两个运行中工具 + 2 个已结束工具：runA 结束后仍在 activeCount > 0 状态，进入折叠抽屉（全部 finishedTools）
+		const { view, props } = renderBoard({
+			tools: {
+				runA: { name: "bash", args: { command: "a" }, state: "running", startedAt: now - 3000 },
+				runB: { name: "bash", args: { command: "b" }, state: "running", startedAt: now - 2000 },
+				done1: { name: "read", args: { path: "1" }, state: "done", startedAt: now - 9000, endedAt: now - 8000 },
+				done2: { name: "read", args: { path: "2" }, state: "done", startedAt: now - 8000, endedAt: now - 7000 },
+			},
+		});
+		expect(screen.queryByTestId("board-drawer-agents")?.getAttribute("data-open") ?? "false").toBe("false");
+		vi.useFakeTimers();
+		try {
+			view.rerender(
+				<I18nProvider initialLang="zh">
+					<BoardPanel {...props} tools={{
+						runA: { name: "bash", args: { command: "a" }, state: "done", startedAt: now - 3000, endedAt: now },
+						runB: { name: "bash", args: { command: "b" }, state: "running", startedAt: now - 2000 },
+						done1: { name: "read", args: { path: "1" }, state: "done", startedAt: now - 9000, endedAt: now - 8000 },
+						done2: { name: "read", args: { path: "2" }, state: "done", startedAt: now - 8000, endedAt: now - 7000 },
+					}} />
+				</I18nProvider>,
+			);
+			await act(async () => {});
+			expect(screen.getByTestId("board-drawer-agents").getAttribute("data-open")).toBe("true");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("uses single-layer fallback for agents when only a few ended tools exist", () => {
 		const now = Date.now();
 		const tools: Record<string, OverviewToolSnapshot> = {
