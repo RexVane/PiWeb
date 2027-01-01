@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Kettu 4×3 字体设置表集成到通用设置面板的回归测试。 */
+/** PiWeb 原生三卡式字体排版设置集成到设置面板（外观分区）的回归测试。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SettingsPanel } from "@/components/SettingsPanel";
@@ -33,23 +33,25 @@ afterEach(() => {
 
 async function renderSettings() {
 	render(<SettingsPanel open onClose={vi.fn()} />);
-	// 设置 v2：字体排版表在「外观」分区
+	// 设置 v2：字体排版设置在「外观」分区
 	fireEvent.click(screen.getByRole("button", { name: "外观" }));
-	await waitFor(() => expect(screen.getByText("跟代码一样")).toBeTruthy());
+	await waitFor(() => expect(screen.getByTestId("typography-settings")).toBeTruthy());
 }
 
-describe("Kettu 4x3 typography settings in GeneralSettings", () => {
-	it("renders all four rows, default sizes, muted terminal CJK label, and code ligatures switch", async () => {
+describe("PiWeb-native typography settings in AppearanceSection", () => {
+	it("renders the three-card layout, live preview, default sizes, and code ligatures switch without legacy Kettu labels", async () => {
 		await renderSettings();
-		expect(screen.getByText("界面")).toBeTruthy();
-		expect(screen.getByText("回复")).toBeTruthy();
-		expect(screen.getByText("代码")).toBeTruthy();
-		expect(screen.getByText("终端")).toBeTruthy();
-		expect(screen.getByText("跟代码一样")).toBeTruthy();
+		expect(screen.getByTestId("typography-preview")).toBeTruthy();
+		expect(screen.getByTestId("typography-reset")).toBeTruthy();
+		expect(screen.getByText("界面与对话")).toBeTruthy();
+		expect(screen.getByText("代码与终端")).toBeTruthy();
+		expect(screen.getByText("终端字体")).toBeTruthy();
 		expect(screen.getAllByText("13 px").length).toBe(2);
 		expect(screen.getByText("15 px")).toBeTruthy();
 		expect(screen.getByText("12 px")).toBeTruthy();
 		expect(screen.getByText("代码连字")).toBeTruthy();
+		expect(screen.queryByText("跟代码一样")).toBeNull();
+		expect(screen.queryByText("主题的字体")).toBeNull();
 	});
 
 	it("keeps general settings scoped globally and preserves clearRetiredFontPreferences as a safe shim", async () => {
