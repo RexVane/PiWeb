@@ -96,14 +96,21 @@ function readMonoFontFamily(): string {
 	return readCssToken(bodyStyle, "--font-mono", FALLBACK_MONO_FONT);
 }
 
-/** `--piweb-terminal-font-family` with `--font-mono` fallback. */
+/**
+ * Reads the terminal font from `--piweb-font-terminal` (written by applyTypography /
+ * saveTypographyPrefs), falling back to legacy `--piweb-terminal-font-family` and
+ * finally `--font-mono` / FALLBACK_MONO_FONT.
+ */
 function readTerminalFontFamily(): string {
 	if (typeof document === "undefined") return FALLBACK_MONO_FONT;
-	const rootFamily = readCssToken(getComputedStyle(document.documentElement), "--piweb-terminal-font-family", "");
-	if (rootFamily) return rootFamily;
-	if (document.body) {
-		const bodyFamily = readCssToken(getComputedStyle(document.body), "--piweb-terminal-font-family", "");
-		if (bodyFamily) return bodyFamily;
+	const rootStyle = getComputedStyle(document.documentElement);
+	for (const name of ["--piweb-font-terminal", "--piweb-terminal-font-family"]) {
+		const rootFamily = readCssToken(rootStyle, name, "");
+		if (rootFamily) return rootFamily;
+		if (document.body) {
+			const bodyFamily = readCssToken(getComputedStyle(document.body), name, "");
+			if (bodyFamily) return bodyFamily;
+		}
 	}
 	return readMonoFontFamily();
 }

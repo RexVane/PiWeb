@@ -25,6 +25,7 @@ import {
 	terminalsForScope,
 } from "@/lib/terminal-client";
 import { TERMINAL_DEFAULT_SHELL_STORAGE_KEY, TERMINAL_PLACEMENT_STORAGE_KEY, type TerminalInfo } from "@/lib/terminal-types";
+import { saveTypographyPrefs } from "@/lib/theme";
 import { TYPOGRAPHY_CHANGED_EVENT } from "@/lib/typography-contract";
 
 interface MockXtermInstance {
@@ -534,6 +535,27 @@ describe("TerminalTab live typography sync", () => {
 		instance.options.fontSize = 13;
 		document.documentElement.style.setProperty("--piweb-terminal-font-size", "16px");
 		await waitFor(() => expect(instance.options.fontSize).toBe(16));
+	});
+
+	it("prefers --piweb-font-terminal written by saveTypographyPrefs over the legacy font var on TYPOGRAPHY_CHANGED_EVENT", async () => {
+		seedTerminal({ id: "term-font-var" });
+		render(<TerminalPanel cwd="/workspace/demo" sessionPath="/session-1" onClose={() => {}} />);
+		await waitFor(() => expect(xtermMocks.instances.length).toBe(1));
+		const instance = xtermMocks.instances[0]!;
+		await waitFor(() => expect(instance.written.join("")).toContain("prompt:term-font-var$"));
+
+		// Legacy var is present, but --piweb-font-terminal (written by applyTypography / saveTypographyPrefs) must win.
+		document.documentElement.style.setProperty("--piweb-terminal-font-family", '"Legacy Mono", monospace');
+		saveTypographyPrefs({ terminalFont: "Cascadia Code" });
+		const expected = document.documentElement.style.getPropertyValue("--piweb-font-terminal").trim();
+		expect(expected).toContain('"Cascadia Code"');
+		expect(instance.options.fontFamily).toBe(expected);
+		expect(instance.options.fontFamily).not.toBe('"Legacy Mono", monospace');
+
+		// Directly setting --piweb-font-terminal and broadcasting the event also updates immediately.
+		document.documentElement.style.setProperty("--piweb-font-terminal", '"Fira Code", monospace');
+		window.dispatchEvent(new Event(TYPOGRAPHY_CHANGED_EVENT));
+		expect(instance.options.fontFamily).toBe('"Fira Code", monospace');
 	});
 });
 
