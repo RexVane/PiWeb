@@ -33,6 +33,6 @@ it("answers 503 when session revocations cannot be read, and 401 for a missing c
 		method: "POST", headers: { "x-upload-size": "0" }, body: "",
 	}));
 	expect((await localBadSize()).status).toBe(400);
-	vi.stubEnv("PI_WEB_ALLOWED_HOSTS", "pi.example.com");
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "1");
 	expect((await localBadSize()).status).toBe(401);
 });

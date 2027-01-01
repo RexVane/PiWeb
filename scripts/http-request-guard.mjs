@@ -1,5 +1,4 @@
 /** Request head/body admission before Next clones the incoming stream. */
-import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -15,8 +14,6 @@ export const MAX_UPLOAD_BODY_BYTES = 101 * 1024 * 1024;
 export const MAX_INFLIGHT_BYTES = 128 * 1024 * 1024;
 const MAX_JSON_INFLIGHT_BYTES = 48 * 1024 * 1024;
 const GUARDED = Symbol("piweb-request-guard");
-const LOCAL_AUTHORITY = Symbol("piweb-local-authority");
-const LOCAL_TRUSTED_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const PROXY_FORWARD_HEADERS = [
 	"x-piweb-remote",
 	"x-forwarded-for",
@@ -41,10 +38,9 @@ function isLoopbackRemoteAddress(addr) {
 	const stripped = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
 	return stripped === "::1" || stripped === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/.test(stripped);
 }
-function isLocalDirectNodeRequest(req, authority, env, trusted) {
+function isLocalDirectNodeRequest(req, authority, env) {
 	if (String(env.PI_WEB_REQUIRE_LOCAL_AUTH ?? "").trim() === "1") return false;
 	if (String(env.PI_WEB_PUBLIC_URL ?? "").trim() !== "") return false;
-	if (trusted.some((host) => !LOCAL_TRUSTED_HOSTS.has(host))) return false;
 	const bindHost = String(env.PI_WEB_LISTEN_HOST ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1").trim();
 	if (!isLoopbackHostName(bindHost)) return false;
 	let hostname;
@@ -158,8 +154,12 @@ export function createRequestGuard({ env = process.env, allowLocalDirect = false
 		const publicRoute = pathname === "/api/web-auth" || pathname === "/login" || pathname === "/pair";
 		const uploadRoute = pathname === "/api/files/upload";
 		const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0 || !readOnly;
-		const bypassLocalAuth = allowLocalDirect && isLocalDirectNodeRequest(req, authority, env, trusted);
-		if (bypassLocalAuth) req[LOCAL_AUTHORITY] = authority;
+		const bypassLocalAuth = allowLocalDirect && isLocalDirectNodeRequest(req, authority, env);
+		// 客户端在原始 HTTP 层携带了任意转发头（含伪造的 x-forwarded-host）或来自非回环 socket：
+		// 在 Next.js 自行注入 x-forwarded-host 前打上 x-piweb-remote，确保 proxy/路由层同样拦截。
+		if (allowLocalDirect && !bypassLocalAuth && req.headers) {
+			req.headers["x-piweb-remote"] = "1";
+		}
 		if (hasBody && !publicRoute && !bypassLocalAuth && String(env.PI_WEB_AUTH ?? "1").trim() !== "0") {
 			const candidate = cookie(req.headers.cookie, cookieNameForAuthority(authority));
 			if (!candidate || candidate.length > 4096 || !candidate.startsWith("v1.")) return reject(req, res, 401, "authentication required");
@@ -217,16 +217,12 @@ export function installRequestGuard({ env = process.env, ...options } = {}) {
 	if (http.Server.prototype[installed]) return;
 	const port = Number(env.PIWEB_PORT);
 	if (!Number.isInteger(port) || port < 1) return;
-	const localAuthority = new AsyncLocalStorage();
-	http.Server.prototype[installed] = { port, localAuthority };
+	http.Server.prototype[installed] = { port };
 	const admit = createRequestGuard({ env, allowLocalDirect: true, ...options });
 	for (const Server of [http.Server, https.Server]) {
 		const originalEmit = Server.prototype.emit;
 		Server.prototype.emit = function (event, ...args) {
-			if ((event === "request" || event === "checkContinue") && this.address()?.port === port) {
-				if (!admit(args[0], args[1])) return true;
-				return localAuthority.run(args[0][LOCAL_AUTHORITY], () => originalEmit.call(this, event, ...args));
-			}
+			if ((event === "request" || event === "checkContinue") && this.address()?.port === port && !admit(args[0], args[1])) return true;
 			return originalEmit.call(this, event, ...args);
 		};
 	}

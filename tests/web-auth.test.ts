@@ -20,13 +20,11 @@ function flipLastChar(value: string): string {
 }
 
 describe("local authentication policy", () => {
-	it("accepts only the four explicit loopback names across both trusted-host settings", () => {
-		const local = { PI_WEB_TRUSTED_HOSTS: " Localhost, 127.0.0.1, ", PI_WEB_ALLOWED_HOSTS: "::1, [::1]" };
-		expect(isLocalBypassAllowed(local)).toBe(true);
-		for (const name of ["app.localhost", "127.0.0.2", "pi.example.com"]) {
-			expect(isLocalBypassAllowed({ ...local, PI_WEB_ALLOWED_HOSTS: `::1, ${name}` })).toBe(false);
-			expect(isLocalBypassAllowed({ ...local, PI_WEB_TRUSTED_HOSTS: `${name}, localhost` })).toBe(false);
-		}
+	it("disables local bypass when PI_WEB_REQUIRE_LOCAL_AUTH=1, PI_WEB_PUBLIC_URL, or non-loopback listen host is set, while preserving dynamic tunnel/Tailscale trusted hosts", () => {
+		expect(isLocalBypassAllowed({ PI_WEB_LISTEN_HOST: "127.0.0.1", PI_WEB_TRUSTED_HOSTS: "windows.tail31253f.ts.net" })).toBe(true);
+		expect(isLocalBypassAllowed({ PI_WEB_LISTEN_HOST: "127.0.0.1", PI_WEB_REQUIRE_LOCAL_AUTH: "1" })).toBe(false);
+		expect(isLocalBypassAllowed({ PI_WEB_LISTEN_HOST: "127.0.0.1", PI_WEB_PUBLIC_URL: "https://pi.example.com" })).toBe(false);
+		expect(isLocalBypassAllowed({ PI_WEB_LISTEN_HOST: "0.0.0.0" })).toBe(false);
 	});
 });
 

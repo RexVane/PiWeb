@@ -206,27 +206,19 @@ describe("HTTP admission ahead of body consumption", () => {
 		expect((await fetch(`http://${exposed.authority}/api/agent/a`, { method: "POST", body: "ok" })).status).toBe(401);
 	});
 
-	it.each(["PI_WEB_TRUSTED_HOSTS", "PI_WEB_ALLOWED_HOSTS"])("rechecks %s before allowing direct requests", async (name) => {
-		const env: Record<string, string> = { PI_WEB_AUTH: "1", [name]: " LOCALHOST,127.0.0.1, ::1, [::1], " };
-		const local = await server({ env, allowLocalDirect: true });
-		const post = () => fetch(`http://${local.authority}/api/agent/a`, { method: "POST", body: "ok" });
-		expect((await post()).status).toBe(200);
-		env[name] += ", pi.example.com";
-		expect((await post()).status).toBe(401);
-		expect(local.calls()).toBe(1);
-	});
-
-	it("distinguishes Next's synthesized host from an identical client header across concurrent requests", async () => {
-		const env = { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "127.0.0.1" };
+	it("stamps x-piweb-remote on client-supplied x-forwarded-host while allowing clean local direct requests with Next-synthesized host", async () => {
+		const env = { PI_WEB_AUTH: "1", PI_WEB_LISTEN_HOST: "127.0.0.1", PI_WEB_TRUSTED_HOSTS: "windows.tail31253f.ts.net" };
 		const listener = http.createServer(async (incoming, response) => {
 			const host = incoming.headers.host!;
-			const request = new Request(`http://${host}/api/version`, { headers: {
+			const headers: Record<string, string> = {
 				host,
 				"x-forwarded-host": incoming.headers["x-forwarded-host"]?.toString() ?? host,
 				"x-forwarded-port": String(incoming.socket.localPort),
 				"x-forwarded-proto": "http",
 				"x-forwarded-for": incoming.socket.remoteAddress!,
-			} });
+			};
+			if (incoming.headers["x-piweb-remote"]) headers["x-piweb-remote"] = String(incoming.headers["x-piweb-remote"]);
+			const request = new Request(`http://${host}/api/version`, { headers });
 			await Promise.resolve();
 			response.end(isLocalDirectRequest(request, env) ? "direct" : "remote");
 		});

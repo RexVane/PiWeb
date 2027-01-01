@@ -74,7 +74,7 @@ it("allows loopback direct bypass by default while still enforcing host, origin 
 	expect((await GET(request("large.txt", { cookie: "", "sec-fetch-site": "cross-site" }))).status).toBe(403);
 	expect((await GET(request("large.txt", { cookie: "", "x-forwarded-for": "203.0.113.10" }))).status).toBe(401);
 	expect((await GET(request("large.txt", { cookie: "", "x-piweb-remote": "1" }))).status).toBe(401);
-	vi.stubEnv("PI_WEB_TRUSTED_HOSTS", "pi.example.com");
+	vi.stubEnv("PI_WEB_REQUIRE_LOCAL_AUTH", "1");
 	expect((await GET(request("large.txt", { cookie: "" }))).status).toBe(401);
 });
 it("serves byte/suffix ranges, rejects invalid ranges, and closes empty/HEAD handles", async () => {

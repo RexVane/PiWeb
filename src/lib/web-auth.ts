@@ -11,10 +11,8 @@
  * 纯常量与浏览器安全函数在 web-auth-shared（登录页引用，不能带上 node:crypto）。
  */
 import { cookieNameForAuthority as protocolCookieName, sessionCookieId as protocolCookieId, encodeSessionCookie as protocolEncodeCookie, decodeSessionCookie as protocolDecodeCookie } from "../../scripts/web-auth-protocol.mjs";
-import type { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { Server } from "node:http";
-import { configuredTrustedHosts, isLoopbackHostname } from "./auth";
+import { isLoopbackHostname } from "./auth";
 import { COOKIE_PREFIX, SESSION_MAX_AGE_SECONDS, readCookieHeader, safeNextPath } from "./web-auth-shared";
 
 export { COOKIE_PREFIX, SESSION_MAX_AGE_SECONDS, readCookieHeader, safeNextPath };
@@ -58,21 +56,12 @@ export const PROXY_FORWARD_HEADERS = [
 const STRICT_PROXY_HEADERS = [
 	"x-piweb-remote",
 	"forwarded",
-	"x-forwarded-host",
 	"x-real-ip",
 	"cf-connecting-ip",
 	"cf-ray",
 	"true-client-ip",
 	"via",
 ] as const;
-
-const LOCAL_TRUSTED_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-const REQUEST_GUARD = Symbol.for("piweb.http-request-guard-installed");
-
-function isNextInjectedHost(value: string | null, authority: string): boolean {
-	const guard = (Server.prototype as { [REQUEST_GUARD]?: { localAuthority?: AsyncLocalStorage<string> } })[REQUEST_GUARD];
-	return guard?.localAuthority?.getStore() === authority && value?.trim().toLowerCase() === authority;
-}
 
 function isLoopbackClientIp(raw: string): boolean {
 	const trimmed = raw.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1");
@@ -88,7 +77,6 @@ function isLoopbackClientIp(raw: string): boolean {
 export function isLocalBypassAllowed(env: Record<string, string | undefined> = process.env): boolean {
 	if ((env.PI_WEB_REQUIRE_LOCAL_AUTH ?? "").trim() === "1") return false;
 	if ((env.PI_WEB_PUBLIC_URL ?? "").trim() !== "") return false;
-	if (configuredTrustedHosts(env).some((host) => !LOCAL_TRUSTED_HOSTS.has(host))) return false;
 	const bindHost = (env.PI_WEB_LISTEN_HOST ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1").trim();
 	return isLoopbackHostname(bindHost);
 }
@@ -111,12 +99,17 @@ export function isLoopbackClientRequest(request: Request): boolean {
 	const hostname = parsed.hostname.toLowerCase();
 	if (!isLoopbackHostname(hostname)) return false;
 	for (const header of STRICT_PROXY_HEADERS) {
-		if (!request.headers.has(header)) continue;
-		if (header === "x-forwarded-host" && isNextInjectedHost(request.headers.get(header), authority)) continue;
-		return false;
+		if (request.headers.has(header)) return false;
 	}
 	const forwardedFor = request.headers.get("x-forwarded-for");
 	if (forwardedFor !== null && !isLoopbackClientIp(forwardedFor)) return false;
+	const forwardedHost = request.headers.get("x-forwarded-host");
+	if (forwardedHost !== null) {
+		const normalizedHost = forwardedHost.trim().toLowerCase();
+		if (!normalizedHost || normalizedHost.includes(",") || (normalizedHost !== authority && normalizedHost !== hostname)) {
+			return false;
+		}
+	}
 	const forwardedProto = request.headers.get("x-forwarded-proto");
 	if (forwardedProto !== null && forwardedProto.trim().toLowerCase() !== "http") return false;
 	const forwardedPort = request.headers.get("x-forwarded-port");

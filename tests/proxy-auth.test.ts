@@ -133,8 +133,10 @@ describe("proxy authentication gate", () => {
 		expect(cleaned.status).toBe(303);
 		expect(cleaned.headers.get("set-cookie")).toBeNull();
 		expect(proxy(remotePageRequest(`/?token=${LAUNCH_TOKEN}`)).status).toBe(303);
+		// Next.js 自身为本机回环连接注入的 x-forwarded-* 头应放行；多跳或端口不匹配仍拦截
 		expect(proxy(pageRequest("/", {
 			host: "127.0.0.1:30141",
+			"x-forwarded-host": "127.0.0.1:30141",
 			"x-forwarded-port": "30141",
 			"x-forwarded-proto": "http",
 			"x-forwarded-for": "::ffff:127.0.0.1",
@@ -154,8 +156,6 @@ describe("proxy authentication gate", () => {
 		for (const headers of [
 			{ "x-piweb-remote": "1" },
 			{ "x-forwarded-for": "203.0.113.10" },
-			{ "x-forwarded-host": HOST },
-			{ host: "127.0.0.1:30141", "x-forwarded-host": "127.0.0.1:30141", "x-forwarded-port": "30141", "x-forwarded-proto": "http", "x-forwarded-for": "::ffff:127.0.0.1" },
 			{ "x-forwarded-host": "tunnel.example.com" },
 			{ "x-forwarded-proto": "https" },
 			{ "x-forwarded-port": "443" },
@@ -180,15 +180,11 @@ describe("proxy authentication gate", () => {
 		expect(proxy(pageRequest("/api/version")).status).toBe(401);
 	});
 
-	it.each(["PI_WEB_TRUSTED_HOSTS", "PI_WEB_ALLOWED_HOSTS"])("requires credentials on loopback when %s includes an external name", async (name) => {
-		const headers = { host: "127.0.0.1:30141" };
-		process.env[name] = " Localhost, 127.0.0.1, ::1, [::1], ";
-		expect(proxy(pageRequest("/api/version", headers)).headers.get("x-middleware-next")).toBe("1");
-		process.env[name] += ", pi.example.com";
-		expect(proxy(pageRequest("/", headers)).status).toBe(307);
-		expect(proxy(pageRequest("/api/version", headers)).status).toBe(401);
-		const response = await GET(localApiRequest("/api/web-auth", { headers }));
-		expect(await response.json()).toMatchObject({ data: { authenticated: false, localBypass: false } });
+	it("keeps loopback direct bypass working when PI_WEB_TRUSTED_HOSTS includes a Tailscale or tunnel host, while requiring auth on that external host", async () => {
+		process.env.PI_WEB_TRUSTED_HOSTS = "windows.tail31253f.ts.net";
+		expect(proxy(pageRequest("/api/version", { host: "127.0.0.1:30141" })).headers.get("x-middleware-next")).toBe("1");
+		expect(proxy(pageRequest("/api/version", { host: "windows.tail31253f.ts.net" })).status).toBe(401);
+		expect(proxy(pageRequest("/", { host: "windows.tail31253f.ts.net" })).status).toBe(307);
 	});
 
 	it("redirects anonymous remote page requests to the login page with a next target", () => {
