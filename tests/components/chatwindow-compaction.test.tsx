@@ -144,6 +144,28 @@ describe("chat timeline notices", () => {
 		expect(order(container)).toEqual(["user", "user"]);
 	});
 
+	it("hides a dangling group only while idle, ignoring trailing invisible entries", () => {
+		const first = { provider: "p", id: "A", name: "A" };
+		const middle = { provider: "p", id: "B", name: "B" };
+		const last = { provider: "p", id: "C", name: "C" };
+		const messages: WebMessage[] = [
+			{ role: "assistant", id: "a1", content: text("上轮回复"), stopReason: "stop" },
+			{ role: "modelChange", id: "m1", content: [], modelChange: { from: first, to: middle } },
+			{ role: "toolResult", id: "tr1", content: [] },
+			{ role: "modelChange", id: "m2", content: [], modelChange: { from: middle, to: last } },
+			{ role: "other", id: "o1", content: [] },
+		];
+		const { container, rerender } = render(<ChatWindow messages={messages} tools={{}} isStreaming={false} />);
+		expect(order(container)).toEqual(["assistant"]);
+		rerender(<ChatWindow messages={messages} tools={{}} isStreaming />);
+		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(1);
+		expect(screen.getByText("A → C")).toBeTruthy();
+		rerender(<ChatWindow messages={messages} tools={{}} isStreaming={false} />);
+		expect(order(container)).toEqual(["assistant"]);
+		rerender(<ChatWindow messages={[...messages, { role: "user", id: "u2", content: text("现在呢//") }]} tools={{}} isStreaming={false} />);
+		expect(order(container)).toEqual(["assistant", "modelChange", "user"]);
+	});
+
 	it("keeps model changes separated by other messages as separate notices", () => {
 		const A = { provider: "openai", id: "astra", name: "GPT-6.2 Astra" };
 		const B = { provider: "openai", id: "sol", name: "GPT-6.2 Sol" };
@@ -155,6 +177,7 @@ describe("chat timeline notices", () => {
 			change("m1", A, B),
 			{ role: "user", id: "u1", content: text("q"), timestamp: 1 },
 			change("m2", B, C),
+			{ role: "assistant", id: "a1", content: text("回复"), stopReason: "stop", timestamp: 2 },
 		]} tools={{}} isStreaming={false} />);
 
 		expect(container.querySelectorAll('[data-role="modelChange"]')).toHaveLength(2);

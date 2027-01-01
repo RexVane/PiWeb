@@ -203,6 +203,40 @@ describe("usePiWeb single-RTT newSession and optimistic prompt", () => {
 		});
 	});
 
+	it("keeps preflight notices before the optimistic prompt and its authoritative replacement", async () => {
+		const hook = renderHook(() => usePiWeb());
+		await act(async () => { await hook.result.current.newSession("/work"); });
+		await waitFor(() => expect(EventSourceMock.instances).toHaveLength(1));
+		const stream = EventSourceMock.instances[0];
+		await act(async () => {
+			stream.emit({ type: "snapshot", snapshot: baseSnapshot({ messages: [{ role: "assistant", id: "a1", content: [] }] }) });
+		});
+		const pending = deferred<Response>();
+		pendingCommandResponse = pending;
+		let prompt!: ReturnType<typeof hook.result.current.sendCommand>;
+		act(() => { prompt = hook.result.current.sendCommand({ cmd: "prompt", text: "现在呢//" }); });
+		const change = {
+			role: "modelChange", id: "m1", content: [],
+			modelChange: { from: { provider: "p", id: "A", name: "A" }, to: { provider: "p", id: "C", name: "C" } },
+		};
+		await act(async () => {
+			stream.emit({ type: "message", phase: "end", message: change, ts: 2 });
+			stream.emit({ type: "message", phase: "end", message: { role: "summary", id: "s1", summary: "压缩", content: [] }, ts: 3 });
+			stream.emit({ type: "message", phase: "end", message: change, ts: 2 });
+		});
+		await waitFor(() => expect(hook.result.current.state.messages.map((message) => message.role))
+			.toEqual(["assistant", "modelChange", "summary", "user"]));
+		expect(hook.result.current.state.messages.at(-1)?.streamId).toMatch(/^__optimistic__:/);
+		await act(async () => {
+			pending.resolve(okJson({ accepted: true }));
+			await prompt;
+			const user = { role: "user", streamId: "server-user", content: [{ type: "text", text: "现在呢//" }] };
+			stream.emit({ type: "message", phase: "start", message: user, ts: 4 });
+			stream.emit({ type: "message", phase: "end", message: { ...user, id: "u1" }, ts: 5 });
+		});
+		await waitFor(() => expect(hook.result.current.state.messages.map((message) => message.id)).toEqual(["a1", "m1", "s1", "u1"]));
+	});
+
 	it("deduplicates an optimistic standalone-image prompt when a snapshot arrives with lazy image URLs", async () => {
 		const hook = renderHook(() => usePiWeb());
 		await act(async () => {

@@ -1477,7 +1477,7 @@ function coalesceModelChanges(messages: WebMessage[], indexes: number[]): ModelC
 	};
 }
 
-function buildTurns(messages: WebMessage[]): Turn[] {
+function buildTurns(messages: WebMessage[], isStreaming: boolean): Turn[] {
 	const out: Turn[] = [];
 	let cur: Turn | null = null;
 	const hasFinished = (turn: Turn | null): boolean => {
@@ -1507,6 +1507,8 @@ function buildTurns(messages: WebMessage[]): Turn[] {
 				}
 				break;
 			}
+			// 旧版会话可能以切换记录结尾；流式期间才显示尚未接上下一条消息的切换线。
+			if (!isStreaming && end === messages.length - 1) break;
 			const group = coalesceModelChanges(messages, indexes);
 			if (group) {
 				const noticeIndex = group.indexes[0] ?? i;
@@ -2122,7 +2124,7 @@ export function ChatWindow({
 		for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i].role === "assistant") return i;
 		return -1;
 	}, [messages]);
-	const turns = useMemo(() => buildTurns(messages), [messages]);
+	const turns = useMemo(() => buildTurns(messages, isStreaming), [messages, isStreaming]);
 	const imageToolsCacheRef = useRef<{ messages: WebMessage[]; value: Record<string, ToolCardState>; empty: boolean } | null>(null);
 	const imageTools = useMemo(() => {
 		const cached = imageToolsCacheRef.current;

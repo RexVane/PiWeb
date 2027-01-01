@@ -301,6 +301,17 @@ const foldEvent = (state: PiWebState, evt: WebEvent): PiWebState => {
 					}
 				}
 			}
+			if (evt.message.role === "modelChange" || evt.message.role === "summary") {
+				// 服务端受理发消息时先 flush 模型切换再写真实 user；此时前端已先插入乐观用户消息，
+				// 时间线记录要插到末尾连续的乐观用户消息之前，真实 user 原地替换后才显示在用户消息上方。
+				let insertAt = msgs.length;
+				while (insertAt > 0 && isOptimisticUserMessage(msgs[insertAt - 1])) insertAt -= 1;
+				if (insertAt < msgs.length) {
+					msgs.splice(insertAt, 0, evt.message);
+					s.messages = msgs;
+					return s;
+				}
+			}
 			if (evt.phase === "start") {
 				// custom：扩展注入并声明要显示的消息；bashExecution：用户 `!` 命令
 				if (evt.message.role === "user" || evt.message.role === "assistant" || evt.message.role === "custom" || evt.message.role === "bashExecution")

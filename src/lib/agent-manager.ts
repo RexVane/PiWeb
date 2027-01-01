@@ -687,11 +687,91 @@ function recordModelChange(m: Managed, from: WebModelReference, to: WebModelRefe
 	if (message) publish(m, { type: "message", phase: "end", message, ts: message.timestamp ?? Date.now() });
 }
 
+/** 虚拟模型的 API 标记（pi 的 VIRTUAL_MODEL_API）：请求会先路由到物理模型，回复里记的是物理模型。 */
+const VIRTUAL_MODEL_API = "pi-virtual";
+
+function sameModelReference(left: WebModelReference, right: WebModelReference): boolean {
+	return left.provider === right.provider && left.id === right.id;
+}
+
+function resolveModelReference(m: Managed, provider: string, id: string, branch?: SessionEntry[]): WebModelReference {
+	const name = m.session?.modelRuntime.getModel(provider, id)?.name?.trim();
+	if (name) return { provider, id, name };
+	// 已从目录移除的模型，沿用历史切换记录里的显示名。
+	const entries = branch ?? m.sm.getBranch();
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (entry.type !== "custom" || entry.customType !== MODEL_CHANGE_ENTRY) continue;
+		const data = entry.data as Partial<NonNullable<WebMessage["modelChange"]>> | undefined;
+		for (const ref of [data?.to, data?.from]) {
+			if (ref?.provider === provider && ref.id === id && typeof ref.name === "string" && ref.name.trim()) {
+				return { provider, id, name: ref.name.trim() };
+			}
+		}
+	}
+	return { provider, id, name: id };
+}
+
+/** 忽略最后一次对话之后的空闲选择，冷重载也从实际回复还原起点。 */
+function lastConversationModel(m: Managed, branch = m.sm.getBranch()): WebModelReference | undefined {
+	let unanswered = false;
+	let response: { provider: string; id: string } | undefined;
+	for (let index = branch.length - 1; index >= 0; index -= 1) {
+		const entry = branch[index];
+		if (entry.type === "message" && !response) {
+			const message = entry.message;
+			if (message?.role === "user") unanswered = true;
+			if (message?.role === "assistant" && typeof message.provider === "string" && message.provider.trim()
+				&& typeof message.model === "string" && message.model.trim()) {
+				response = { provider: message.provider, id: message.model };
+			}
+		}
+		if (entry.type !== "model_change" || (!response && !unanswered)) continue;
+		const { provider, modelId } = entry;
+		if (typeof provider !== "string" || !provider.trim() || typeof modelId !== "string" || !modelId.trim()) continue;
+		// 用户消息后若中断，取该消息之前最近的选择；虚拟模型则保留路由前的选择。
+		if (!response || m.session?.modelRuntime.getModel(provider, modelId)?.api === VIRTUAL_MODEL_API) {
+			return resolveModelReference(m, provider, modelId, branch);
+		}
+		const selected = m.session?.model;
+		if (selected?.provider === provider && selected.id === modelId && m.session) {
+			const routed = routedModelOf(m.session);
+			if (routed?.provider === response.provider && routed.id === response.id) {
+				return resolveModelReference(m, provider, modelId, branch);
+			}
+		}
+		break;
+	}
+	return response && resolveModelReference(m, response.provider, response.id, branch);
+}
+
+function trailingModelChangeTarget(m: Managed, branch = m.sm.getBranch()): WebModelReference | undefined {
+	for (let index = branch.length - 1; index >= 0; index -= 1) {
+		const entry = branch[index];
+		if (entry.type === "message" || entry.type === "custom_message" || entry.type === "compaction" || entry.type === "branch_summary") break;
+		if (entry.type === "custom" && entry.customType === MODEL_CHANGE_ENTRY) {
+			return modelReference((entry.data as { to?: unknown } | undefined)?.to);
+		}
+	}
+	return undefined;
+}
+
 function flushPendingModelChange(m: Managed): void {
 	const change = m.pendingModelChange;
-	if (!change) return;
-	recordModelChange(m, change.from, change.to);
 	m.pendingModelChange = undefined;
+	const to = modelReference(m.session?.model) ?? change?.to;
+	if (!to) return;
+	const branch = m.sm.getBranch();
+	const lastModel = lastConversationModel(m, branch);
+	if (!lastModel) {
+		if (change && !sameModelReference(change.from, change.to)) recordModelChange(m, change.from, change.to);
+		return;
+	}
+	const tailTo = trailingModelChangeTarget(m, branch);
+	if (tailTo && sameModelReference(tailTo, to)) return;
+	if (!sameModelReference(lastModel, to)) recordModelChange(m, lastModel, to);
+	// 切回原模型时只闭合旧版留下的悬空记录，让前端合并隐藏整个往返。
+	else if (tailTo) recordModelChange(m, tailTo, to);
 }
 
 /** 虚拟模型实际路由到的物理模型；不是虚拟模型 / 还没回过话时是 undefined */
@@ -1145,6 +1225,12 @@ function translate(m: Managed, evt: AgentSessionEvent): void {
 			const raw = evt.message;
 			const msg = projectMessage(m, raw);
 			if (msg.role === "assistant") {
+				// 工具间隙切换后，等新请求真正开始再广播；旧请求迟到的首帧不消耗待切换记录。
+				const target = m.pendingModelChange?.to;
+				if (target && raw.role === "assistant" && ((raw.provider === target.provider && raw.model === target.id)
+					|| m.session?.model?.api === VIRTUAL_MODEL_API)) {
+					flushPendingModelChange(m);
+				}
 				m.inflight = raw;
 				m.inflightId = msg.streamId;
 				m.inflightIndex = m.session?.messages.length;

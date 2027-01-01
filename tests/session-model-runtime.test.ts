@@ -291,6 +291,10 @@ describe("deferred model timeline", () => {
 			"}",
 		].join("\n"));
 		const { sessionPath } = await manager.createNewSession(cwd, { provider: "timeline", modelId: "A" });
+		return openTimeline(sessionPath);
+	}
+
+	function openTimeline(sessionPath: string) {
 		const m = manager.getManaged(sessionPath);
 		managed.push(m);
 		const changes: WebEvent[] = [];
@@ -299,7 +303,7 @@ describe("deferred model timeline", () => {
 		});
 		const select = (modelId: string) => manager.execute(m, { cmd: "setModel", provider: "timeline", modelId });
 		const entries = () => m.sm.getBranch().filter((entry) => entry.type === "custom" && entry.customType === "piweb-model-change");
-		const start = async () => {
+		const start = async (useTool = false) => {
 			const session = await manager.ensureSession(m);
 			session.agent.streamFunction = (model) => {
 				const stream = createAssistantMessageEventStream();
@@ -308,13 +312,125 @@ describe("deferred model timeline", () => {
 					api: model.api, provider: model.provider, model: model.id,
 					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 				};
-				stream.push({ type: "done", reason: "stop", message });
+				if (useTool) {
+					useTool = false;
+					message.content = [{ type: "toolCall", id: "read1", name: "read", arguments: { path: ".pi/extensions/input.js" } }];
+					message.stopReason = "toolUse";
+				}
+				stream.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
 				return stream;
 			};
 			return session;
 		};
-		return { m, changes, entries, select, start };
+		const send = async () => {
+			expect(await manager.execute(m, { cmd: "prompt", text: "send" })).toMatchObject({ ok: true });
+			await m.session!.waitForIdle();
+		};
+		return { m, changes, entries, select, start, send };
 	}
+
+	it.each(["B", "C", "A"])("uses the last reply after reopening an idle A → B selection and sending with %s", async (target) => {
+		const original = await timeline("timeline-reopen-" + target);
+		await original.start();
+		await original.send();
+		expect(await original.select("B")).toMatchObject({ ok: true });
+		expect(original.entries()).toEqual([]);
+		await manager.disposeSessionPath(original.m.sessionPath);
+
+		const reopened = openTimeline(original.m.sessionPath);
+		expect(reopened.m.pendingModelChange).toBeUndefined();
+		const session = await reopened.start();
+		expect(session.model?.id).toBe("B");
+		if (target !== "B") expect(await reopened.select(target)).toMatchObject({ ok: true });
+		await reopened.send();
+		expect(reopened.entries()).toMatchObject(target === "A" ? [] : [{ data: { from: { id: "A" }, to: { id: target } } }]);
+		expect(reopened.m.pendingModelChange).toBeUndefined();
+	});
+
+	it.each(["A", "B", "C"])("closes, reuses or supersedes a dangling legacy A → B notice when sending with %s", async (target) => {
+		const { m, entries, select, start, send } = await timeline("timeline-tail-" + target);
+		await start();
+		await send();
+		const model = (id: string) => ({ id, name: id, provider: "timeline" });
+		const legacy = { from: model("A"), to: model("B") };
+		m.sm.appendCustomEntry("piweb-model-change", legacy);
+		expect(await select(target)).toMatchObject({ ok: true });
+		await send();
+		const expected = [legacy];
+		if (target !== "B") expected.push({ from: model(target === "A" ? "B" : "A"), to: model(target) });
+		expect(entries()).toMatchObject(expected.map((data) => ({ data })));
+		expect(m.pendingModelChange).toBeUndefined();
+	});
+
+	it("uses the selection before an interrupted user message rather than a later idle selection", async () => {
+		const { m, entries, select, start, send } = await timeline("timeline-interrupted");
+		m.sm.appendModelChange("timeline", "B");
+		m.sm.appendMessage({ role: "user", content: "中断", timestamp: Date.now() });
+		m.sm.appendModelChange("timeline", "A");
+		await start();
+		expect(await select("C")).toMatchObject({ ok: true });
+		await send();
+		expect(entries()).toMatchObject([{ data: { from: { id: "B" }, to: { id: "C" } } }]);
+	});
+
+	it("keeps the virtual selection across physical responses and when switching away", async () => {
+		const { entries, select, start, send } = await timeline("timeline-virtual");
+		const session = await start();
+		session.modelRuntime.registerVirtualModel({
+			provider: "timeline", id: "router", name: "Router",
+			route: () => ({ model: session.modelRuntime.getModel("timeline", "B")!, thinkingLevel: "off" }),
+		});
+		expect(await select("router")).toMatchObject({ ok: true });
+		await send();
+		await send();
+		expect(session.routedModel?.model.id).toBe("B");
+		expect(await select("C")).toMatchObject({ ok: true });
+		await send();
+		expect(entries()).toMatchObject([
+			{ data: { from: { id: "A" }, to: { id: "router" } } },
+			{ data: { from: { id: "router", name: "Router" }, to: { id: "C" } } },
+		]);
+	});
+
+	it("does not consume a pending switch when the old request delivers its first frame late", async () => {
+		const { m, entries, select, start, send } = await timeline("timeline-late");
+		const session = await start();
+		const stream = session.agent.streamFunction;
+		session.agent.streamFunction = async (...args) => {
+			session.agent.streamFunction = stream;
+			await select("B");
+			return stream(...args);
+		};
+		await send();
+		expect(entries()).toEqual([]);
+		expect(m.pendingModelChange).toMatchObject({ from: { id: "A" }, to: { id: "B" } });
+		await send();
+		expect(entries()).toMatchObject([{ data: { from: { id: "A" }, to: { id: "B" } } }]);
+	});
+
+	it("publishes the switch after the tool result and before the next assistant starts in the same turn", async () => {
+		const { m, entries, select, start, send } = await timeline("timeline-tools");
+		const session = await start(true);
+		const events: string[] = [];
+		manager.observeManagedEvents(m, (event) => {
+			if (event.type === "message") events.push(`${event.message.role}:${event.phase}`);
+		});
+		session.agent.afterToolCall = async () => {
+			await select("B");
+			await select("C");
+			return undefined;
+		};
+		await send();
+		expect(entries()).toMatchObject([{ data: { from: { id: "A" }, to: { id: "C" } } }]);
+		expect(events.filter((event) => ["assistant:start", "modelChange:end", "toolResult:end"].includes(event)))
+			.toEqual(["assistant:start", "toolResult:end", "modelChange:end", "assistant:start"]);
+		expect(m.sm.getBranch().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant"
+			? [entry.message.model] : entry.type === "custom" && entry.customType === "piweb-model-change" ? ["change"] : []))
+			.toEqual(["A", "change", "C"]);
+		expect(m.pendingModelChange).toBeUndefined();
+		await send();
+		expect(entries()).toHaveLength(1);
+	});
 
 	it("keeps A → B → C silent until acceptance, then records A → C once before the user message", async () => {
 		const { m, changes, entries, select, start } = await timeline("timeline-cold");
