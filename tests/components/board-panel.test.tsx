@@ -1030,6 +1030,86 @@ describe("BoardPanel", () => {
 		expect(screen.getByTestId("board-git-note").getAttribute("data-tone")).toBe("error");
 	});
 
+	it("places ahead/behind in the stats line and accents Push / Pull with sync counts", async () => {
+		const stubSync = (ahead: number, behind: number) =>
+			stubFetch({
+				board: {
+					ok: true,
+					json: {
+						success: true,
+						data: {
+							git: { ...DEFAULT_BOARD_GIT, branch: "main", ahead, behind, changesCount: 0, insertions: 0, deletions: 0 },
+							githubRepo: "owner/repo",
+							items: [],
+							fetchedAt: 1,
+						},
+					},
+				},
+				git: {
+					ok: true,
+					json: {
+						success: true,
+						data: {
+							available: true,
+							isRepo: true,
+							root: CWD,
+							branch: "main",
+							upstream: "origin/main",
+							ahead,
+							behind,
+							detached: false,
+							defaultBranch: "main",
+							githubRepo: "owner/repo",
+							files: [],
+							commits: DEFAULT_COMMITS,
+						},
+					},
+				},
+			});
+
+		// ahead: 12, behind: 0 — ↑12 落在第二行状态栏，推送按钮高亮并带数字徽标
+		stubSync(12, 0);
+		renderBoard();
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		const branchLine = screen.getByTestId("board-git-branch");
+		const statsLine = screen.getByTestId("board-git-stats");
+		const aheadBehind = screen.getByTestId("board-git-aheadbehind");
+		expect(branchLine.contains(aheadBehind)).toBe(false);
+		expect(statsLine.contains(aheadBehind)).toBe(true);
+		expect(statsLine.textContent).toBe("工作区干净·↑12");
+		expect(statsLine.querySelector('[aria-hidden="true"]')?.textContent).toBe("·");
+		const push = screen.getByTestId("board-git-push");
+		const pull = screen.getByTestId("board-git-pull");
+		expect(push.getAttribute("data-accent")).toBe("true");
+		expect(screen.getByTestId("board-git-push-count").textContent).toBe("↑12");
+		expect(push.textContent).toBe("推送↑12");
+		expect(pull.hasAttribute("data-accent")).toBe(false);
+		expect(screen.queryByTestId("board-git-pull-count")).toBeNull();
+
+		// behind: 3, ahead: 0 — 更新按钮高亮并带 ↓3 徽标
+		cleanup();
+		stubSync(0, 3);
+		renderBoard();
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		expect(screen.getByTestId("board-git-stats").textContent).toBe("工作区干净·↓3");
+		expect(screen.getByTestId("board-git-pull").getAttribute("data-accent")).toBe("true");
+		expect(screen.getByTestId("board-git-pull-count").textContent).toBe("↓3");
+		expect(screen.getByTestId("board-git-pull").textContent).toBe("更新↓3");
+		expect(screen.getByTestId("board-git-push").hasAttribute("data-accent")).toBe(false);
+		expect(screen.queryByTestId("board-git-push-count")).toBeNull();
+
+		// ahead: 0, behind: 0 — 两侧都无高亮与数字徽标，零值不渲染
+		cleanup();
+		stubSync(0, 0);
+		renderBoard();
+		await waitFor(() => expect(screen.getByTestId("board-git-branch").textContent).toContain("main"));
+		expect(screen.queryByTestId("board-git-aheadbehind")).toBeNull();
+		expect(screen.getByTestId("board-git-push").hasAttribute("data-accent")).toBe(false);
+		expect(screen.getByTestId("board-git-pull").hasAttribute("data-accent")).toBe(false);
+		expect(screen.queryByTestId("board-git-push-count")).toBeNull();
+		expect(screen.queryByTestId("board-git-pull-count")).toBeNull();
+	});
+
 	it("limits artifacts to 5 preview rows with a more drawer and opens diffs / session files", async () => {
 		const files = Array.from({ length: 7 }, (_, index) => ({
 			path: `src/file-${index}.ts`,

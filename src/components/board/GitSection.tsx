@@ -288,13 +288,6 @@ export const GitSection = memo(function GitSection({
 								<span className={css.gitWorkspaceTag} data-testid="board-git-workspace-tag">
 									{git.detached ? t("detachedHead") : t("mainWorkspace")}
 								</span>
-								{hasAheadBehind && (
-									<span className={css.gitAheadBehind} data-testid="board-git-aheadbehind">
-										{git.ahead > 0 ? `↑${git.ahead}` : null}
-										{git.ahead > 0 && git.behind > 0 ? " " : null}
-										{git.behind > 0 ? `↓${git.behind}` : null}
-									</span>
-								)}
 							</div>
 							<div className={css.gitStats} data-testid="board-git-stats">
 								{git.statusError ? null : git.changesCount > 0 ? (
@@ -311,6 +304,16 @@ export const GitSection = memo(function GitSection({
 								) : (
 									<span className={css.gitStatsClean}>{t("workspaceClean")}</span>
 								)}
+								{hasAheadBehind && (
+									<>
+										{!git.statusError && <span className={css.gitStatsDot} aria-hidden="true">·</span>}
+										<span className={css.gitAheadBehind} data-testid="board-git-aheadbehind">
+											{git.ahead > 0 ? `↑${git.ahead}` : null}
+											{git.ahead > 0 && git.behind > 0 ? " " : null}
+											{git.behind > 0 ? `↓${git.behind}` : null}
+										</span>
+									</>
+								)}
 							</div>
 						</div>
 					</div>
@@ -321,6 +324,7 @@ export const GitSection = memo(function GitSection({
 							className={css.gitActionBtn}
 							data-testid="board-git-pull"
 							data-busy={busy === "pull" ? "true" : undefined}
+							data-accent={!pullDisabled && busy !== "pull" && git.behind > 0 ? "true" : undefined}
 							disabled={pullDisabled}
 							title={pullTitle}
 							onClick={() => void runAction("pull")}
@@ -331,12 +335,16 @@ export const GitSection = memo(function GitSection({
 								<IconArrowDown14 size={13} aria-hidden="true" />
 							)}
 							<span className={css.gitActionLabel}>{busy === "pull" ? t("pullBusy") : t("pullAction")}</span>
+							{!pullDisabled && busy !== "pull" && git.behind > 0 && (
+								<span className={css.gitActionCount} data-testid="board-git-pull-count">↓{git.behind}</span>
+							)}
 						</button>
 						<button
 							type="button"
 							className={css.gitActionBtn}
 							data-testid="board-git-push"
 							data-busy={busy === "push" ? "true" : undefined}
+							data-accent={!pushDisabled && busy !== "push" && git.ahead > 0 ? "true" : undefined}
 							disabled={pushDisabled}
 							title={pushTitle}
 							onClick={() => void runAction("push")}
@@ -347,6 +355,9 @@ export const GitSection = memo(function GitSection({
 								<IconArrowUp14 size={13} aria-hidden="true" />
 							)}
 							<span className={css.gitActionLabel}>{pushLabel}</span>
+							{!pushDisabled && busy !== "push" && git.ahead > 0 && (
+								<span className={css.gitActionCount} data-testid="board-git-push-count">↑{git.ahead}</span>
+							)}
 						</button>
 						<button
 							type="button"
