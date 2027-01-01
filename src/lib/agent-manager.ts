@@ -659,14 +659,22 @@ function safeThinkingLevels(session: AgentSession): string[] {
 	catch { return []; }
 }
 
+/** 模型显示名：只传非空 name，前端芯片据此显示，避免退化成裸 model id */
+function modelDisplayName(model: { name?: unknown } | null | undefined): string | undefined {
+	const name = typeof model?.name === "string" ? model.name.trim() : "";
+	return name || undefined;
+}
+
 /** 模型/档位变化统一广播：同时带上新模型支持的档位，前端菜单据此刷新 */
 function publishModelState(m: Managed, session: AgentSession): void {
 	const model: any = session.model;
 	m.routedModelKey = routedModelKey(routedModelOf(session));
+	const name = modelDisplayName(model);
 	publish(m, {
 		type: "model",
 		provider: model ? String(model.provider ?? "") : undefined,
 		model: model ? String(model.id ?? "") : undefined,
+		...(name ? { name } : {}),
 		thinkingLevel: String(session.thinkingLevel ?? ""),
 		thinkingLevels: safeThinkingLevels(session),
 		routedModel: routedModelOf(session),
@@ -798,10 +806,12 @@ function routedModelEvent(m: Managed, session: AgentSession): WebEvent | null {
 	const key = routedModelKey(routed);
 	if (key === (m.routedModelKey ?? "")) return null;
 	m.routedModelKey = key;
+	const name = modelDisplayName(session.model);
 	return {
 		type: "model",
 		provider: session.model ? String(session.model.provider ?? "") : undefined,
 		model: session.model ? String(session.model.id ?? "") : undefined,
+		...(name ? { name } : {}),
 		thinkingLevel: String(session.thinkingLevel ?? ""),
 		thinkingLevels: safeThinkingLevels(session),
 		routedModel: routed,
@@ -3414,7 +3424,8 @@ async function selectModel(m: Managed, cmd: AgentCommand): Promise<CommandResult
 			const effective = clampThinkingLevelTo(model.thinkingLevels, requested ?? "off");
 			m.sm.appendModelChange(model.provider, model.id);
 			m.sm.appendThinkingLevelChange(effective);
-			publish(m, { type: "model", provider: model.provider, model: model.id, thinkingLevel: effective, thinkingLevels: model.thinkingLevels, ts: Date.now() });
+			const displayName = modelDisplayName(model);
+			publish(m, { type: "model", provider: model.provider, model: model.id, ...(displayName ? { name: displayName } : {}), thinkingLevel: effective, thinkingLevels: model.thinkingLevels, ts: Date.now() });
 			publishContextBreakdown(m);
 			const from = previous && (models.find((item) => item.provider === previous.provider && item.id === previous.modelId)
 				?? { provider: previous.provider, id: previous.modelId });
@@ -3467,7 +3478,8 @@ async function selectThinkingLevel(m: Managed, requested: string): Promise<Comma
 		if (!m.session && !m.creating) {
 			const effective = model ? clampThinkingLevelTo(model.thinkingLevels, requested) : "off";
 			m.sm.appendThinkingLevelChange(effective);
-			publish(m, { type: "model", provider: context.model?.provider, model: context.model?.modelId, thinkingLevel: effective, thinkingLevels: model?.thinkingLevels ?? ["off"], ts: Date.now() });
+			const displayName = modelDisplayName(model);
+			publish(m, { type: "model", provider: context.model?.provider, model: context.model?.modelId, ...(displayName ? { name: displayName } : {}), thinkingLevel: effective, thinkingLevels: model?.thinkingLevels ?? ["off"], ts: Date.now() });
 			return { ok: true, data: { requested, thinkingLevel: effective, clamped: requested !== effective } };
 		}
 	}
@@ -3670,6 +3682,12 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				if (!text && userMessageImages(m.session, entryId, m.sm).length === 0) return { ok: false, error: "empty prompt" };
 				const busy = await claimSubmission(m);
 				if (busy) return { ok: false, error: busy };
+				// navigateTree 成功后磁盘树已截断：后续 submitPrompt 失败/抛错必须发 resync，
+				// 否则前端还显示旧分支，与磁盘上的会话不一致。
+				let treeNavigated = false;
+				const publishResync = () => {
+					if (treeNavigated && !m.disposed) publish(m, { type: "resync", ts: Date.now() });
+				};
 				try {
 					await m.modelSelection?.catch(() => undefined);
 					const session = await ensureSession(m);
@@ -3683,9 +3701,16 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					if (m.disposed) throw new Error("session is disposed");
 					const moved = await session.navigateTree(entryId);
 					if (moved?.cancelled) return { ok: false, error: "edit cancelled" };
+					treeNavigated = true;
 					// 与普通 prompt 一样在受理时就返回：等整轮跑完的话，这期间 promptSubmitting 一直为真，
 					// 插话 / 排队 / 新消息全被拒，HTTP 请求也一直挂着
-					return await submitPrompt(m, session, text, images.length ? { images } : {});
+					const result = await submitPrompt(m, session, text, images.length ? { images } : {});
+					if (!result.ok) publishResync();
+					treeNavigated = false;
+					return result;
+				} catch (error) {
+					publishResync();
+					throw error;
 				} finally {
 					m.promptSubmitting = false;
 					if (!m.disposed) publish(m, { type: "status", isStreaming: isManagedBusy(m), state: isManagedBusy(m) ? "running" : "idle", ts: Date.now() });

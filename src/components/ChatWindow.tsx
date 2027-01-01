@@ -52,6 +52,7 @@ import { useChatWidth } from "@/components/chat/useChatWidth";
 import { useI18n } from "@/i18n";
 import { fmtDuration, fmtPercent, fmtThroughput, fmtTokens } from "@/lib/format";
 import { fileIconSrc } from "@/lib/file-icons";
+import { getUiPrefs } from "@/lib/ui-prefs";
 import type { ToolCardState } from "@/hooks/usePiWeb";
 import type { ContextResource, TrajTokens, WebMessage, WebModelReference, WebStats } from "@/lib/types";
 import {
@@ -940,9 +941,9 @@ const ToolStep = memo(function ToolStep({
 	);
 });
 
-// Pi 返回的 thinking 内容按需展开，流式增量不会挤开相邻操作。
+// Pi 返回的 thinking 内容默认按需展开（设置里的「思考过程默认展开」可改为默认展开），流式增量不会挤开相邻操作。
 const ThinkStep = memo(function ThinkStep({ text, live, startedAt, durationMs }: { text: string; live?: boolean; startedAt?: number; durationMs?: number }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(() => getUiPrefs().thinkingDefaultExpanded);
 	const { t } = useI18n();
 	const elapsed = useElapsed(startedAt, Boolean(live));
 	return (
@@ -2410,9 +2411,10 @@ export function ChatWindow({
 						lastScrollTop.current = node.scrollTop;
 						if (movedUp) stickToBottom.current = false;
 						else stickToBottom.current = atBottom;
-						const nextAway = !atBottom;
+						// 只要脱离跟随（哪怕离底不到 96px）就算离开底部，回底按钮才不会被静默藏掉
+						const nextAway = !atBottom || !stickToBottom.current;
 						setAwayFromBottom((prev) => (prev === nextAway ? prev : nextAway));
-						if (atBottom) setUnseen((n) => (n === 0 ? 0 : 0));
+						if (atBottom) setUnseen(0);
 						// 滚到顶部附近时自动加载上一页更早的消息（无限滚动，不再有按钮）。
 						if (node.scrollTop < 80 && hasEarlier && !loadingEarlier) {
 							earlierAnchor.current = { height: node.scrollHeight, top: node.scrollTop };

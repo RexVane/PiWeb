@@ -180,6 +180,8 @@ export type WebEvent =
 			type: "model";
 			provider?: string;
 			model?: string;
+			/** 模型显示名；前端模型芯片优先用它，缺省时沿用同模型旧名或退回裸 id */
+			name?: string;
 			thinkingLevel?: string;
 			/** 当前模型支持的档位；切模型后随之更新，否则前端菜单停留在旧模型的档位 */
 			thinkingLevels?: string[];

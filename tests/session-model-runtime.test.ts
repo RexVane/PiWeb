@@ -506,3 +506,89 @@ describe("deferred model timeline", () => {
 		}
 	});
 });
+
+describe("model event display name and editAndResend resync", () => {
+	it("includes the model display name in warm and cold setModel events", async () => {
+		const extension = `export default pi => pi.registerProvider('audit-provider', ${JSON.stringify(provider("model-name"))});`;
+		const warm = await create("model-name-warm", extension);
+		const warmEvents: WebEvent[] = [];
+		manager.observeManagedEvents(warm.m, (event) => warmEvents.push(event));
+		expect(await manager.execute(warm.m, { cmd: "setModel", provider: "audit-provider", modelId: "probe" })).toMatchObject({ ok: true });
+		expect(warmEvents.filter((event) => event.type === "model").at(-1)).toMatchObject({ provider: "audit-provider", model: "probe", name: "Probe" });
+
+		// 冷会话走 selectModel 的冷启动分支：不启动 agent 也要带上模型显示名
+		const cwd = path.join(root, "model-name-cold");
+		await fs.mkdir(path.join(cwd, ".pi", "extensions"), { recursive: true });
+		await fs.writeFile(path.join(cwd, ".pi", "extensions", "provider.js"), extension);
+		const { sessionPath } = await manager.createNewSession(cwd);
+		const cold = manager.getManaged(sessionPath);
+		managed.push(cold);
+		const coldEvents: WebEvent[] = [];
+		manager.observeManagedEvents(cold, (event) => coldEvents.push(event));
+		expect(await manager.execute(cold, { cmd: "setModel", provider: "audit-provider", modelId: "probe" })).toMatchObject({ ok: true });
+		expect(cold.session).toBeNull();
+		expect(coldEvents.find((event) => event.type === "model")).toMatchObject({ provider: "audit-provider", model: "probe", name: "Probe" });
+	});
+
+	function editFixture(prompt: (text: string, options: any) => Promise<void>) {
+		// 假会话也要带工具 API：applySessionTools 会读 getAllTools / getActiveToolNames 并写回激活集
+		const tools = ["read", "bash", "edit"].map((name) => ({ name, execute: vi.fn(async () => ({ content: [] })) }));
+		const session = {
+			agent: { state: { tools } },
+			prompt: vi.fn(prompt),
+			navigateTree: vi.fn(async () => ({ cancelled: false })),
+			isStreaming: false,
+			isIdle: true,
+			getAllTools: () => tools,
+			getActiveToolNames: () => tools.map((tool) => tool.name),
+			setActiveToolsByName: vi.fn(),
+			extensionRunner: { getCommand: () => undefined },
+		};
+		const m = {
+			session, creating: null, disposed: false, promptSubmitting: false, runActive: false,
+			resourceReloading: false, resourceReloadPending: false, cwd: "/edit-resend", sessionPath: "/edit-resend/session.jsonl",
+			seq: 0, buffer: [], subscribers: new Set(), lastActive: 0,
+			requestedTools: new Set<string>(),
+			ledger: { entries: [], statsVersion: 0, onEvent: () => {}, drainDirty: () => [] },
+			messageIds: new WeakMap(),
+			growth: { version: 1, prepare: vi.fn(async () => {}), onEvent: () => {} },
+		} as unknown as import("../src/lib/agent-manager").Managed;
+		const events = () => m.buffer.map((frame) => JSON.parse(frame.json) as WebEvent);
+		return { m, session, events };
+	}
+
+	it("publishes resync when editAndResend rejects the follow-up prompt after navigating the tree", async () => {
+		const { m, session, events } = editFixture(async (_text, options) => {
+			options.preflightResult(false);
+			throw new Error("provider down");
+		});
+		const result = await manager.execute(m, { cmd: "editAndResend", entryId: "entry-1", text: "改过的内容" });
+		expect(result).toEqual({ ok: false, error: "provider down" });
+		expect(session.navigateTree).toHaveBeenCalledWith("entry-1");
+		expect(events().filter((event) => event.type === "resync")).toHaveLength(1);
+		expect(m.promptSubmitting).toBe(false);
+	});
+
+	it("publishes resync when editAndResend throws after navigating the tree", async () => {
+		const { m, events } = editFixture(() => {
+			throw new Error("boom");
+		});
+		const result = await manager.execute(m, { cmd: "editAndResend", entryId: "entry-2", text: "再改一次" });
+		expect(result).toEqual({ ok: false, error: "boom" });
+		expect(events().filter((event) => event.type === "resync")).toHaveLength(1);
+	});
+
+	it("does not publish resync when editAndResend succeeds or navigation is cancelled", async () => {
+		const ok = editFixture(async (_text, options) => {
+			options.preflightResult(true);
+		});
+		expect(await manager.execute(ok.m, { cmd: "editAndResend", entryId: "entry-3", text: "正常重发" })).toEqual({ ok: true, data: { accepted: true } });
+		expect(ok.events().some((event) => event.type === "resync")).toBe(false);
+
+		const cancelled = editFixture(async () => {});
+		cancelled.session.navigateTree.mockResolvedValueOnce({ cancelled: true } as never);
+		expect(await manager.execute(cancelled.m, { cmd: "editAndResend", entryId: "entry-4", text: "取消" })).toEqual({ ok: false, error: "edit cancelled" });
+		expect(cancelled.session.prompt).not.toHaveBeenCalled();
+		expect(cancelled.events().some((event) => event.type === "resync")).toBe(false);
+	});
+});

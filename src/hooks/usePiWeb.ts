@@ -200,6 +200,8 @@ const foldEvent = (state: PiWebState, evt: WebEvent): PiWebState => {
 			// 只靠 retry_end 不够——SDK 换了事件名、某条路径没发结束事件、旧服务端压根不发，
 			// 界面就会挂着「重试 1/5」而模型其实早在正常输出了（用户已反馈两次）。
 			s.retryNotice = null;
+			// 新一轮已经开始出 token：上一轮残留的错误横幅随之收掉，不再挂满自动消失时长
+			s.error = null;
 			clearCompletedCompaction(s);
 			// 新服务端按稳定流 ID 定位；旧协议仍按最近 pending 消息兼容。
 			const msgs = [...s.messages];
@@ -368,9 +370,11 @@ const foldEvent = (state: PiWebState, evt: WebEvent): PiWebState => {
 				const snap = { ...s.snapshot };
 				if (evt.model) {
 					const sameModel = snap.model?.id === evt.model && (!evt.provider || snap.model?.provider === evt.provider);
-					snap.model = sameModel && snap.model
-						? snap.model
-						: { ...(snap.model ?? { provider: "", id: "", name: "" }), id: evt.model, name: evt.model };
+					// 显示名优先用事件带的 name，其次沿用同模型的旧名，最后才退回裸 id
+					const name = evt.name?.trim() || (sameModel ? snap.model?.name?.trim() : "") || evt.model;
+					if (!sameModel || !snap.model || snap.model.name !== name) {
+						snap.model = { ...(snap.model ?? { provider: "", id: "", name: "" }), id: evt.model, name };
+					}
 				}
 				if (evt.provider && snap.model) snap.model = { ...snap.model, provider: evt.provider };
 				if (evt.thinkingLevel) snap.thinkingLevel = evt.thinkingLevel;
@@ -478,6 +482,9 @@ const foldEvent = (state: PiWebState, evt: WebEvent): PiWebState => {
 			if (!evt.isStreaming) {
 				s.retryNotice = null;
 				s.workingMessage = null;
+			} else {
+				// 新一轮开始：旧一轮残留的错误横幅随即收掉
+				s.error = null;
 			}
 			return s;
 		case "growth": {
