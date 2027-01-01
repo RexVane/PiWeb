@@ -23,6 +23,53 @@ describe("parseMcpImportInput", () => {
 		expect(parseMcpImportInput('{"command":"npx","args":["-y","@org/abc@1.2.3"]}')[0].name).toBe("abc");
 	});
 
+	it.each(["servers", "mcpServers"])("imports %s settings in order without expanding !commands", (key) => {
+		const input = JSON.stringify({ [key]: {
+			local: { type: "stdio", command: "node", cwd: "./tools", timeout: 0.5, protocol: "auto", exposure: "codemode-deferred", env: { KEY: "!echo pending" } },
+			remote: { type: "http", url: "https://example.org", timeout: 10, protocol: "2026-07-28", exposure: "hidden", headers: { Authorization: "!example-cli token" } },
+		}, inputs: [] });
+		expect(parseMcpImportInput(input)).toStrictEqual([
+			{ name: "local", transport: "stdio", command: "node", cwd: "./tools", timeout: 0.5, protocol: "auto", exposure: "codemode", env: { KEY: "!echo pending" } },
+			{ name: "remote", transport: "http", url: "https://example.org", timeout: 10, protocol: "2026-07-28", exposure: "hidden", headers: { Authorization: "!example-cli token" } },
+		]);
+	});
+
+	it("imports optional single-server fields only when specified", () => {
+		const server = { name: "local", command: "uvx", description: "Tools", cwd: "work", timeout: 2, exposure: "direct", protocol: "auto" };
+		expect(parseMcpImportInput(JSON.stringify(server))).toStrictEqual([{ ...server, transport: "stdio" }]);
+		expect(parseMcpImportInput('{"servers":{"demo":{"command":"node"}}}')).toStrictEqual([{ name: "demo", command: "node", transport: "stdio" }]);
+	});
+
+	it("handles Pi stdio options, quoted paths and the child command boundary", () => {
+		const input = `pi mcp add -l -t stdio --exposure codemode-deferred tools -d "Local tools" --timeout=2.5 --protocol 2026-07-28 --cwd "C:\\my tools" -e 'KEY=!echo pending' -- node app.js --local --timeout 12`;
+		expect(parseMcpImportInput(input)).toStrictEqual([{
+			name: "tools", transport: "stdio", scope: "project", description: "Local tools", cwd: "C:\\my tools", timeout: 2.5,
+			exposure: "codemode", protocol: "2026-07-28", env: { KEY: "!echo pending" }, command: "node", args: ["app.js", "--local", "--timeout", "12"],
+		}]);
+	});
+
+	it("combines Pi HTTP options with headers and a bearer variable on either side of the URL", () => {
+		const input = `pi mcp add --description='Demo API' web --local --url https://example.org -H 'X-Demo: hello' --bearer-token-env-var KEY --protocol=auto --exposure deferred --timeout 4`;
+		expect(parseMcpImportInput(input)).toStrictEqual([{
+			name: "web", scope: "project", transport: "http", url: "https://example.org", timeout: 4, protocol: "auto", exposure: "deferred",
+			description: "Demo API", headers: { "X-Demo": "hello", Authorization: "Bearer ${KEY}" },
+		}]);
+	});
+
+	it.each(["-l", "--local", "-s project", "--scope=project", "-s local", "--scope local"])("maps %s to project scope", (flag) => {
+		expect(parseMcpImportInput(`pi mcp add ${flag} demo -- node`)[0].scope).toBe("project");
+	});
+
+	it.each(["", "-s user", "--scope global"])("keeps user scope implicit for %s", (flag) => {
+		expect(parseMcpImportInput(`pi mcp add ${flag} demo https://example.org`)).toStrictEqual([
+			{ name: "demo", transport: "http", url: "https://example.org" },
+		]);
+	});
+
+	it.each(["codemode", "deferred", "direct", "hidden"])("accepts Pi exposure %s", (exposure) => {
+		expect(parseMcpImportInput(`pi mcp add demo --exposure=${exposure} -- node`)[0].exposure).toBe(exposure);
+	});
+
 	it("handles quoted or empty arguments, multiple env flags and a literal argument separator", () => {
 		const input = `claude mcp add -s user -e 'FIRST=a=b c' demo --env=SECOND= -- node "dir/my app.js" '' --env child -- --flag`;
 		expect(parseMcpImportInput(input)).toEqual([{
@@ -67,6 +114,14 @@ describe("parseMcpImportInput", () => {
 
 	it.each([
 		" ", "not a command", "[]", "{bad", "{}", '{"mcpServers":{}}', '{"mcpServers":{"bad":null}}',
+		'{"servers":{}}', '{"servers":[]}', '{"servers":null}', '{"servers":"demo"}', '{"servers":{"bad":1}}',
+		'{"command":"node","exposure":null}', '{"servers":{"demo":{"url":"https://example.org","exposure":"unknown"}}}',
+		'{"command":"node","timeout":1e400}', '{"command":"node","timeout":0}', '{"command":"node","protocol":"old"}',
+		'{"command":"node","cwd":42}', '{"url":"https://example.org","cwd":"bin"}',
+		"pi mcp add -s other demo -- node", "pi mcp add --local -- node", "pi mcp add demo --cwd bin https://example.org",
+		"pi mcp add demo --exposure unknown -- node", "pi mcp add demo --protocol 2025-06-18 -- node", "pi mcp add demo --description",
+		"pi mcp add demo --timeout 0 -- node", "pi mcp add demo --timeout -1 -- node", "pi mcp add demo --timeout=Infinity -- node",
+		"pi mcp add demo --timeout NaN -- node", "pi mcp add demo --timeout=2s -- node", "pi mcp add demo --cwd -- node",
 		'{"command":"node","url":"https://example.org"}', '{"command":" "}', '{"command":"node","args":[5]}',
 		'{"command":"x","env":{"K":false}}', '{"url":"file:///tmp/a"}', "https://", "npx -y", 'node "unterminated',
 		"codex mcp add", "claude mcp add name --", "codex mcp add one --env malformed -- node index.js",

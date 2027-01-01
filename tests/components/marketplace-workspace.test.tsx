@@ -80,7 +80,18 @@ interface WorkspaceDb {
 	builtinMcpEnabled: boolean;
 	skills: ReturnType<typeof makeSkill>[];
 	packages: ReturnType<typeof makePackage>[];
-	extensions: Array<{ name: string; path: string }>;
+	extensions: Array<{
+		name: string;
+		path: string;
+		disabled?: boolean;
+		scope?: "user" | "project" | "temporary";
+		origin?: "builtin" | "top-level" | "package";
+		sourceInfo?: {
+			source: string;
+			scope: "user" | "project" | "temporary";
+			origin: "package" | "top-level";
+		};
+	}>;
 	templates: ReturnType<typeof makeTemplate>[];
 	parseCandidates: McpParsedCandidate[];
 	failEndpoint?: "mcp" | "skills" | "plugins" | "prompt-templates";
@@ -141,9 +152,34 @@ function setupFetch(db: WorkspaceDb) {
 					];
 					return ok({});
 				}
+				if (body.action === "toggle") {
+					const index = db.mcpServers.findIndex(
+						(item) => item.name === body.name && item.scope === body.scope,
+					);
+					if (index >= 0) {
+						const current = db.mcpServers[index];
+						const nextEnabled = body.enabled === true;
+						db.mcpServers[index] = body.projectOverride === true
+							? { ...current, projectOverrideEnabled: nextEnabled, effectiveEnabled: nextEnabled }
+							: { ...current, enabled: nextEnabled, effectiveEnabled: nextEnabled };
+					}
+					return ok({});
+				}
 				return ok({});
 			}
-			if (path === "/api/plugins") return ok({});
+			if (path === "/api/plugins") {
+				if (body.action === "toggle" && body.kind === "package") {
+					const pkg = db.packages.find(
+						(item) => item.source === body.source && item.scope === body.scope,
+					);
+					if (pkg) pkg.disabled = body.disabled === true;
+				}
+				if (body.action === "toggle" && body.kind === "extension") {
+					const extension = db.extensions.find((item) => item.path === body.path);
+					if (extension) extension.disabled = body.disabled === true;
+				}
+				return ok({});
+			}
 			if (path === "/api/skills") {
 				if (body.action === "create") {
 					const name = String(body.name);
@@ -151,6 +187,12 @@ function setupFetch(db: WorkspaceDb) {
 					db.skills = [...db.skills, makeSkill(name, scope, String(body.description ?? ""))];
 					return ok({ filePath: makeSkill(name, scope).filePath, name, scope });
 				}
+				if (body.action === "toggle") {
+					const skill = db.skills.find((item) => item.filePath === body.filePath);
+					if (skill) skill.disabled = body.disabled === true;
+					return ok({});
+				}
+				if (body.action === "read") return ok({ content: "# Skill body" });
 				return ok({});
 			}
 			if (path === "/api/prompt-templates") {
@@ -163,6 +205,12 @@ function setupFetch(db: WorkspaceDb) {
 					db.templates = [...db.templates, makeTemplate(name, scope)];
 					return ok({ filePath: makeTemplate(name, scope).filePath });
 				}
+				if (body.action === "toggle") {
+					const template = db.templates.find((item) => item.filePath === body.filePath);
+					if (template) template.disabled = body.disabled === true;
+					return ok({});
+				}
+				if (body.action === "read") return ok({ content: "# Template body" });
 				return ok({});
 			}
 			return ok({});
@@ -473,7 +521,7 @@ describe("MarketplaceWorkspaceView", () => {
 		await screen.findByText("deploy");
 	});
 
-	it("renders installed overview stats, tolerates partial failures, refreshes and navigates", async () => {
+	it("renders the unified installed manager, tolerates partial failures, refreshes and navigates", async () => {
 		const db = defaultDb({
 			mcpServers: [
 				makeServer({ name: "filesystem", command: "npx" }),
@@ -489,38 +537,36 @@ describe("MarketplaceWorkspaceView", () => {
 		render(<MarketplaceWorkspaceView {...baseProps} initialTab="installed" />);
 		await screen.findByTestId("installed-overview");
 
-		const mcpStat = screen.getByTestId("installed-stat-mcp");
-		await waitFor(() => expect(within(mcpStat).getByText("2")).toBeTruthy());
-		expect(within(mcpStat).getByText("1 个已启用")).toBeTruthy();
-
-		const skillsStat = screen.getByTestId("installed-stat-skills");
-		expect(within(skillsStat).getByText("—")).toBeTruthy();
-		expect(within(skillsStat).getByText("读取失败")).toBeTruthy();
-
-		const pluginsStat = screen.getByTestId("installed-stat-plugins");
-		expect(within(pluginsStat).getByText("2")).toBeTruthy();
-		expect(within(pluginsStat).getByText("2 个扩展组件")).toBeTruthy();
-
-		const promptsStat = screen.getByTestId("installed-stat-prompts");
-		expect(within(promptsStat).getByText("1")).toBeTruthy();
-		expect(within(promptsStat).getByText("1 个全局 · 0 个项目")).toBeTruthy();
+		// 分类筛选胶囊展示各分类计数（技能读取失败显示占位符）
+		await waitFor(() => expect(within(screen.getByTestId("installed-filter-mcp")).getByText("2")).toBeTruthy());
+		expect(within(screen.getByTestId("installed-filter-skills")).getByText("—")).toBeTruthy();
+		expect(within(screen.getByTestId("installed-filter-plugins")).getByText("4")).toBeTruthy();
+		expect(within(screen.getByTestId("installed-filter-prompts")).getByText("1")).toBeTruthy();
+		expect(within(screen.getByTestId("installed-filter-all")).getByText("7")).toBeTruthy();
+		expect(screen.getByTestId("installed-summary").textContent).toBe("共 7 项 · 5 项已启用");
+		expect(screen.getByTestId("installed-section-skills").getAttribute("data-state")).toBe("failed");
+		expect(within(screen.getByTestId("installed-section-skills")).getByText("读取失败")).toBeTruthy();
 
 		expect(screen.getByText("部分数据读取失败，可点击刷新重试。")).toBeTruthy();
 
-		// 列表展示启停状态
+		// 列表展示启停状态，扩展包与独立扩展全部呈现
 		expect(within(screen.getByTestId("installed-mcp-user-filesystem")).getByText("已启用")).toBeTruthy();
 		expect(within(screen.getByTestId("installed-mcp-project-github")).getByText("已停用")).toBeTruthy();
 		expect(within(screen.getByTestId("installed-package-user-npm:pi-demo")).getByText("已启用")).toBeTruthy();
 		expect(within(screen.getByTestId("installed-package-project-npm:pi-off")).getByText("已停用")).toBeTruthy();
+		expect(screen.getByTestId("installed-extension-user-one")).toBeTruthy();
+		expect(screen.getByTestId("installed-extension-user-two")).toBeTruthy();
 
-		// 顶部搜索直接过滤两个列表
+		// 顶部搜索直接过滤各分类列表
 		const search = screen.getByRole("searchbox", { name: "搜索市场" });
 		fireEvent.change(search, { target: { value: "pi-off" } });
 		await waitFor(() => expect(screen.getByTestId("installed-package-project-npm:pi-off")).toBeTruthy());
 		expect(screen.queryByTestId("installed-package-user-npm:pi-demo")).toBeNull();
 		expect(screen.queryByTestId("installed-mcp-user-filesystem")).toBeNull();
-		expect(screen.getByText("没有匹配的条目")).toBeTruthy();
+		expect(within(screen.getByTestId("installed-section-mcp")).getByText("没有匹配的条目")).toBeTruthy();
+		expect(within(screen.getByTestId("installed-section-prompts")).getByText("没有匹配的条目")).toBeTruthy();
 		fireEvent.change(search, { target: { value: "" } });
+		await waitFor(() => expect(screen.getByTestId("installed-mcp-user-filesystem")).toBeTruthy());
 
 		// 修复失败的接口后点击刷新
 		db.failEndpoint = undefined;
@@ -529,14 +575,57 @@ describe("MarketplaceWorkspaceView", () => {
 		await waitFor(() =>
 			expect(gets.filter((url) => url.startsWith("/api/skills")).length).toBe(skillsGetsBefore + 1),
 		);
-		await waitFor(() => expect(within(skillsStat).getByText("3")).toBeTruthy());
+		await screen.findByTestId("installed-skill-user-a");
+		await waitFor(() => expect(within(screen.getByTestId("installed-filter-skills")).getByText("3")).toBeTruthy());
 		expect(screen.queryByText("部分数据读取失败，可点击刷新重试。")).toBeNull();
+		expect(screen.getByTestId("installed-summary").textContent).toBe("共 10 项 · 8 项已启用");
 
-		// 点击统计卡一键跳到对应页签
-		fireEvent.click(mcpStat);
+		// 点击分组的「管理全部」跳到对应页签
+		fireEvent.click(within(screen.getByTestId("installed-section-mcp")).getByRole("button", { name: /管理全部/ }));
 		expect(screen.getByRole("tab", { name: "MCP 服务器" }).getAttribute("aria-selected")).toBe("true");
 		await screen.findByTestId("mcp-servers-panel");
 		await screen.findByText("filesystem");
+	});
+
+	it("forwards skill and prompt template open callbacks to the installed overview", async () => {
+		const db = defaultDb({
+			skills: [makeSkill("git-workflow")],
+			templates: [makeTemplate("review")],
+		});
+		setupFetch(db);
+		const onOpenSkillFile = vi.fn();
+		const onOpenTemplateFile = vi.fn();
+		render(
+			<MarketplaceWorkspaceView
+				{...baseProps}
+				initialTab="installed"
+				onOpenSkillFile={onOpenSkillFile}
+				onOpenTemplateFile={onOpenTemplateFile}
+			/>,
+		);
+		await screen.findByTestId("installed-skill-user-git-workflow");
+
+		const viewButton = (rowTestId: string) =>
+			within(screen.getByTestId(rowTestId)).getByRole("button", { name: "查看" }) as HTMLButtonElement;
+
+		fireEvent.click(viewButton("installed-skill-user-git-workflow"));
+		await waitFor(() =>
+			expect(onOpenSkillFile).toHaveBeenCalledWith(
+				"/home/user/.agents/skills/git-workflow/SKILL.md",
+				"# Skill body",
+			),
+		);
+		await waitFor(() => expect(viewButton("installed-skill-user-git-workflow").disabled).toBe(false));
+
+		fireEvent.click(viewButton("installed-template-user-review"));
+		await waitFor(() =>
+			expect(onOpenTemplateFile).toHaveBeenCalledWith(
+				"/home/user/.pi/prompts/review.md",
+				"# Template body",
+				"/ws",
+				true,
+			),
+		);
 	});
 
 	it("shares the selected workspace and workspace options across tabs", async () => {

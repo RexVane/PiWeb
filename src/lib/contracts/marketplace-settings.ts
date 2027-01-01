@@ -9,16 +9,15 @@ export type McpTransportKind = "stdio" | "http";
 
 export type McpScope = "user" | "project";
 
+export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
+
+export type McpProtocol = "auto" | "2026-07-28";
+
 export interface McpOAuthClientConfig {
 	clientName?: string;
 	clientId?: string;
 	scope?: string;
 	clientRegistration?: "auto" | "dcr" | "cimd";
-}
-
-export interface McpGhAuthStatus {
-	available: boolean;
-	login?: string;
 }
 
 export interface McpOAuthStartResult {
@@ -42,6 +41,14 @@ export interface McpServerView {
 	effectiveEnabled: boolean;
 	/** When defined in user scope and overridden in project scope, stores project override value. */
 	projectOverrideEnabled?: boolean;
+	/** Configured tool exposure in this server's defining file (defaults to "codemode" at runtime). */
+	exposure?: McpExposure;
+	/** Effective tool exposure after applying project override (defaults to "codemode"). */
+	effectiveExposure?: McpExposure;
+	/** When defined in user scope and exposure is overridden in project scope. */
+	projectOverrideExposure?: McpExposure;
+	/** MCP protocol revision ("auto" | "2026-07-28"). */
+	protocol?: McpProtocol;
 	description?: string;
 	command?: string;
 	args?: string[];
@@ -68,7 +75,7 @@ export interface McpListPayload {
 	globalConfigPath: string;
 	projectConfigPath?: string;
 	cwd: string;
-	ghAuth?: McpGhAuthStatus;
+	projectTrusted?: boolean;
 }
 
 export interface McpUpsertInput {
@@ -76,6 +83,8 @@ export interface McpUpsertInput {
 	scope: McpScope;
 	transport: McpTransportKind;
 	enabled?: boolean;
+	exposure?: McpExposure;
+	protocol?: McpProtocol;
 	description?: string;
 	command?: string;
 	args?: string[];
@@ -88,7 +97,7 @@ export interface McpUpsertInput {
 	headers?: Record<string, string>;
 	clearHeaderKeys?: string[];
 	oauth?: McpOAuthClientConfig;
-	timeout?: number;
+	timeout?: number | null;
 }
 
 export interface McpTestResult {
@@ -102,12 +111,17 @@ export interface McpTestResult {
 export interface McpParsedCandidate {
 	name: string;
 	transport: McpTransportKind;
+	scope?: McpScope;
 	command?: string;
 	args?: string[];
+	cwd?: string;
 	env?: Record<string, string>;
 	url?: string;
 	headers?: Record<string, string>;
 	description?: string;
+	exposure?: McpExposure;
+	timeout?: number;
+	protocol?: McpProtocol;
 }
 
 export type SettingsSectionId =

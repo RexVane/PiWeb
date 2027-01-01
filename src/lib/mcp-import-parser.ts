@@ -1,6 +1,19 @@
 import { validateMcpServerConfig } from "@earendil-works/pi-mcp";
-import type { McpParsedCandidate } from "./contracts/marketplace-settings";
+import type { McpExposure, McpParsedCandidate, McpProtocol } from "./contracts/marketplace-settings";
 import { BoundaryError } from "./path-boundary";
+
+export function isMcpExposure(value: unknown): value is McpExposure {
+	return value === "codemode" || value === "deferred" || value === "direct" || value === "hidden";
+}
+
+export function normalizeMcpExposure(value: unknown): McpExposure | undefined {
+	if (value === "codemode-deferred") return "codemode";
+	return isMcpExposure(value) ? value : undefined;
+}
+
+export function isMcpProtocol(value: unknown): value is McpProtocol {
+	return value === "auto" || value === "2026-07-28";
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -24,20 +37,34 @@ function candidate(raw: unknown, suppliedName?: unknown): McpParsedCandidate {
 	if (suppliedName !== undefined && (typeof suppliedName !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(suppliedName))) {
 		throw new BoundaryError("MCP 名称应为 1–64 个字母、数字、下划线或连字符。");
 	}
+	const exposure = normalizeMcpExposure(raw.exposure);
+	if (raw.exposure !== undefined && !exposure) throw new BoundaryError("MCP exposure 必须是 codemode、deferred、direct 或 hidden。");
+	const { protocol, timeout } = raw;
+	if (protocol !== undefined && !isMcpProtocol(protocol)) throw new BoundaryError("MCP protocol 必须是 auto 或 2026-07-28。");
+	if (timeout !== undefined && (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0)) {
+		throw new BoundaryError("MCP timeout 必须是正的有限秒数。");
+	}
 	const parsed = validateMcpServerConfig(suppliedName ?? "import", raw);
 	if (parsed.kind === "invalid") throw new BoundaryError(parsed.error);
-	const description = parsed.config.description === undefined ? {} : { description: parsed.config.description };
+	const { description } = parsed.config;
+	const settings = {
+		...(description !== undefined && { description }),
+		...(exposure !== undefined && { exposure }),
+		...(timeout !== undefined && { timeout }),
+		...(protocol !== undefined && { protocol }),
+	};
 	if (parsed.kind === "http") {
 		const { url, headers } = parsed.config;
+		if (raw.cwd !== undefined) throw new BoundaryError("HTTP 服务不能指定 cwd。");
 		if (!/^https?:\/\/\S+$/i.test(url)) throw new BoundaryError("请输入有效的 HTTP(S) 地址。");
 		const endpoint = new URL(url);
 		const name = suppliedName ?? slug(endpoint.hostname + endpoint.pathname);
-		return { name, transport: "http", url, ...(headers && { headers }), ...description };
+		return { name, transport: "http", url, ...(headers && { headers }), ...settings };
 	}
-	const { command, args, env } = parsed.config;
+	const { command, args, env, cwd } = parsed.config;
 	if (!command.trim()) throw new BoundaryError("MCP 启动命令不能为空。");
 	const name = suppliedName ?? commandName(command, args ?? []);
-	return { name, transport: "stdio", command, ...(args && { args }), ...(env && { env }), ...description };
+	return { name, transport: "stdio", command, ...(args && { args }), ...(env && { env }), ...(cwd !== undefined && { cwd }), ...settings };
 }
 
 function tokenize(line: string): string[] {
@@ -68,13 +95,20 @@ function tokenize(line: string): string[] {
 function parseAdd(tokens: string[]): McpParsedCandidate {
 	const env = new Map<string, string>();
 	const headers = new Map<string, string>();
-	let name: string | undefined, url: string | undefined, type: string | undefined;
+	const server: Record<string, unknown> = {};
+	let name: string | undefined, url: string | undefined;
+	let local = false;
 	let index = 3;
 	while (index < tokens.length) {
 		const token = tokens[index];
 		if (token === "--") {
 			index++;
 			break;
+		}
+		if (token === "-l" || token === "--local") {
+			local = true;
+			index++;
+			continue;
 		}
 		if (!token.startsWith("-")) {
 			if (name === undefined) name = token;
@@ -96,19 +130,34 @@ function parseAdd(tokens: string[]): McpParsedCandidate {
 			headers.set(match[1], match[2]);
 		} else if (flag === "--bearer-token-env-var" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
 			headers.set("Authorization", `Bearer \${${value}}`);
-		} else if (flag === "--transport" || flag === "-t") type = value;
+		} else if (flag === "--scope" || flag === "-s") {
+			if (!["project", "local", "user", "global"].includes(value)) throw new BoundaryError("MCP --scope 作用域无效。");
+			local = value === "project" || value === "local";
+		} else if (flag === "--transport" || flag === "-t") server.type = value;
 		else if (flag === "--url") url = value;
-		else if (flag !== "--scope" && flag !== "-s") throw new BoundaryError("不支持此 MCP 命令选项。");
+		else if (flag === "--exposure") server.exposure = value;
+		else if (flag === "--timeout") server.timeout = Number(value);
+		else if (flag === "--protocol") server.protocol = value;
+		else if (flag === "--description" || flag === "-d") server.description = value;
+		else if (flag === "--cwd") server.cwd = value;
+		else throw new BoundaryError("不支持此 MCP 命令选项。");
 		index++;
 	}
 	if (!name) throw new BoundaryError("mcp add 缺少服务名称。");
 	if (!url && /^https?:\/\//i.test(tokens[index])) url = tokens[index++];
 	if (url) {
 		if (index !== tokens.length || env.size) throw new BoundaryError("HTTP 服务不能包含启动命令、参数或环境变量。");
-		return candidate({ type, url, ...(headers.size && { headers: Object.fromEntries(headers) }) }, name);
+		server.url = url;
+		if (headers.size) server.headers = Object.fromEntries(headers);
+	} else {
+		if (headers.size || !tokens[index]) throw new BoundaryError("mcp add 缺少 HTTP 地址或启动命令。");
+		server.command = tokens[index];
+		server.args = tokens.slice(index + 1);
+		if (env.size) server.env = Object.fromEntries(env);
 	}
-	if (headers.size || !tokens[index]) throw new BoundaryError("mcp add 缺少 HTTP 地址或启动命令。");
-	return candidate({ type, command: tokens[index], args: tokens.slice(index + 1), ...(env.size && { env: Object.fromEntries(env) }) }, name);
+	const parsed = candidate(server, name);
+	if (local) parsed.scope = "project";
+	return parsed;
 }
 
 export function parseMcpImportInput(raw: string): McpParsedCandidate[] {
@@ -119,17 +168,19 @@ export function parseMcpImportInput(raw: string): McpParsedCandidate[] {
 		try { config = JSON.parse(input); }
 		catch { throw new BoundaryError("MCP 配置不是有效的 JSON。"); }
 		if (!isObject(config)) throw new BoundaryError("MCP 配置必须是 JSON 对象。");
-		if (!Object.hasOwn(config, "mcpServers")) return [candidate(config, config.name)];
-		if (!isObject(config.mcpServers) || !Object.keys(config.mcpServers).length) {
-			throw new BoundaryError("mcpServers 必须是包含至少一个服务的对象。");
+		const key = Object.hasOwn(config, "mcpServers") ? "mcpServers" : "servers";
+		if (!Object.hasOwn(config, key)) return [candidate(config, config.name)];
+		const servers = config[key];
+		if (!isObject(servers) || !Object.keys(servers).length) {
+			throw new BoundaryError(`${key} 必须是包含至少一个服务的对象。`);
 		}
-		return Object.entries(config.mcpServers).map(([name, server]) => candidate(server, name));
+		return Object.entries(servers).map(([name, server]) => candidate(server, name));
 	}
 	if (/^https?:\/\//i.test(input)) return [candidate({ url: input })];
 	const line = input.replace(/\\\r?\n/g, " ");
 	if (/[\r\n\0]/.test(line)) throw new BoundaryError("请一次只输入一条 MCP 命令。");
 	const tokens = tokenize(line);
-	if (["claude", "codex"].includes(tokens[0]) && tokens[1] === "mcp" && tokens[2] === "add") return [parseAdd(tokens)];
+	if (["claude", "codex", "pi"].includes(tokens[0]) && tokens[1] === "mcp" && tokens[2] === "add") return [parseAdd(tokens)];
 	const [command, ...args] = tokens;
 	if (/^(npx|uvx|node)$/i.test(command) && args.some((arg) => arg && !arg.startsWith("-"))) {
 		return [candidate({ command, args })];

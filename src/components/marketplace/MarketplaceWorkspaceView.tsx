@@ -444,6 +444,8 @@ export function MarketplaceWorkspaceView({
 							query={query}
 							reloadSeq={reloadSeq}
 							onNavigate={handleNavigate}
+							onOpenSkillFile={onOpenSkillFile}
+							onOpenTemplateFile={onOpenTemplateFile}
 						/>
 					) : null}
 				</div>

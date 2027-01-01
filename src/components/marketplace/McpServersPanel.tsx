@@ -6,9 +6,12 @@ import { clientFetch } from "@/lib/client-fetch";
 import { useConfirmDialog } from "@/components/ConfirmDialog";
 import {
 	IconAlertCircle14,
+	IconChevronDown14,
 	IconCloseOutline14,
+	IconGlobeOutline14,
 	IconPlusOutline16,
 	IconRefreshOutline14,
+	IconTerminalOutline16,
 	IconTrashOutline16,
 	IconWarningOutline16,
 } from "@/components/icons";
@@ -16,20 +19,18 @@ import { ScopeWorkspaceFilterBar } from "@/components/settings/SharedControls";
 import { useDialog } from "@/hooks/useDialog";
 import { useMarketplaceT, type MarketplaceDict } from "@/i18n-marketplace";
 import type {
-	McpGhAuthStatus,
+	McpExposure,
 	McpListPayload,
 	McpOAuthStartResult,
 	McpOAuthStatusResult,
+	McpProtocol,
 	McpScope,
 	McpServerView,
 	McpTestResult,
+	McpTransportKind,
 	McpUpsertInput,
 } from "@/lib/contracts/marketplace-settings";
-import { GITHUB_MCP, isGitHubMcp } from "@/lib/mcp-catalog";
-import { McpBrandIcon } from "./McpBrandIcon";
 import styles from "./Marketplace.module.css";
-
-const GH_TOKEN_HEADER_CMD = "!echo Bearer $(gh auth token)";
 const OAUTH_POLL_INTERVAL_MS = 1_500;
 
 export interface McpServersPanelProps {
@@ -206,6 +207,193 @@ function KeyValueEditor({
 	);
 }
 
+function McpTransportIcon({ transport }: { transport: McpTransportKind }) {
+	return (
+		<span className={`${styles.iconTile} ${transport === "http" ? styles.toneTeal : styles.toneBlue}`} aria-hidden="true">
+			{transport === "http" ? <IconGlobeOutline14 size={17} /> : <IconTerminalOutline16 size={17} />}
+		</span>
+	);
+}
+
+const EXPOSURE_OPTIONS: {
+	value: McpExposure;
+	titleKey: "mMcpExposureCodemode" | "mMcpExposureDeferred" | "mMcpExposureDirect" | "mMcpExposureHidden";
+}[] = [
+	{ value: "codemode", titleKey: "mMcpExposureCodemode" },
+	{ value: "deferred", titleKey: "mMcpExposureDeferred" },
+	{ value: "direct", titleKey: "mMcpExposureDirect" },
+	{ value: "hidden", titleKey: "mMcpExposureHidden" },
+];
+
+function exposureTitle(exposure: McpExposure, t: MarketplaceDict): string {
+	return t[EXPOSURE_OPTIONS.find((option) => option.value === exposure)?.titleKey ?? "mMcpExposureCodemode"];
+}
+
+function exposureDescription(exposure: McpExposure, t: MarketplaceDict): string {
+	const key = `${EXPOSURE_OPTIONS.find((option) => option.value === exposure)?.titleKey ?? "mMcpExposureCodemode"}Desc` as keyof MarketplaceDict;
+	return t[key];
+}
+
+function positiveTimeout(value: string): number | null {
+	if (!value.trim()) return null;
+	const parsed = Number(value);
+	return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function ExposureOptionGrid({
+	value,
+	onChange,
+	disabled,
+	t,
+	ariaLabel,
+}: {
+	value: McpExposure;
+	onChange: (value: McpExposure) => void;
+	disabled?: boolean;
+	t: MarketplaceDict;
+	ariaLabel: string;
+}) {
+	return (
+		<div className={styles.exposureGrid} role="radiogroup" aria-label={ariaLabel}>
+			{EXPOSURE_OPTIONS.map((option) => {
+				const active = value === option.value;
+				return (
+					<button
+						key={option.value}
+						type="button"
+						role="radio"
+						aria-checked={active}
+						data-active={active ? "true" : undefined}
+						className={styles.exposureOption}
+						disabled={disabled}
+						onClick={() => onChange(option.value)}
+					>
+						<span className={styles.exposureOptionTitle}>{t[option.titleKey]}</span>
+						<span className={styles.exposureOptionDesc}>{exposureDescription(option.value, t)}</span>
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+function ProtocolSegmented({
+	value,
+	onChange,
+	disabled,
+	t,
+}: {
+	value: McpProtocol;
+	onChange: (value: McpProtocol) => void;
+	disabled?: boolean;
+	t: MarketplaceDict;
+}) {
+	return (
+		<div className={`${styles.segmented} ${styles.protocolSegmented}`} role="group" aria-label={t.mMcpProtocolLabel}>
+			{([
+				{ value: "auto" as const, label: t.mMcpProtocolAuto },
+				{ value: "2026-07-28" as const, label: t.mMcpProtocolStateless },
+			]).map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					className={styles.segBtn}
+					data-active={option.value === value ? "true" : undefined}
+					aria-pressed={option.value === value}
+					disabled={disabled}
+					onClick={() => onChange(option.value)}
+				>
+					{option.label}
+				</button>
+			))}
+		</div>
+	);
+}
+
+function AdvancedSettings({
+	open,
+	onOpenChange,
+	exposure,
+	onExposureChange,
+	timeout,
+	onTimeoutChange,
+	protocol,
+	onProtocolChange,
+	invalid,
+	disabled,
+	t,
+	id,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	exposure: McpExposure;
+	onExposureChange: (value: McpExposure) => void;
+	timeout: string;
+	onTimeoutChange: (value: string) => void;
+	protocol: McpProtocol;
+	onProtocolChange: (value: McpProtocol) => void;
+	invalid: boolean;
+	disabled?: boolean;
+	t: MarketplaceDict;
+	id: string;
+}) {
+	const bodyId = `${id}-advanced-body`;
+	return (
+		<section className={styles.advancedDisclosure} data-open={open ? "true" : undefined}>
+			<button
+				type="button"
+				className={styles.advancedToggle}
+				aria-expanded={open}
+				aria-controls={bodyId}
+				onClick={() => onOpenChange(!open)}
+			>
+				<span className={styles.advancedToggleText}>
+					<strong>{t.mMcpAdvancedSection}</strong>
+					<span>{t.mMcpAdvancedSummary}</span>
+				</span>
+				<IconChevronDown14 className={styles.advancedChevron} size={15} />
+			</button>
+			{open ? (
+				<div id={bodyId} className={styles.advancedBody}>
+					<div className={styles.field}>
+						<span id={`${id}-exposure-label`} className={styles.fieldLabel}>{t.mMcpExposureLabel}</span>
+						<p className={styles.fieldHint}>{t.mMcpExposureHint}</p>
+						<div aria-labelledby={`${id}-exposure-label`}>
+							<ExposureOptionGrid
+								value={exposure}
+								onChange={onExposureChange}
+								disabled={disabled}
+								t={t}
+								ariaLabel={t.mMcpExposureLabel}
+							/>
+						</div>
+					</div>
+					<div className={styles.advancedMetaGrid}>
+						<label className={styles.field}>
+							<span className={styles.fieldLabel}>{t.mMcpTimeoutLabel}</span>
+							<input
+								className={styles.input}
+								type="text"
+								inputMode="decimal"
+								value={timeout}
+								placeholder={t.mMcpTimeoutPlaceholder}
+								aria-label={t.mMcpTimeoutLabel}
+								aria-invalid={invalid || undefined}
+								disabled={disabled}
+								onChange={(event) => onTimeoutChange(event.target.value)}
+							/>
+						</label>
+						<div className={styles.field}>
+							<span className={styles.fieldLabel}>{t.mMcpProtocolLabel}</span>
+							<ProtocolSegmented value={protocol} onChange={onProtocolChange} disabled={disabled} t={t} />
+						</div>
+					</div>
+				</div>
+			) : null}
+		</section>
+	);
+}
+
 interface McpServerDetailModalProps {
 	server: McpServerView;
 	cwd: string;
@@ -214,6 +402,7 @@ interface McpServerDetailModalProps {
 	testResult?: McpTestResult;
 	testing: boolean;
 	oauthBusy: boolean;
+	projectUntrusted: boolean;
 	onTest: () => void;
 	onOAuthSignIn: () => void;
 	onOAuthSignOut: () => void;
@@ -221,6 +410,7 @@ interface McpServerDetailModalProps {
 	onSave: (input: McpUpsertInput) => Promise<void>;
 	onDelete: () => Promise<void>;
 	onToggleOverride: (enabled: boolean) => Promise<void>;
+	onExposureOverride: (exposure: McpExposure | null) => Promise<void>;
 }
 
 function McpServerDetailModal({
@@ -231,6 +421,7 @@ function McpServerDetailModal({
 	testResult,
 	testing,
 	oauthBusy,
+	projectUntrusted,
 	onTest,
 	onOAuthSignIn,
 	onOAuthSignOut,
@@ -238,6 +429,7 @@ function McpServerDetailModal({
 	onSave,
 	onDelete,
 	onToggleOverride,
+	onExposureOverride,
 }: McpServerDetailModalProps) {
 	const { t } = useMarketplaceT();
 	const titleId = useId();
@@ -250,6 +442,20 @@ function McpServerDetailModal({
 	const [deleting, setDeleting] = useState(false);
 	const [overriding, setOverriding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [description, setDescription] = useState(server.description ?? "");
+	const [command, setCommand] = useState(server.command ?? "");
+	const [args, setArgs] = useState((server.args ?? []).join("\n"));
+	const [serverCwd, setServerCwd] = useState(server.cwd ?? "");
+	const [url, setUrl] = useState(server.url ?? "");
+	const [exposure, setExposure] = useState<McpExposure>(server.exposure ?? "codemode");
+	const [protocol, setProtocol] = useState<McpProtocol>(server.protocol ?? "auto");
+	const [timeout, setTimeout] = useState(server.timeout !== undefined ? String(server.timeout) : "");
+	const [advancedOpen, setAdvancedOpen] = useState(
+		(server.exposure ?? "codemode") !== "codemode" ||
+			(server.protocol ?? "auto") !== "auto" ||
+			server.timeout !== undefined,
+	);
+	const [timeoutInvalid, setTimeoutInvalid] = useState(false);
 
 	useDialog({
 		open: true,
@@ -282,6 +488,20 @@ function McpServerDetailModal({
 	const handleSave = async () => {
 		if (busy) return;
 		setError(null);
+		if (server.transport === "stdio" && !command.trim()) {
+			setError(t.mAddCommandRequired);
+			return;
+		}
+		if (server.transport === "http" && !url.trim()) {
+			setError(t.mAddUrlRequired);
+			return;
+		}
+		const parsedTimeout = positiveTimeout(timeout);
+		if (timeout.trim() && parsedTimeout === null) {
+			setTimeoutInvalid(true);
+			return;
+		}
+		setTimeoutInvalid(false);
 		const env: Record<string, string> = {};
 		const clearEnvKeys: string[] = [];
 		for (const row of envRows) {
@@ -309,23 +529,25 @@ function McpServerDetailModal({
 			scope: server.scope,
 			transport: server.transport,
 			enabled: server.enabled,
-			...(server.description !== undefined ? { description: server.description } : {}),
+			...(description.trim() || server.description !== undefined ? { description: description.trim() } : {}),
 			...(server.transport === "stdio"
 				? {
-						command: server.command,
-						args: server.args ?? [],
-						...(server.cwd ? { cwd: server.cwd } : {}),
+						command: command.trim(),
+						args: args.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
+						...(serverCwd.trim() || server.cwd !== undefined ? { cwd: serverCwd.trim() } : {}),
 						...(Object.keys(env).length || clearEnvKeys.length
 							? { env, ...(clearEnvKeys.length ? { clearEnvKeys } : {}) }
 							: {}),
 					}
 				: {
-						url: server.url,
+						url: url.trim(),
 						...(Object.keys(headers).length || clearHeaderKeys.length
 							? { headers, ...(clearHeaderKeys.length ? { clearHeaderKeys } : {}) }
 							: {}),
 					}),
-			...(server.timeout !== undefined ? { timeout: server.timeout } : {}),
+		...(exposure !== "codemode" || server.exposure !== undefined ? { exposure } : {}),
+		...(protocol !== "auto" || server.protocol !== undefined ? { protocol } : {}),
+		...(parsedTimeout !== null || server.timeout !== undefined ? { timeout: parsedTimeout } : {}),
 		};
 		setSaving(true);
 		try {
@@ -333,6 +555,19 @@ function McpServerDetailModal({
 		} catch (failure) {
 			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
 			setSaving(false);
+		}
+	};
+
+	const handleExposureOverride = async (next: McpExposure | null) => {
+		if (busy) return;
+		setError(null);
+		setOverriding(true);
+		try {
+			await onExposureOverride(next);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
+		} finally {
+			setOverriding(false);
 		}
 	};
 
@@ -375,7 +610,7 @@ function McpServerDetailModal({
 					>
 						<div className={styles.modalHeader}>
 							<div className={styles.detailTitleWrap}>
-								<McpBrandIcon server={server} />
+								<McpTransportIcon transport={server.transport} />
 								<div className={styles.detailTitleText}>
 									<h2 id={titleId} className={styles.modalTitle} title={server.name}>
 										{server.name}
@@ -406,6 +641,11 @@ function McpServerDetailModal({
 						</div>
 
 						<div className={styles.modalBody}>
+							{projectUntrusted ? (
+								<div role="note" className={styles.inlineWarn}>
+									{t.mMcpProjectUntrustedHint}
+								</div>
+							) : null}
 							{server.invalidError ? (
 								<div role="alert" className={styles.inlineError}>
 									<strong>{t.mMcpInvalidTitle}：</strong>
@@ -420,54 +660,90 @@ function McpServerDetailModal({
 
 							<section className={styles.detailSection}>
 								<h3 className={styles.sectionTitle}>{t.mMcpConfigSection}</h3>
-								<dl className={styles.kvGrid}>
-									{server.description ? (
-										<>
-											<dt className={styles.kvLabel}>{t.mMcpDescriptionLabel}</dt>
-											<dd className={styles.kvValue}>{server.description}</dd>
-										</>
-									) : null}
+								<div className={styles.detailEditForm}>
+									<label className={styles.field}>
+										<span className={styles.fieldLabel}>{t.mMcpDescriptionLabel}</span>
+										<input
+											className={styles.input}
+											value={description}
+											aria-label={t.mMcpDescriptionLabel}
+											disabled={saving || deleting}
+											onChange={(event) => setDescription(event.target.value)}
+										/>
+									</label>
 									{server.transport === "stdio" ? (
 										<>
-											<dt className={styles.kvLabel}>{t.mMcpCommandLabel}</dt>
-											<dd className={`${styles.kvValue} ${styles.mono}`}>{server.command || "—"}</dd>
-											<dt className={styles.kvLabel}>{t.mMcpArgsLabel}</dt>
-											<dd className={`${styles.kvValue} ${styles.mono}`}>
-												{server.args && server.args.length ? server.args.join(" ") : "—"}
-											</dd>
-											{server.cwd ? (
-												<>
-													<dt className={styles.kvLabel}>{t.mMcpCwdLabel}</dt>
-													<dd className={`${styles.kvValue} ${styles.mono}`}>{server.cwd}</dd>
-												</>
-											) : null}
+											<label className={styles.field}>
+												<span className={styles.fieldLabel}>{t.mMcpCommandLabel}</span>
+												<input
+													className={`${styles.input} ${styles.mono}`}
+													value={command}
+													aria-label={t.mMcpCommandLabel}
+													disabled={saving || deleting}
+													onChange={(event) => setCommand(event.target.value)}
+												/>
+											</label>
+											<label className={styles.field}>
+												<span className={styles.fieldLabel}>{t.mMcpArgsLabel}</span>
+												<textarea
+													className={`${styles.textarea} ${styles.mono}`}
+													rows={3}
+													value={args}
+													aria-label={t.mMcpArgsLabel}
+													disabled={saving || deleting}
+													onChange={(event) => setArgs(event.target.value)}
+												/>
+											</label>
+											<label className={styles.field}>
+												<span className={styles.fieldLabel}>{t.mMcpCwdLabel}</span>
+												<input
+													className={`${styles.input} ${styles.mono}`}
+													value={serverCwd}
+													aria-label={t.mMcpCwdLabel}
+													disabled={saving || deleting}
+													onChange={(event) => setServerCwd(event.target.value)}
+												/>
+											</label>
 										</>
 									) : (
-										<>
-											<dt className={styles.kvLabel}>{t.mMcpUrlLabel}</dt>
-											<dd className={`${styles.kvValue} ${styles.mono}`}>{server.url || "—"}</dd>
-										</>
+										<label className={styles.field}>
+											<span className={styles.fieldLabel}>{t.mMcpUrlLabel}</span>
+											<input
+												className={`${styles.input} ${styles.mono}`}
+												value={url}
+												aria-label={t.mMcpUrlLabel}
+												disabled={saving || deleting}
+												onChange={(event) => setUrl(event.target.value)}
+											/>
+										</label>
 									)}
-									{globalConfigPath || projectConfigPath ? (
-										<>
-											<dt className={styles.kvLabel}>{t.mMcpConfigPaths}</dt>
-											<dd className={styles.kvValue}>
-												{globalConfigPath ? (
-													<div>
-														<span className={styles.mutedText}>{t.mMcpGlobalConfig}：</span>
-														<span className={styles.mono}>{globalConfigPath}</span>
-													</div>
-												) : null}
-												{projectConfigPath ? (
-													<div>
-														<span className={styles.mutedText}>{t.mMcpProjectConfig}：</span>
-														<span className={styles.mono}>{projectConfigPath}</span>
-													</div>
-												) : null}
-											</dd>
-										</>
-									) : null}
-								</dl>
+								</div>
+								{globalConfigPath || projectConfigPath ? (
+									<div className={styles.configPathMeta}>
+										<span className={styles.kvLabel}>{t.mMcpConfigPaths}</span>
+										{globalConfigPath ? (
+											<div><span>{t.mMcpGlobalConfig}：</span><code>{globalConfigPath}</code></div>
+										) : null}
+										{projectConfigPath ? (
+											<div><span>{t.mMcpProjectConfig}：</span><code>{projectConfigPath}</code></div>
+										) : null}
+									</div>
+								) : null}
+								<AdvancedSettings
+									id={titleId}
+									open={advancedOpen}
+									onOpenChange={setAdvancedOpen}
+									exposure={exposure}
+									onExposureChange={setExposure}
+									timeout={timeout}
+									onTimeoutChange={(value) => { setTimeout(value); setTimeoutInvalid(false); setError(null); }}
+									protocol={protocol}
+									onProtocolChange={setProtocol}
+									invalid={timeoutInvalid}
+									disabled={saving || deleting}
+									t={t}
+								/>
+								{timeoutInvalid ? <p className={styles.inlineError} role="alert">{t.mMcpTimeoutInvalid}</p> : null}
 							</section>
 
 							{supportsOAuth ? (
@@ -509,7 +785,8 @@ function McpServerDetailModal({
 										<button
 											type="button"
 											className={styles.testBtn}
-											disabled={testing || saving || deleting}
+											disabled={testing || saving || deleting || projectUntrusted}
+											title={projectUntrusted ? t.mMcpProjectUntrustedHint : undefined}
 											aria-busy={testing || undefined}
 											onClick={onTest}
 										>
@@ -567,6 +844,29 @@ function McpServerDetailModal({
 										>
 											<span className="liq-thumb" />
 										</button>
+									</div>
+									<div className={styles.projectExposureRow}>
+										<label className={styles.fieldLabel} htmlFor={`${titleId}-project-exposure`}>
+											{t.mMcpProjectOverrideExposureLabel}
+										</label>
+										<select
+											id={`${titleId}-project-exposure`}
+											className={`${styles.input} ${styles.projectExposureSelect}`}
+											value={server.projectOverrideExposure ?? ""}
+											disabled={busy}
+											onChange={(event) => {
+												const value = event.target.value;
+												void handleExposureOverride(value ? value as McpExposure : null);
+											}}
+										>
+											<option value="">{t.mMcpExposureFollowGlobal.replace("{mode}", exposureTitle(server.exposure ?? "codemode", t))}</option>
+											{EXPOSURE_OPTIONS.map((option) => (
+												<option key={option.value} value={option.value}>{t[option.titleKey]}</option>
+											))}
+										</select>
+										<p className={styles.fieldHint}>
+											{exposureDescription(server.projectOverrideExposure ?? server.exposure ?? "codemode", t)}
+										</p>
 									</div>
 								</section>
 							) : null}
@@ -645,154 +945,6 @@ function McpServerDetailModal({
 	);
 }
 
-function GitHubConnectModal({
-	ghAuth,
-	onClose,
-	onConnect,
-}: {
-	ghAuth?: McpGhAuthStatus;
-	onClose: () => void;
-	onConnect: (authHeader: string) => Promise<void>;
-}) {
-	const { t } = useMarketplaceT();
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDivElement>(null);
-	const ghAvailable = Boolean(ghAuth?.available);
-	const [mode, setMode] = useState<"gh" | "pat">(ghAvailable ? "gh" : "pat");
-	const [pat, setPat] = useState("");
-	const [submitting, setSubmitting] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-
-	useDialog({ open: true, onClose: () => { if (!submitting) onClose(); }, ref: dialogRef });
-	if (typeof document === "undefined") return null;
-
-	const handleSubmit = async () => {
-		if (submitting) return;
-		setError(null);
-		let headerValue = GH_TOKEN_HEADER_CMD;
-		if (mode === "pat") {
-			const trimmed = pat.trim();
-			if (!trimmed) {
-				setError(t.mGithubPatPlaceholder);
-				return;
-			}
-			headerValue = /^(?:Bearer|Basic)\s+/i.test(trimmed) || trimmed.startsWith("!") ? trimmed : `Bearer ${trimmed}`;
-		}
-		setSubmitting(true);
-		try {
-			await onConnect(headerValue);
-		} catch (failure) {
-			setError(failure instanceof Error ? failure.message : t.mErrorGeneric);
-			setSubmitting(false);
-		}
-	};
-
-	return createPortal(
-		<div
-			className="modal-mask fixed inset-0 z-[10000] flex items-center justify-center p-4 animate-in fade-in duration-150"
-			onClick={() => { if (!submitting) onClose(); }}
-		>
-			<div
-				ref={dialogRef}
-				className={`glass-modal ${styles.palette} ${styles.detailDialog}`}
-				style={{ maxWidth: 500, boxShadow: "var(--pw-shadow-modal)", color: "var(--dsw-label-primary)" }}
-				onClick={(event) => event.stopPropagation()}
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby={titleId}
-				data-testid="mcp-github-modal"
-			>
-				<div className={styles.modalHeader}>
-					<div className={styles.detailTitleWrap}>
-						<McpBrandIcon server={GITHUB_MCP} />
-						<div className={styles.detailTitleText}>
-							<h2 id={titleId} className={styles.modalTitle}>{t.mGithubConnectTitle}</h2>
-							<p className={styles.fieldHint}>{t.mGithubConnectDesc}</p>
-						</div>
-					</div>
-					<button
-						type="button"
-						className="icon-btn"
-						style={{ width: 28, height: 28 }}
-						aria-label={t.mClose}
-						disabled={submitting}
-						onClick={onClose}
-					>
-						<IconCloseOutline14 size={15} />
-					</button>
-				</div>
-				<div className={styles.modalBody}>
-					{error ? <div role="alert" className={styles.inlineError}>{error}</div> : null}
-					<div className="flex flex-col gap-3">
-						<button
-							type="button"
-							className={styles.modeOptionCard}
-							data-active={mode === "gh" ? "true" : undefined}
-							aria-pressed={mode === "gh"}
-							disabled={submitting}
-							onClick={() => setMode("gh")}
-						>
-							<span className={styles.modeOptionHead}>
-								<span className={styles.modeOptionTitle}>
-									{t.mGithubModeGh}
-									{ghAuth?.login ? ` · ${ghAuth.login}` : ""}
-								</span>
-								<span className={`${styles.badge} ${ghAvailable ? styles.badgeSuccess : styles.badgeWarn}`}>
-									{t.mGithubModeGhRecommended}
-								</span>
-							</span>
-							<span className={styles.fieldHint}>
-								{ghAvailable ? t.mGithubModeGhHint : t.mGithubModeGhMissing}
-							</span>
-						</button>
-
-						<button
-							type="button"
-							className={styles.modeOptionCard}
-							data-active={mode === "pat" ? "true" : undefined}
-							aria-pressed={mode === "pat"}
-							disabled={submitting}
-							onClick={() => setMode("pat")}
-						>
-							<span className={styles.modeOptionTitle}>{t.mGithubModePat}</span>
-							<span className={styles.fieldHint}>{t.mGithubPatHint}</span>
-						</button>
-
-						{mode === "pat" ? (
-							<div className="flex flex-col gap-1.5">
-								<label className={styles.kvLabel} htmlFor="github-pat-input">Authorization Token</label>
-								<input
-									id="github-pat-input"
-									type="password"
-									autoComplete="off"
-									className={`${styles.input} ${styles.mono}`}
-									value={pat}
-									placeholder={t.mGithubPatPlaceholder}
-									disabled={submitting}
-									onChange={(event) => setPat(event.target.value)}
-								/>
-							</div>
-						) : null}
-					</div>
-				</div>
-				<div className={styles.modalFooter}>
-					<span />
-					<div className={styles.modalFooterRight}>
-						<button type="button" className="btn-outline" disabled={submitting} onClick={onClose}>
-							{t.mCancel}
-						</button>
-						<button type="button" className="btn-primary-white" disabled={submitting} onClick={() => void handleSubmit()}>
-							{submitting ? <span className={styles.spinner} aria-hidden="true" /> : null}
-							{t.mMcpConnect}
-						</button>
-					</div>
-				</div>
-			</div>
-		</div>,
-		document.body,
-	);
-}
-
 export function McpServersPanel({
 	cwd,
 	workspaceOptions,
@@ -814,7 +966,6 @@ export function McpServersPanel({
 	const [testResults, setTestResults] = useState<Record<string, McpTestResult>>({});
 	const [detailKey, setDetailKey] = useState<string | null>(null);
 	const [enablingBuiltin, setEnablingBuiltin] = useState(false);
-	const [githubModalOpen, setGithubModalOpen] = useState(false);
 	const [oauthWaitingName, setOauthWaitingName] = useState<string | null>(null);
 
 	const workspaceSeqRef = useRef(0);
@@ -870,7 +1021,6 @@ export function McpServersPanel({
 		setDetailKey(null);
 		setToggleBusyKey(null);
 		setEnablingBuiltin(false);
-		setGithubModalOpen(false);
 		setLoading(true);
 		return () => {
 			workspaceSeqRef.current += 1;
@@ -1067,18 +1217,9 @@ export function McpServersPanel({
 		await load();
 	};
 
-	const handleGithubConnect = async (authHeader: string) => {
-		const workspaceSeq = workspaceSeqRef.current;
-		await handleSaveServer({
-			...GITHUB_MCP,
-			scope: "user",
-			enabled: true,
-			description: t.mGithubDescription,
-			headers: { Authorization: authHeader },
-		});
-		if (workspaceSeq !== workspaceSeqRef.current) return;
-		setGithubModalOpen(false);
-		await runTestByRef(GITHUB_MCP.name, "user");
+	const handleExposureOverride = async (server: McpServerView, nextExposure: McpExposure | null) => {
+		await postMcp({ action: "override", name: server.name, scope: "user", cwd, exposure: nextExposure });
+		await load();
 	};
 
 	const counts = useMemo(() => {
@@ -1104,8 +1245,8 @@ export function McpServersPanel({
 		[servers, scopeFilter, normalizedQuery],
 	);
 
-	const canConnectGithub = !loading && !error && scopeFilter !== "project" && !servers.some(isGitHubMcp);
 	const detailServer = detailKey ? servers.find((server) => keyOf(server) === detailKey) ?? null : null;
+	const projectTrusted = payload?.projectTrusted !== false;
 
 	return (
 		<div className={`${styles.palette} ${styles.mcpPanel}`} data-testid="mcp-servers-panel">
@@ -1197,17 +1338,6 @@ export function McpServersPanel({
 						<IconRefreshOutline14 size={13} />
 						<span>{t.mRefresh}</span>
 					</button>
-					{canConnectGithub ? (
-						<button type="button" className={styles.outlineBtn} onClick={() => setGithubModalOpen(true)}>
-							{t.mGithubConnectTitle}
-						</button>
-					) : null}
-					{onAdd ? (
-						<button type="button" className={styles.primaryBtn} onClick={onAdd}>
-							<IconPlusOutline16 size={14} />
-							<span>{t.mMcpAdd}</span>
-						</button>
-					) : null}
 				</div>
 			</div>
 
@@ -1241,7 +1371,6 @@ export function McpServersPanel({
 
 			{filteredServers.length > 0 ? (
 				<section className={styles.mcpSectionBlock}>
-					<h2 className={styles.mcpSectionHeading}>{t.mMcpConfiguredHeading}</h2>
 					<div className={styles.cardGrid}>
 						{filteredServers.map((server) => {
 							const key = keyOf(server);
@@ -1249,7 +1378,8 @@ export function McpServersPanel({
 							const testing = Boolean(testingKeys[key]);
 							const preview = commandPreview(server);
 							const scopeLabel = server.scope === "user" ? t.mScopeUserShort : t.mScopeProjectShort;
-							const officialGithub = server.name === GITHUB_MCP.name && server.url === GITHUB_MCP.url;
+							const effectiveExposure = server.effectiveExposure ?? server.exposure ?? "codemode";
+							const projectUntrusted = server.scope === "project" && !projectTrusted;
 							return (
 								<article
 									key={key}
@@ -1259,7 +1389,7 @@ export function McpServersPanel({
 									onClick={() => setDetailKey(key)}
 								>
 									<div className={styles.cardTop}>
-										<McpBrandIcon server={server} />
+										<McpTransportIcon transport={server.transport} />
 										<div className={styles.cardMain}>
 											<div className={styles.cardTitleRow}>
 												<button
@@ -1271,7 +1401,7 @@ export function McpServersPanel({
 														setDetailKey(key);
 													}}
 												>
-													{officialGithub ? "GitHub" : server.name}
+													{server.name}
 												</button>
 												<span className={`${styles.badge} ${styles.badgeMono}`}>
 													{server.transport === "http" ? t.mMcpTransportHttp : t.mMcpTransportStdio}
@@ -1279,6 +1409,20 @@ export function McpServersPanel({
 												<span className={`${styles.badge} ${server.scope === "user" ? styles.badgeUser : styles.badgeProject}`}>
 													{scopeLabel}
 												</span>
+												{projectUntrusted ? (
+													<span className={`${styles.badge} ${styles.badgeWarn}`} title={t.mMcpProjectUntrustedHint}>
+														{t.mMcpProjectUntrustedBadge}
+													</span>
+												) : null}
+												{effectiveExposure !== "codemode" ? (
+													<span className={`${styles.badge} ${styles.badgeMuted}`} title={exposureDescription(effectiveExposure, t)}>
+														{effectiveExposure === "direct"
+															? t.mMcpExposureBadgeDirect
+															: effectiveExposure === "deferred"
+																? t.mMcpExposureBadgeDeferred
+																: t.mMcpExposureBadgeHidden}
+													</span>
+												) : null}
 												{server.projectOverrideEnabled !== undefined ? (
 													<span
 														className={`${styles.badge} ${styles.badgeAccent}`}
@@ -1288,6 +1432,11 @@ export function McpServersPanel({
 													</span>
 												) : null}
 											</div>
+											{projectUntrusted ? (
+												<div role="note" className={styles.inlineWarn}>
+													{t.mMcpProjectUntrustedHint}
+												</div>
+											) : null}
 											{server.invalidError ? (
 												<div className={styles.cardInvalid} title={server.invalidError}>
 													<IconWarningOutline16 size={12} />
@@ -1324,7 +1473,8 @@ export function McpServersPanel({
 											<button
 												type="button"
 												className={styles.testBtn}
-												disabled={testing}
+												disabled={testing || projectUntrusted}
+												title={projectUntrusted ? t.mMcpProjectUntrustedHint : undefined}
 												aria-busy={testing || undefined}
 												onClick={(event) => {
 													event.stopPropagation();
@@ -1359,6 +1509,7 @@ export function McpServersPanel({
 					testResult={testResults[keyOf(detailServer)]}
 					testing={Boolean(testingKeys[keyOf(detailServer)])}
 					oauthBusy={oauthWaitingName === detailServer.name}
+					projectUntrusted={detailServer.scope === "project" && !projectTrusted}
 					onTest={() => void handleTest(detailServer)}
 					onOAuthSignIn={() => {
 						void startOAuthForServer(detailServer.name, detailServer.scope).catch((failure) =>
@@ -1374,14 +1525,7 @@ export function McpServersPanel({
 					onSave={handleSaveServer}
 					onDelete={() => handleDeleteServer(detailServer)}
 					onToggleOverride={(enabled) => handleToggleOverride(detailServer, enabled)}
-				/>
-			) : null}
-
-			{githubModalOpen ? (
-				<GitHubConnectModal
-					ghAuth={payload?.ghAuth}
-					onClose={() => setGithubModalOpen(false)}
-					onConnect={handleGithubConnect}
+					onExposureOverride={(nextExposure) => handleExposureOverride(detailServer, nextExposure)}
 				/>
 			) : null}
 		</div>

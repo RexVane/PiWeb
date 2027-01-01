@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction 
 import { createPortal } from "react-dom";
 import { clientFetch } from "@/lib/client-fetch";
 import {
+	IconChevronDown14,
 	IconCloseOutline14,
 	IconExternalLink12,
 	IconPlusOutline16,
@@ -11,11 +12,13 @@ import {
 	IconTrashOutline16,
 } from "@/components/icons";
 import { useDialog } from "@/hooks/useDialog";
-import { useMarketplaceT } from "@/i18n-marketplace";
+import { useMarketplaceT, type MarketplaceDict } from "@/i18n-marketplace";
 import { normalizePromptTemplateName, validatePromptTemplateName } from "@/lib/prompt-template-markdown";
 import type {
 	MarketplaceTabId,
+	McpExposure,
 	McpParsedCandidate,
+	McpProtocol,
 	McpScope,
 	McpTransportKind,
 	McpUpsertInput,
@@ -151,6 +154,128 @@ function DraftRowsEditor({
 	);
 }
 
+function ExposureOptionGrid({
+	value,
+	onChange,
+	disabled,
+	t,
+}: {
+	value: McpExposure;
+	onChange: (value: McpExposure) => void;
+	disabled?: boolean;
+	t: MarketplaceDict;
+}) {
+	const options = [
+		{ value: "codemode" as const, title: t.mMcpExposureCodemode, desc: t.mMcpExposureCodemodeDesc },
+		{ value: "deferred" as const, title: t.mMcpExposureDeferred, desc: t.mMcpExposureDeferredDesc },
+		{ value: "direct" as const, title: t.mMcpExposureDirect, desc: t.mMcpExposureDirectDesc },
+		{ value: "hidden" as const, title: t.mMcpExposureHidden, desc: t.mMcpExposureHiddenDesc },
+	];
+	return (
+		<div className={styles.exposureGrid} role="radiogroup" aria-label={t.mMcpExposureLabel}>
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					role="radio"
+					aria-checked={value === option.value}
+					data-active={value === option.value ? "true" : undefined}
+					className={styles.exposureOption}
+					disabled={disabled}
+					onClick={() => onChange(option.value)}
+				>
+					<span className={styles.exposureOptionTitle}>{option.title}</span>
+					<span className={styles.exposureOptionDesc}>{option.desc}</span>
+				</button>
+			))}
+		</div>
+	);
+}
+
+function AdvancedSettings({
+	id,
+	open,
+	onOpenChange,
+	exposure,
+	onExposureChange,
+	timeout,
+	onTimeoutChange,
+	protocol,
+	onProtocolChange,
+	invalid,
+	disabled,
+	t,
+}: {
+	id: string;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	exposure: McpExposure;
+	onExposureChange: (value: McpExposure) => void;
+	timeout: string;
+	onTimeoutChange: (value: string) => void;
+	protocol: McpProtocol;
+	onProtocolChange: (value: McpProtocol) => void;
+	invalid?: boolean;
+	disabled?: boolean;
+	t: MarketplaceDict;
+}) {
+	return (
+		<section className={styles.advancedDisclosure} data-open={open ? "true" : undefined}>
+			<button
+				type="button"
+				className={styles.advancedToggle}
+				aria-expanded={open}
+				aria-controls={id}
+				onClick={() => onOpenChange(!open)}
+			>
+				<span className={styles.advancedToggleText}>
+					<strong>{t.mMcpAdvancedSection}</strong>
+					<span>{t.mMcpAdvancedSummary}</span>
+				</span>
+				<IconChevronDown14 className={styles.advancedChevron} size={15} />
+			</button>
+			{open ? (
+				<div id={id} className={styles.advancedBody}>
+					<div className={styles.field}>
+						<span className={styles.fieldLabel}>{t.mMcpExposureLabel}</span>
+						<p className={styles.fieldHint}>{t.mMcpExposureHint}</p>
+						<ExposureOptionGrid value={exposure} onChange={onExposureChange} disabled={disabled} t={t} />
+					</div>
+					<div className={styles.advancedMetaGrid}>
+						<label className={styles.field}>
+							<span className={styles.fieldLabel}>{t.mMcpTimeoutLabel}</span>
+							<input
+								className={styles.input}
+								type="text"
+								inputMode="decimal"
+								value={timeout}
+								placeholder={t.mMcpTimeoutPlaceholder}
+								aria-label={t.mMcpTimeoutLabel}
+								aria-invalid={invalid || undefined}
+								disabled={disabled}
+								onChange={(event) => onTimeoutChange(event.target.value)}
+							/>
+						</label>
+						<div className={styles.field}>
+							<span className={styles.fieldLabel}>{t.mMcpProtocolLabel}</span>
+							<Segmented
+								value={protocol}
+								options={[
+									{ value: "auto" as const, label: t.mMcpProtocolAuto },
+									{ value: "2026-07-28" as const, label: t.mMcpProtocolStateless },
+								]}
+								onChange={onProtocolChange}
+								ariaLabel={t.mMcpProtocolLabel}
+								disabled={disabled}
+							/>
+						</div>
+					</div>
+				</div>
+			) : null}
+		</section>
+	);
+}
+
 function parseJson(response: Response): Promise<{ success?: boolean; error?: string; errorCode?: string; data?: Record<string, unknown> } | null> {
 	return response.json().catch(() => null);
 }
@@ -190,6 +315,11 @@ function MarketplaceAddModalInner({
 	const [mcpUrl, setMcpUrl] = useState("");
 	const [mcpEnvRows, setMcpEnvRows] = useState<DraftRow[]>([]);
 	const [mcpHeaderRows, setMcpHeaderRows] = useState<DraftRow[]>([]);
+	const [mcpExposure, setMcpExposure] = useState<McpExposure>("codemode");
+	const [mcpTimeout, setMcpTimeout] = useState("");
+	const [mcpProtocol, setMcpProtocol] = useState<McpProtocol>("auto");
+	const [mcpAdvancedOpen, setMcpAdvancedOpen] = useState(false);
+	const [mcpTimeoutInvalid, setMcpTimeoutInvalid] = useState(false);
 
 	// 扩展包表单
 	const [pkgSource, setPkgSource] = useState("");
@@ -213,6 +343,7 @@ function MarketplaceAddModalInner({
 	useEffect(() => {
 		setError(null);
 		setParseError(null);
+		setMcpTimeoutInvalid(false);
 	}, [kind]);
 
 	const locked = busy || parsing;
@@ -256,6 +387,17 @@ function MarketplaceAddModalInner({
 		setParseError(null);
 		setMcpName(candidate.name || "");
 		setMcpTransport(candidate.transport === "http" ? "http" : "stdio");
+		setMcpScope(candidate.scope ?? "user");
+		setMcpServerCwd(candidate.cwd ?? "");
+		setMcpExposure(candidate.exposure ?? "codemode");
+		setMcpProtocol(candidate.protocol ?? "auto");
+		setMcpTimeout(candidate.timeout !== undefined ? String(candidate.timeout) : "");
+		setMcpTimeoutInvalid(false);
+		setMcpAdvancedOpen(
+			(candidate.exposure ?? "codemode") !== "codemode" ||
+				candidate.timeout !== undefined ||
+				(candidate.protocol ?? "auto") !== "auto",
+		);
 		setMcpDescription(candidate.description ?? "");
 		setMcpCommand(candidate.command ?? "");
 		setMcpArgs((candidate.args ?? []).join("\n"));
@@ -301,6 +443,7 @@ function MarketplaceAddModalInner({
 
 	async function submitMcp() {
 		setError(null);
+		setMcpTimeoutInvalid(false);
 		const name = mcpName.trim();
 		if (!name) {
 			setError(t.mAddNameRequired);
@@ -312,6 +455,12 @@ function MarketplaceAddModalInner({
 		}
 		if (mcpTransport === "http" && !mcpUrl.trim()) {
 			setError(t.mAddUrlRequired);
+			return;
+		}
+		const timeout = mcpTimeout.trim() ? Number(mcpTimeout) : undefined;
+		if (mcpTimeout.trim() && (timeout === undefined || !Number.isFinite(timeout) || timeout <= 0)) {
+			setMcpTimeoutInvalid(true);
+			setMcpAdvancedOpen(true);
 			return;
 		}
 		const env: Record<string, string> = {};
@@ -332,6 +481,9 @@ function MarketplaceAddModalInner({
 			name,
 			scope: mcpScope,
 			transport: mcpTransport,
+			...(mcpExposure !== "codemode" ? { exposure: mcpExposure } : {}),
+			...(mcpProtocol !== "auto" ? { protocol: mcpProtocol } : {}),
+			...(timeout !== undefined ? { timeout } : {}),
 			...(mcpDescription.trim() ? { description: mcpDescription.trim() } : {}),
 			...(mcpTransport === "stdio"
 				? {
@@ -728,6 +880,30 @@ function MarketplaceAddModalInner({
 									disabled={locked}
 								/>
 							</label>
+
+							<AdvancedSettings
+								id={`${titleId}-mcp-advanced`}
+								open={mcpAdvancedOpen}
+								onOpenChange={setMcpAdvancedOpen}
+								exposure={mcpExposure}
+								onExposureChange={setMcpExposure}
+								timeout={mcpTimeout}
+								onTimeoutChange={(value) => {
+									setMcpTimeout(value);
+									setMcpTimeoutInvalid(false);
+									setError(null);
+								}}
+								protocol={mcpProtocol}
+								onProtocolChange={setMcpProtocol}
+								invalid={mcpTimeoutInvalid}
+								disabled={locked}
+								t={t}
+							/>
+							{mcpTimeoutInvalid ? (
+								<p className={styles.inlineError} role="alert">
+									{t.mMcpTimeoutInvalid}
+								</p>
+							) : null}
 						</div>
 					) : null}
 

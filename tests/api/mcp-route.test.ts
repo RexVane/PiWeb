@@ -70,6 +70,66 @@ describe("/api/mcp", () => {
 		expect((await (await get()).json()).data.servers).toEqual([]);
 	});
 
+	it("passes Pi and VS Code imports through without executing command references", async () => {
+		const marker = path.join(state.cwd, "unexpected.txt");
+		const bang = `!echo unexpected > "${marker}"`;
+		const raw = `pi mcp add -l demo --exposure codemode-deferred --protocol auto --timeout 2 --cwd bin -e 'KEY=${bang}' -- node run.js`;
+		expect(await (await post({ action: "parse", raw })).json()).toEqual({ success: true, data: { candidates: [{
+			name: "demo", scope: "project", transport: "stdio", command: "node", args: ["run.js"], cwd: "bin", env: { KEY: bang },
+			exposure: "codemode", protocol: "auto", timeout: 2,
+		}] } });
+		const server = { url: "https://example.org", headers: { Authorization: bang }, exposure: "hidden" };
+		const input = JSON.stringify({ servers: { web: server } });
+		expect(await (await post({ action: "parse", input })).json()).toMatchObject({
+			data: { candidates: [{ ...server, name: "web", transport: "http" }] },
+		});
+		await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(state.loaders).not.toHaveBeenCalled();
+	});
+
+	it("applies and clears user-server overrides through the resolved project and reports effective settings", async () => {
+		const server = { name: "demo", scope: "user", transport: "stdio", command: "node", protocol: "2026-07-28", exposure: "deferred", timeout: 2 };
+		expect((await post({ action: "upsert", server })).status).toBe(200);
+		const target = { action: "override", name: server.name, cwd: state.cwd };
+		const response = await post({ ...target, enabled: false, exposure: "hidden" });
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+		expect(await response.json()).toEqual({ success: true, data: { applied: true } });
+		const file = path.join(state.cwd, ".pi", "mcp.json");
+		expect((await read(file)).mcpServers).toEqual({ demo: { enabled: false, exposure: "hidden" } });
+		expect((await (await get()).json()).data).toMatchObject({ projectTrusted: true, servers: [{
+			...server, enabled: true, effectiveEnabled: false, projectOverrideEnabled: false,
+			effectiveExposure: "hidden", projectOverrideExposure: "hidden",
+		}] });
+		expect((await post({ ...target, scope: "user", exposure: null })).status).toBe(200);
+		expect((await read(file)).mcpServers).toEqual({ demo: { enabled: false } });
+		expect((await post({ ...target, enabled: null, exposure: "codemode" })).status).toBe(200);
+		expect((await read(file)).mcpServers).toEqual({ demo: { exposure: "codemode" } });
+		expect((await post({ ...target, exposure: "deferred" })).status).toBe(200);
+		expect((await read(file)).mcpServers).toEqual({});
+		expect((await (await get()).json()).data.servers[0]).toMatchObject({ ...server, effectiveEnabled: true, effectiveExposure: "deferred" });
+		expect(state.sessions).toHaveBeenLastCalledWith(state.cwd);
+	});
+
+	it("rejects incomplete or invalid override requests without changing a valid user server", async () => {
+		const file = path.join(state.agentDir, "mcp.json");
+		const original = { mcpServers: { demo: { command: "node" } } };
+		await fs.writeFile(file, JSON.stringify(original));
+		for (const change of [
+			{}, { name: null, enabled: false }, { name: "bad.name", exposure: null }, { name: "a".repeat(65), exposure: "direct" },
+			{ scope: "project", exposure: "direct" }, { scope: "global", enabled: true }, { scope: null, exposure: null },
+			{ enabled: 1 }, { enabled: "false", exposure: null }, { exposure: false }, { exposure: "codemode-deferred" },
+			{ exposure: "unknown", enabled: true }, { name: "missing", enabled: false },
+		]) {
+			const response = await post({ action: "override", name: "demo", ...change });
+			expect(response.status).toBe(400);
+			expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+			expect(await response.json()).toMatchObject({ success: false, error: expect.any(String) });
+		}
+		expect(await read(file)).toEqual(original);
+		expect(state.loaders).not.toHaveBeenCalled();
+	});
+
 	it("separates server cwd from the resolved workspace and never sends saved credentials to the browser", async () => {
 		expect(dynamic).toBe("force-dynamic");
 		const server = { scope: "user", name: "demo", transport: "stdio", command: "node", cwd: "bin", env: { Key: "private-value", Ref: "${REF}" } };
@@ -128,6 +188,9 @@ describe("/api/mcp", () => {
 		const missing = path.join(state.cwd, "missing");
 		const invalid = [
 			null, [], {}, { action: "unknown" }, { action: "parse", raw: "" }, { action: "parse", input: 1 },
+			{ action: "parse", input: "pi mcp add demo --timeout 0 -- node" }, { action: "parse", input: '{"servers":{}}' },
+			{ action: "upsert", server: { name: "x", scope: "user", transport: "stdio", command: "node", exposure: "bad" } },
+			{ action: "upsert", server: { name: "x", scope: "user", transport: "stdio", command: "node", protocol: "bad" } },
 			{ action: "upsert", server: { name: "x", scope: "user", transport: "stdio" } },
 			{ action: "upsert", server: { name: "x", scope: "user", transport: "http", url: "file:///tmp" } },
 			{ action: "toggle", enabled: "true", scope: "user", name: "web" }, { action: "toggle", enabled: true, projectOverride: 1 },

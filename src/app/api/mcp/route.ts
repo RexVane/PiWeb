@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { APP_ROOT } from "@/lib/app-root";
 import type { McpUpsertInput } from "@/lib/contracts/marketplace-settings";
-import { parseMcpImportInput } from "@/lib/mcp-import-parser";
+import { isMcpExposure, parseMcpImportInput } from "@/lib/mcp-import-parser";
 import {
 	enableBuiltinMcp,
 	getMcpOAuthStatus,
 	listMcpServers,
 	logoutMcpOAuth,
 	removeMcpServer,
+	setMcpProjectOverride,
 	startMcpOAuth,
 	testMcpServer,
 	toggleMcpServer,
@@ -70,6 +71,20 @@ export async function POST(req: Request) {
 					throw new BoundaryError("enabled 和 projectOverride 必须是布尔值。");
 				}
 				await toggleMcpServer({ ...target(body), enabled, projectOverride, cwd });
+				break;
+			}
+			case "override": {
+				const { name, scope } = target({ scope: "user", ...body });
+				if (scope !== "user") throw new BoundaryError("只能覆盖用户作用域的 MCP 服务。");
+				const { enabled, exposure } = body;
+				if (enabled === undefined && exposure === undefined) throw new BoundaryError("项目覆盖需要指定 enabled 或 exposure。");
+				if (enabled !== undefined && enabled !== null && typeof enabled !== "boolean") {
+					throw new BoundaryError("项目覆盖的 enabled 必须是布尔值或 null。");
+				}
+				if (exposure !== undefined && exposure !== null && !isMcpExposure(exposure)) {
+					throw new BoundaryError("项目覆盖的 exposure 必须是 codemode、deferred、direct、hidden 或 null。");
+				}
+				await setMcpProjectOverride({ name, cwd, enabled, exposure });
 				break;
 			}
 			case "remove":

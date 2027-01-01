@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
+import { exec } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ import {
 } from "@earendil-works/pi-mcp";
 import { McpOAuthAuthorizationRequiredError, type McpOAuthSettings } from "@earendil-works/pi-mcp/oauth";
 import type {
-	McpGhAuthStatus,
+	McpExposure,
 	McpListPayload,
 	McpOAuthStartResult,
 	McpOAuthStatusResult,
@@ -25,6 +26,7 @@ import type {
 } from "./contracts/marketplace-settings";
 import { reloadSessionsForCwd } from "./agent-manager";
 import { replaceFileAtomically } from "./atomic-file";
+import { isMcpExposure, isMcpProtocol, normalizeMcpExposure } from "./mcp-import-parser";
 import {
 	createPiMcpAuthProvider,
 	getWebMcpOAuthLoginStatus,
@@ -39,73 +41,13 @@ import { FileSizeLimitError, readFileBounded } from "./read-file-bounded";
 import { redactSecrets } from "./secret-redaction";
 import { withSettingsWriteLock } from "./settings-write-lock";
 
-const execFileAsync = promisify(execFile);
+const execAsync = promisify(exec);
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const TEST_TIMEOUT_MS = 12_000;
-const GH_CACHE_TTL_MS = 60_000;
-export const GH_TOKEN_HEADER_CMD = "!echo Bearer $(gh auth token)";
+const EXPOSURE_ERROR = "MCP exposure 必须是 codemode、deferred、direct 或 hidden。";
 const ENV_REFERENCE = /^(?:Bearer\s+)?(?:\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/;
 type Fields = Record<string, unknown>;
 type ServerTarget = { name: string; scope: McpScope; cwd: string };
-
-let cachedGhBin: string | null | undefined;
-let cachedGhAuth: { at: number; value: McpGhAuthStatus } | null = null;
-
-async function resolveGhBin(): Promise<string | null> {
-	if (cachedGhBin !== undefined) return cachedGhBin;
-	const candidates = process.platform === "win32"
-		? [
-				"gh",
-				path.join(process.env.ProgramFiles ?? "C:\\Program Files", "GitHub CLI", "gh.exe"),
-				path.join(process.env.LOCALAPPDATA ?? "", "Programs", "GitHub CLI", "gh.exe"),
-			]
-		: ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
-	for (const candidate of candidates) {
-		if (!candidate) continue;
-		const ok = await execFileAsync(candidate, ["--version"], { timeout: 3_000, windowsHide: true }).then(() => true, () => false);
-		if (ok) {
-			cachedGhBin = candidate;
-			return cachedGhBin;
-		}
-	}
-	cachedGhBin = null;
-	return null;
-}
-
-async function readCachedGhLogin(): Promise<string | undefined> {
-	try {
-		const raw = JSON.parse(await fs.readFile(path.join(getAgentDir(), "piweb-github-identity.json"), "utf8")) as {
-			entries?: Record<string, { value?: { login?: string } | null }>;
-		};
-		for (const entry of Object.values(raw?.entries ?? {})) {
-			if (entry?.value?.login && typeof entry.value.login === "string") return entry.value.login;
-		}
-	} catch {
-		/* optional hint only */
-	}
-	return undefined;
-}
-
-export async function detectGhAuth(): Promise<McpGhAuthStatus | undefined> {
-	if (process.env.VITEST) return undefined;
-	const now = Date.now();
-	if (cachedGhAuth && now - cachedGhAuth.at < GH_CACHE_TTL_MS) return cachedGhAuth.value;
-	let value: McpGhAuthStatus = { available: false };
-	try {
-		const ghBin = await resolveGhBin();
-		if (ghBin) {
-			const { stdout } = await execFileAsync(ghBin, ["auth", "token"], { timeout: 2_500, windowsHide: true });
-			if (stdout.trim().length > 0) {
-				const login = await readCachedGhLogin();
-				value = login ? { available: true, login } : { available: true };
-			}
-		}
-	} catch {
-		value = { available: false };
-	}
-	cachedGhAuth = { at: now, value };
-	return value;
-}
 
 function isObject(value: unknown): value is Fields {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -152,7 +94,7 @@ async function readConfig(scope: McpScope, cwd: string): Promise<{ document: Fie
 function isSafeRef(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	if (ENV_REFERENCE.test(value)) return true;
-	return value.startsWith("!") && !/[\r\n]/.test(value) && value === redactSecrets(value);
+	return value.startsWith("!") && !!value.slice(1).trim() && !/[\r\n\0]/.test(value) && value === redactSecrets(value);
 }
 
 function maskedRefs(values: unknown): Record<string, string> {
@@ -170,6 +112,9 @@ function serverView(name: string, scope: McpScope, raw: unknown, override?: Fiel
 	const entry = isObject(raw) ? raw : {};
 	const parsed = validateMcpServerConfig(name, raw);
 	let invalidError = parsed.kind === "invalid" ? redactSecrets(parsed.error) : undefined;
+	const exposure = normalizeMcpExposure(entry.exposure);
+	const projectOverrideExposure = normalizeMcpExposure(override?.exposure);
+	if (entry.exposure !== undefined && !exposure) invalidError = EXPOSURE_ERROR;
 	const enabled = entry.enabled !== false;
 	let projectOverrideEnabled: boolean | undefined;
 	if (override) {
@@ -178,6 +123,7 @@ function serverView(name: string, scope: McpScope, raw: unknown, override?: Fiel
 		} else if (override.enabled !== undefined && typeof override.enabled !== "boolean") {
 			invalidError = "项目覆盖的 enabled 必须是布尔值。";
 		} else projectOverrideEnabled = override.enabled;
+		if (override.exposure !== undefined && !projectOverrideExposure) invalidError = `项目覆盖的 ${EXPOSURE_ERROR}`;
 	}
 	const envRefs = maskedRefs(entry.env);
 	const headerRefs = maskedRefs(entry.headers);
@@ -185,6 +131,8 @@ function serverView(name: string, scope: McpScope, raw: unknown, override?: Fiel
 	const oauthClientName = isObject(entry.oauth) && typeof entry.oauth.clientName === "string" ? entry.oauth.clientName : undefined;
 	return {
 		name, scope, enabled, effectiveEnabled: projectOverrideEnabled ?? enabled, projectOverrideEnabled,
+		exposure, effectiveExposure: projectOverrideExposure ?? exposure ?? "codemode", projectOverrideExposure,
+		protocol: isMcpProtocol(entry.protocol) ? entry.protocol : undefined,
 		transport: parsed.kind !== "invalid" ? parsed.kind : "url" in entry ? "http" : "stdio",
 		description: typeof entry.description === "string" ? redactSecrets(entry.description) : undefined,
 		command: typeof entry.command === "string" ? redactSecrets(entry.command) : undefined,
@@ -212,8 +160,8 @@ async function resolveOAuthAuthorized(name: string, raw: unknown): Promise<boole
 }
 
 export async function listMcpServers(cwd: string): Promise<McpListPayload> {
-	const [user, project, extensions, ghAuth] = await Promise.all([
-		readConfig("user", cwd), readConfig("project", cwd), listLoadedExtensions(cwd), detectGhAuth(),
+	const [user, project, extensions] = await Promise.all([
+		readConfig("user", cwd), readConfig("project", cwd), listLoadedExtensions(cwd),
 	]);
 	const servers = new Map<string, McpServerView>();
 	for (const [name, raw] of user.servers) {
@@ -228,10 +176,9 @@ export async function listMcpServers(cwd: string): Promise<McpListPayload> {
 		}
 	}
 	return {
-		cwd, servers: [...servers.values()],
+		cwd, projectTrusted: resolveProjectTrust(cwd).trusted, servers: [...servers.values()],
 		globalConfigPath: configPath("user", cwd), projectConfigPath: configPath("project", cwd),
 		builtinMcpEnabled: !extensions.some((extension) => extension.path === "builtin:mcp" && extension.disabled),
-		...(ghAuth ? { ghAuth } : {}),
 	};
 }
 
@@ -272,36 +219,96 @@ function mergeSecrets(saved: unknown, submitted?: Record<string, string>, clear:
 }
 
 function checkedConfig(name: string, entry: unknown) {
+	if (isObject(entry) && entry.exposure !== undefined && !normalizeMcpExposure(entry.exposure)) {
+		throw new BoundaryError(EXPOSURE_ERROR);
+	}
 	const parsed = validateMcpServerConfig(name, entry);
 	if (parsed.kind === "invalid") throw new BoundaryError(redactSecrets(parsed.error));
 	if (parsed.kind === "stdio" && !parsed.config.command.trim()) throw new BoundaryError("MCP 启动命令不能为空。");
 	return parsed;
 }
 
+function updateText(entry: Fields, key: "description" | "cwd", value?: string): void {
+	if (value === undefined) return;
+	if (typeof value !== "string") throw new BoundaryError(`MCP ${key} 必须是字符串。`);
+	const trimmed = value.trim();
+	if (trimmed) entry[key] = trimmed;
+	else delete entry[key];
+}
+
 export async function upsertMcpServer(input: McpUpsertInput, cwd: string): Promise<void> {
 	assertTarget(input);
-	const { name, scope, transport } = input;
+	const { name, scope, transport, timeout, protocol } = input;
 	if (transport !== "stdio" && transport !== "http") throw new BoundaryError("MCP 传输方式必须是 stdio 或 http。");
+	const exposure = normalizeMcpExposure(input.exposure);
+	if (input.exposure !== undefined && !exposure) throw new BoundaryError(EXPOSURE_ERROR);
+	if (protocol !== undefined && !isMcpProtocol(protocol)) throw new BoundaryError("MCP protocol 必须是 auto 或 2026-07-28。");
+	if (timeout !== undefined && timeout !== null && (!Number.isFinite(timeout) || timeout <= 0)) {
+		throw new BoundaryError("MCP timeout 必须是正的有限秒数。");
+	}
 	await changeConfig(scope, cwd, (servers) => {
 		const saved = servers.get(name);
 		const previous = isObject(saved) ? saved : {};
-		const entry: Fields = { ...previous, description: input.description, timeout: input.timeout };
+		const entry: Fields = { ...previous };
+		updateText(entry, "description", input.description);
 		if (input.enabled !== undefined) entry.enabled = input.enabled;
-		for (const key of ["type", "command", "args", "cwd", "env", "url", "headers"]) delete entry[key];
+		if (timeout === null) delete entry.timeout;
+		else if (timeout !== undefined) entry.timeout = timeout;
+		if (exposure === "codemode") delete entry.exposure;
+		else if (exposure !== undefined) entry.exposure = exposure;
+		if (protocol === "auto") delete entry.protocol;
+		else if (protocol !== undefined) entry.protocol = protocol;
+		for (const key of ["type", "command", "args", "env", "url", "headers"]) delete entry[key];
 		if (transport === "stdio") {
 			delete entry.oauth;
 			delete entry.auth;
 			entry.command = input.command;
 			entry.args = input.args;
-			entry.cwd = input.cwd;
+			updateText(entry, "cwd", input.cwd);
 			entry.env = mergeSecrets(previous.env, input.env, input.clearEnvKeys);
 		} else {
+			delete entry.cwd;
 			entry.url = typeof previous.url === "string" && input.url === redactSecrets(previous.url) ? previous.url : input.url;
 			entry.headers = mergeSecrets(previous.headers, input.headers, input.clearHeaderKeys);
 			if (input.oauth !== undefined) entry.oauth = input.oauth;
 		}
 		checkedConfig(name, entry);
 		servers.set(name, entry);
+		return true;
+	});
+}
+
+export async function setMcpProjectOverride(input: {
+	name: string; cwd: string; enabled?: boolean | null; exposure?: McpExposure | null;
+}): Promise<void> {
+	const { name, cwd, enabled, exposure } = input;
+	assertTarget({ name, scope: "user" });
+	if (enabled === undefined && exposure === undefined) throw new BoundaryError("项目覆盖需要指定 enabled 或 exposure。");
+	if (enabled !== undefined && enabled !== null && typeof enabled !== "boolean") {
+		throw new BoundaryError("项目覆盖的 enabled 必须是布尔值或 null。");
+	}
+	if (exposure !== undefined && exposure !== null && !isMcpExposure(exposure)) throw new BoundaryError(EXPOSURE_ERROR);
+	await changeConfig("project", cwd, async (servers) => {
+		const saved = servers.get(name);
+		if (saved !== undefined && (!isObject(saved) || !isMcpServerOverride(saved))) {
+			throw new BoundaryError("项目中已有同名服务，不能覆盖它。");
+		}
+		const user = (await readConfig("user", cwd)).servers.get(name);
+		if (!isObject(user) || isMcpServerOverride(user)) throw new BoundaryError("找不到要覆盖的用户 MCP 服务。");
+		const baseEnabled = user.enabled !== false;
+		const baseExposure = normalizeMcpExposure(user.exposure) ?? "codemode";
+		const override: Fields = { ...saved };
+		if (enabled !== undefined) {
+			if (enabled === null || enabled === baseEnabled) delete override.enabled;
+			else override.enabled = enabled;
+		}
+		if (exposure !== undefined) {
+			if (exposure === null || exposure === baseExposure) delete override.exposure;
+			else override.exposure = exposure;
+		}
+		if (!Object.keys(override).length) return servers.delete(name);
+		if (saved && saved.enabled === override.enabled && saved.exposure === override.exposure) return false;
+		servers.set(name, override);
 		return true;
 	});
 }
@@ -342,40 +349,35 @@ export async function enableBuiltinMcp(cwd: string): Promise<void> {
 	await toggleExtension("builtin:mcp", false, cwd);
 }
 
-async function readGhBearerToken(secrets: Set<string>): Promise<string> {
-	const ghBin = await resolveGhBin();
-	if (!ghBin) throw new Error("请先在本机运行 gh auth login，或改用 Personal Access Token。");
-	let token = "";
-	try {
-		const { stdout } = await execFileAsync(ghBin, ["auth", "token"], { timeout: 5_000, windowsHide: true });
-		token = stdout.trim();
-	} catch {
-		throw new Error("请先在本机运行 gh auth login，或改用 Personal Access Token。");
+async function runBangCommand(command: string, cwd: string): Promise<string> {
+	if (!command.trim() || /[\r\n\0]/.test(command)) throw new Error("MCP !命令不能为空或含有换行符、空字符。");
+	let shell = process.env.SHELL || undefined;
+	if (!shell && process.platform === "win32" && /\$[({]|`/.test(command)) {
+		shell = ["D:/git/Git/bin/bash.exe", "C:/Program Files/Git/bin/bash.exe"].find(existsSync);
 	}
-	if (!token) throw new Error("请先在本机运行 gh auth login，或改用 Personal Access Token。");
-	const bearer = `Bearer ${token}`;
-	secrets.add(token);
-	secrets.add(bearer);
-	return bearer;
+	let output: string;
+	try {
+		const { stdout } = await execAsync(command, { cwd, shell, timeout: 8_000, maxBuffer: 64 * 1024, windowsHide: true });
+		output = stdout.trim();
+	} catch {
+		throw new Error("MCP !命令执行失败或超时。");
+	}
+	if (!output) throw new Error("MCP !命令没有返回内容。");
+	return output;
 }
 
-async function expandValues(values: Record<string, string> | undefined, secrets: Set<string>): Promise<Record<string, string> | undefined> {
+async function expandValues(values: Record<string, string> | undefined, secrets: Set<string>, cwd: string): Promise<Record<string, string> | undefined> {
 	if (!values) return undefined;
 	const entries: [string, string][] = [];
 	for (const [key, value] of Object.entries(values)) {
-		if (value.trim() === GH_TOKEN_HEADER_CMD) {
-			entries.push([key, await readGhBearerToken(secrets)]);
-			continue;
-		}
-		const expanded = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, variable: string) => {
+		const expanded = value.startsWith("!") ? await runBangCommand(value.slice(1), cwd) : value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, variable: string) => {
 			const resolved = process.env[variable];
 			if (resolved === undefined) throw new Error(`MCP 所需的环境变量 ${variable} 未设置。`);
 			if (resolved) secrets.add(resolved);
 			return resolved;
 		});
 		if (expanded) secrets.add(expanded);
-		const token = /^(?:Bearer|Basic)\s+(.+)$/i.exec(expanded)?.[1];
-		if (token) secrets.add(token);
+		for (const [, token] of expanded.matchAll(/\b(?:Bearer|Basic)\s+(\S+)/gi)) secrets.add(token);
 		entries.push([key, expanded]);
 	}
 	return Object.fromEntries(entries);
@@ -471,10 +473,10 @@ export async function testMcpServer(input: ServerTarget): Promise<McpTestResult>
 			const config = parsed.config;
 			transport = new StdioTransport({
 				command: expandHome(config.command), args: config.args?.map(expandHome),
-				cwd: path.resolve(cwd, expandHome(config.cwd ?? ".")), env: await expandValues(config.env, secrets),
+				cwd: path.resolve(cwd, expandHome(config.cwd ?? ".")), env: await expandValues(config.env, secrets, cwd),
 			});
 		} else {
-			const headers = await expandValues(parsed.config.headers, secrets);
+			const headers = await expandValues(parsed.config.headers, secrets, cwd);
 			const usesOAuth = !hasAuthorizationHeader(parsed.config.headers);
 			const oauthSettings = isObject(parsed.config.oauth) ? (parsed.config.oauth as McpOAuthSettings) : undefined;
 			transport = new StreamableHttpTransport({
