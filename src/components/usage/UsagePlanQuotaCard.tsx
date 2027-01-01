@@ -43,6 +43,18 @@ function ringColorFor(remainingPercent: number): string {
 	return "var(--dsw-success)";
 }
 
+/**
+ * 探测失败的具体原因（见 usage-quota-probe 的 errorState）：
+ * not-quota = 该提供方不返回额度、no-windows = 没有可用窗口、request-failed = 请求本身失败。
+ * 三者含义不同，一律显示「读取失败」会让用户无法判断该换凭证还是该等服务端。
+ */
+function planErrorText(error: string | undefined, t: UsageDict): string {
+	if (error === "not-quota") return t.uPlanErrorNotQuota;
+	if (error === "no-windows") return t.uPlanErrorNoWindows;
+	if (error === "request-failed") return t.uPlanErrorRequestFailed;
+	return t.uPlanProviderError;
+}
+
 function QuotaWindowRing({
 	providerId,
 	providerName,
@@ -447,7 +459,7 @@ export function UsagePlanQuotaCard({ t, onOpenSettings }: UsagePlanQuotaCardProp
 				<div className={styles.planBody}>
 					<div className={styles.planMain}>
 						<span className={styles.planFoot} data-testid="usage-plan-provider-error">
-							{t.uPlanProviderError}
+							{planErrorText(activeState.error, t)}
 						</span>
 						<div className={styles.planHintActions}>{retryButton(t.uRetry)}</div>
 						{unconfiguredLine ? <div className={styles.planFootRow}>{unconfiguredLine}</div> : null}

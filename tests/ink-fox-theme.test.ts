@@ -262,4 +262,15 @@ describe("墨曜 / Ink Fox 主题（ink-fox）", () => {
 			for (const key of [...keys, ...zhKeys]) expect(dict[key], `${lang}.${key}`).toBeTruthy();
 		}
 	});
+
+	it("墨曜的发送圆钮排除停止态：停止按钮保持红色实心，不与发送按钮同色", () => {
+		const css = read("src/styles/ink-fox-theme.css");
+		// 狐橙填充只作用在非停止态的圆钮上（:not([data-streaming="true"]):not(.isx-btn-stop)）。
+		expect(css).toContain('.btn-primary-circle:not([data-streaming="true"]):not(.isx-btn-stop)');
+		// 不能有一条不带排除条件的 .btn-primary-circle 规则把停止按钮也涂成狐橙。
+		const unguarded = css.match(/^[^\n]*\.btn-primary-circle[^\n]*\{/gm) ?? [];
+		for (const rule of unguarded) {
+			expect(rule, rule).not.toMatch(/\.btn-primary-circle(?![^\n]*:not\()/);
+		}
+	});
 });

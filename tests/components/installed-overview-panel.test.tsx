@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { InstalledOverviewPanel } from "@/components/marketplace/InstalledOverviewPanel";
 import type { McpListPayload, McpServerView } from "@/lib/contracts/marketplace-settings";
+
+const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
 
 afterEach(() => {
 	cleanup();
@@ -835,4 +839,19 @@ describe("InstalledOverviewPanel", () => {
 		expect(screen.getByTestId("installed-mcp-user-from-b")).toBeTruthy();
 		expect(screen.queryByTestId("installed-mcp-user-from-a")).toBeNull();
 	});
+
+	it("跟随父级 marketplace 容器宽度折叠：窄分栏与手机端一致，不再横向溢出", async () => {
+		const css = read("src/components/marketplace/InstalledOverviewPanel.module.css");
+		// 父级 .content 已经声明 container: marketplace / inline-size，这里只消费它。
+		expect(css).toContain("@container marketplace (max-width: 720px)");
+		expect(css).toContain("@container marketplace (max-width: 420px)");
+		// 两档折叠规则与视口媒体查询保持一致（筛选条收紧、工作区标签隐藏、行按钮收窄）。
+		const container720 = css.slice(css.indexOf("@container marketplace (max-width: 720px)"));
+		expect(container720).toContain(".filterBar");
+		expect(container720).toContain(".row");
+		const container420 = css.slice(css.indexOf("@container marketplace (max-width: 420px)"));
+		expect(container420).toContain(".workspaceLabel");
+		expect(container420).toContain(".rowBtn");
+	});
 });
+

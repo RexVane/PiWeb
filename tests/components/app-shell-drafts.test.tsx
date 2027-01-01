@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { writeRememberedHeroModel } from "@/lib/hero-model-memory";
+import { updateUiPref } from "@/lib/ui-prefs";
 
 const mocks = vi.hoisted(() => ({ sendCommand: vi.fn(), newSession: vi.fn(), initialPath: "/session-a", isStreaming: false, queue: { steering: [] as string[], followUp: [] as string[] } }));
 const model = { id: "test-model", name: "Test", provider: "test", reasoning: false, contextWindow: 1000, thinkingLevels: [] };
@@ -303,5 +304,25 @@ describe("AppShell session-owned composer drafts", () => {
 		fireEvent.keyDown(textarea(), { key: "Enter" });
 		expect(mocks.newSession).not.toHaveBeenCalled();
 		expect(mocks.sendCommand).not.toHaveBeenCalled();
+	});
+
+	it("关闭「保留输入草稿」后既不恢复旧草稿也不再落盘", async () => {
+		updateUiPref("draftPersist", false);
+		sessionStorage.setItem("piweb.drafts", JSON.stringify({ version: 1, drafts: [["/session-a", { text: "stale draft", images: [], uploads: [] }]] }));
+		render(<AppShell />);
+		await waitFor(() => expect(textarea().value).toBe(""));
+		expect(sessionStorage.getItem("piweb.drafts")).toBeNull();
+		fireEvent.change(textarea(), { target: { value: "not persisted" } });
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(sessionStorage.getItem("piweb.drafts")).toBeNull();
+	});
+
+	it("运行中关掉「保留输入草稿」立即清掉已落盘的草稿", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => response({ skills: [], promptTemplates: [], extensionCommands: [] })));
+		render(<AppShell />);
+		fireEvent.change(textarea(), { target: { value: "draft to persist" } });
+		await waitFor(() => expect(sessionStorage.getItem("piweb.drafts")).toContain("draft to persist"));
+		act(() => { updateUiPref("draftPersist", false); });
+		expect(sessionStorage.getItem("piweb.drafts")).toBeNull();
 	});
 });

@@ -783,6 +783,49 @@
 
 /* ── 窄屏 / 390px 移动端零横向溢出 ─────────────────────────────── */
 
+/* 容器宽度响应：父级 .content 声明了 `container: marketplace / inline-size`，
+   桌面窄分栏（窗口宽但面板窄）要跟手机端折叠一致，否则筛选条与操作行会横向溢出。
+   视口媒体查询保留给真正的手机端，两者取并集，互不覆盖。 */
+@container marketplace (max-width: 720px) {
+	.filterBar {
+		padding: 5px 6px;
+		border-radius: 12px;
+	}
+
+	.row {
+		padding: 9px 10px;
+		gap: 6px 8px;
+	}
+}
+
+@container marketplace (max-width: 420px) {
+	.workspaceLabel {
+		display: none;
+	}
+
+	.headerActions {
+		width: 100%;
+		justify-content: flex-end;
+	}
+
+	.filterPill {
+		height: 28px;
+		padding: 0 8px;
+	}
+
+	.statusBtn {
+		padding: 0 7px;
+	}
+
+	.rowMain {
+		flex-basis: 130px;
+	}
+
+	.rowBtn {
+		padding: 0 6px;
+	}
+}
+
 @media (max-width: 720px) {
 	.filterBar {
 		padding: 5px 6px;

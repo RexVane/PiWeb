@@ -8,6 +8,7 @@ import { UsageWorkspaceView } from "@/components/usage/UsageWorkspaceView";
 import { QUOTA_PROVIDER_IDS, runQuotaProbes, selectQuotaProviderTargets, type QuotaFetch } from "@/components/usage/usage-quota-probe";
 import type { UsageBucket, UsageDayActivity, UsageRangeKey, UsageStatsPayload, UsageTotals } from "@/lib/contracts/kettu-refresh";
 import { dateKeyToMonthDay, localDateKey, localDayStart, makeLocalDayTs, shiftLocalDays } from "@/lib/usage-stats-shared";
+import { I18nProvider } from "@/i18n";
 
 const NOW = new Date(2026, 9, 20, 16, 0, 0).getTime();
 
@@ -539,7 +540,7 @@ describe("UsageWorkspaceView", () => {
 
 		// 切到失败的 GitHub Copilot：显示提供方错误与重试（不是整卡错误）
 		fireEvent.click(screen.getByTestId("usage-plan-badge-github-copilot"));
-		expect(screen.getByTestId("usage-plan-provider-error").textContent).toBe("该提供方的套餐额度读取失败");
+		expect(screen.getByTestId("usage-plan-provider-error").textContent).toBe("额度请求失败，请稍后重试");
 		expect(screen.queryByTestId("usage-plan-error")).toBeNull();
 		expect(screen.getByTestId("usage-plan-badge-github-copilot").getAttribute("data-status")).toBe("error");
 		failingProviders.delete("github-copilot");
@@ -551,6 +552,32 @@ describe("UsageWorkspaceView", () => {
 		expect(copilotWindow.textContent).toContain("高级请求");
 		expect(screen.getByTestId("usage-plan-reset-github-copilot-0").textContent).toBe("20 天 0 小时后重置");
 		expect(probeCalls.filter((call) => call.providerId === "github-copilot").at(-1)?.force).toBe(true);
+	});
+
+	it("探测失败时按具体原因给不同文案：请求失败 / 非额度 / 无额度窗口", async () => {
+		providersFixture = [
+			{ id: "openai-codex", name: "OpenAI Codex", authTypes: ["oauth"], storedAuthType: "oauth", authConfigured: true, authReady: true },
+			{ id: "anthropic", name: "Anthropic", authTypes: ["oauth"], storedAuthType: "oauth", authConfigured: true, authReady: true },
+			{ id: "github-copilot", name: "GitHub Copilot", authTypes: ["oauth"], storedAuthType: "oauth", authConfigured: true, authReady: true },
+		];
+		usageFixture = {
+			// 只返回余额的提供方：服务端没有额度窗口
+			"anthropic": { kind: "balance", primary: { amount: "10.00", currency: "USD" }, details: [], probedAt: NOW },
+			// 额度分支但窗口为空
+			"github-copilot": { kind: "quota", windows: [], probedAt: NOW },
+		};
+		failingProviders = new Set(["openai-codex"]);
+		render(<UsageWorkspaceView />);
+		await waitFor(() => expect(screen.getByTestId("usage-plan-badge-github-copilot").getAttribute("data-status")).toBe("error"));
+
+		fireEvent.click(screen.getByTestId("usage-plan-badge-openai-codex"));
+		expect(screen.getByTestId("usage-plan-provider-error").textContent).toBe("额度请求失败，请稍后重试");
+
+		fireEvent.click(screen.getByTestId("usage-plan-badge-anthropic"));
+		expect(screen.getByTestId("usage-plan-provider-error").textContent).toBe("该提供方没有返回额度窗口（可能只配置了 API key）");
+
+		fireEvent.click(screen.getByTestId("usage-plan-badge-github-copilot"));
+		expect(screen.getByTestId("usage-plan-provider-error").textContent).toBe("该提供方没有可用的额度窗口");
 	});
 
 	it("未配置与命令凭证的提供方不被探测，界面列出未配置名称", async () => {
@@ -655,6 +682,26 @@ describe("UsageWorkspaceView", () => {
 			expect(card.getAttribute("data-metric")).toBe(key);
 		}
 		expect(usageCalls).toHaveLength(1);
+	});
+
+	it("桶缺少标签时按词典兜底小时刻度，英文界面显示 9:00 而不是中文「时」", async () => {
+		usageHandler = () => {
+			const result = makePayload("1");
+			for (const bucket of result.buckets) (bucket as { label?: string }).label = undefined;
+			return result;
+		};
+		render(
+			<I18nProvider initialLang="en">
+				<UsageWorkspaceView />
+			</I18nProvider>,
+		);
+		const card = await screen.findByTestId("usage-trend-card");
+		const plot = within(card).getByRole("slider");
+		fireEvent.keyDown(plot, { key: "Home" });
+		fireEvent.keyDown(plot, { key: "ArrowRight" });
+		const tooltip = within(card).getByTestId("usage-trend-tooltip");
+		expect(tooltip.textContent).toContain("1:00");
+		expect(tooltip.textContent).not.toContain("时");
 	});
 
 	it("图例和明细保留完整模型标识，只缩短唯一的名称，也检查被合并的模型", async () => {

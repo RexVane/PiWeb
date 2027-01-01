@@ -86,8 +86,8 @@ import { useFileViewer } from "@/hooks/useFileViewer";
 import { useAttentionNotifications } from "@/hooks/useAttentionNotifications";
 import { requestAttentionPermissionOnce } from "@/lib/attention-notify";
 import type { TreeNode } from "@/lib/growth-tree";
-import { syncPebrelTheme } from "@/lib/theme";
-import { applyPaneBorderStyle, getUiPrefs, UI_PREFS_STORAGE_KEY } from "@/lib/ui-prefs";
+import { applyTypography, syncPebrelTheme } from "@/lib/theme";
+import { applyPaneBorderStyle, getUiPrefs, UI_PREFS_CHANGED_EVENT, UI_PREFS_STORAGE_KEY } from "@/lib/ui-prefs";
 import type { ModelChoice } from "@/components/ModelSelector";
 import { OPEN_SETTINGS_EVENT } from "@/components/ModelSelector";
 import type { SettingsSection } from "@/components/SettingsPanel";
@@ -117,6 +117,8 @@ const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
 const EMPTY_OVERVIEW_ATTENTION: NonNullable<BoardPanelProps["attentionDialogs"]> = [];
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
+/** 未发送草稿的会话级存储键（sessionStorage：同一浏览器标签页内有效）。 */
+const DRAFTS_STORAGE_KEY = "piweb.drafts";
 
 /**
  * 输入区渲染边界：AppShell 仍会随流式消息每帧渲染，但 ChatInput 只在草稿、
@@ -214,6 +216,19 @@ export function AppShell() {
 	const draftListeners = useRef(new Set<() => void>());
 	const draftPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const persistDraftsRef = useRef<() => void>(() => {});
+	/** 「保留输入草稿」开关（设置 → 对话与输入）：关闭后既不恢复也不落盘，并清掉已存草稿。 */
+	const draftPersistRef = useRef(true);
+	/** 读取当前开关值并同步到 draftPersistRef；关闭时立即清空已落盘的草稿。 */
+	const syncDraftPersist = useCallback(() => {
+		const persist = getUiPrefs().draftPersist !== false;
+		draftPersistRef.current = persist;
+		if (persist) return;
+		try {
+			sessionStorage.removeItem(DRAFTS_STORAGE_KEY);
+		} catch {
+			/* 存储不可用时忽略 */
+		}
+	}, []);
 	const draftStore = useMemo<DraftStore>(() => ({
 		get: (key) => composerDrafts.current.get(key) ?? EMPTY_CHAT_DRAFT,
 		subscribe: (listener) => {
@@ -242,8 +257,11 @@ export function AppShell() {
 		draftsChanged();
 	}, [draftsChanged]);
 	useEffect(() => {
+		// 开关关闭时不从存储恢复草稿：未发送的输入不该在用户明确关掉后仍然复活。
+		syncDraftPersist();
+		if (!draftPersistRef.current) return;
 		try {
-			const raw = sessionStorage.getItem("piweb.drafts") ?? "[]";
+			const raw = sessionStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]";
 			if (raw.length > 10_000_000) throw new Error("Saved drafts exceed the restore limit");
 			const saved = JSON.parse(raw);
 			const items = Array.isArray(saved) ? saved : saved?.version === 1 && Array.isArray(saved.drafts) ? saved.drafts : [];
@@ -263,8 +281,10 @@ export function AppShell() {
 			}
 			draftsChanged();
 		} catch { /* drafts stay usable without storage */ }
-	}, [draftsChanged]);
+	}, [draftsChanged, syncDraftPersist]);
 	const persistDrafts = useCallback(() => {
+		// 开关关闭后不再落盘（内存里的草稿照常可用，刷新即丢）。
+		if (!draftPersistRef.current) return;
 		try {
 			const aliases = new Map([...sessionDraftKeys.current].map(([session, key]) => [key, session]));
 			const drafts: string[] = [];
@@ -282,7 +302,7 @@ export function AppShell() {
 				if (total > 10_000_000) throw new Error("Draft storage limit exceeded");
 				drafts.push(entry);
 			}
-			sessionStorage.setItem("piweb.drafts", prefix + drafts.join(",") + "]}");
+			sessionStorage.setItem(DRAFTS_STORAGE_KEY, prefix + drafts.join(",") + "]}");
 			draftStorageWarning.current = false;
 		} catch {
 			if (!draftStorageWarning.current) { draftStorageWarning.current = true; setError(t.draftPersistFailed); }
@@ -293,6 +313,16 @@ export function AppShell() {
 		window.addEventListener("pagehide", persistDrafts);
 		return () => { window.removeEventListener("pagehide", persistDrafts); persistDrafts(); };
 	}, [persistDrafts]);
+	// 「保留输入草稿」开关变化：立刻生效（关闭时清掉已落盘的草稿）。
+	useEffect(() => {
+		const onPrefsChanged = (event: Event) => {
+			const key = (event as CustomEvent<{ key?: string }>).detail?.key;
+			if (key && key !== "draftPersist") return;
+			syncDraftPersist();
+		};
+		window.addEventListener(UI_PREFS_CHANGED_EVENT, onPrefsChanged);
+		return () => window.removeEventListener(UI_PREFS_CHANGED_EVENT, onPrefsChanged);
+	}, [syncDraftPersist]);
 	useEffect(() => () => { if (draftPersistTimer.current) clearTimeout(draftPersistTimer.current); }, []);
 	const trackUpload = useCallback((key: string, delta: 1 | -1) => {
 		if (delta === 1) setUploadFailures((current) => ({ ...current, [key]: "" }));
@@ -588,15 +618,25 @@ export function AppShell() {
 		mq.addEventListener("change", sync);
 		const onStorage = (e: StorageEvent) => {
 			// 配色、亮暗任一变化或 storage 清空都重放（跨标签同步）
-			if (e.key === null || e.key === "piweb.pebrelTheme" || e.key === "piweb.theme") sync();
+			if (e.key === null || e.key === "piweb.pebrelTheme" || e.key === "piweb.theme" || e.key === "piweb.pebrelThemeModes") sync();
 			if (e.key === null || e.key === UI_PREFS_STORAGE_KEY) syncBorder();
+			// 排版（字号 / 字体）跨标签同步：重放一次 CSS 变量，终端等订阅者也会收到通知。
+			if (e.key === null || e.key === "piweb.typography") {
+				try {
+					applyTypography();
+				} catch {
+					/* 排版重放失败不影响其它同步 */
+				}
+			}
+			// 「保留输入草稿」在别的标签页被关掉时，本页也要立刻停止落盘。
+			if (e.key === null || e.key === UI_PREFS_STORAGE_KEY) syncDraftPersist();
 		};
 		window.addEventListener("storage", onStorage);
 		return () => {
 			mq.removeEventListener("change", sync);
 			window.removeEventListener("storage", onStorage);
 		};
-	}, []);
+	}, [syncDraftPersist]);
 
 	// 切换会话时清掉轨迹详情的选中态(最右一列回落到抽屉;抽屉入口保持不变)
 	useEffect(() => {

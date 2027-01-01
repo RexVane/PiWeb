@@ -105,7 +105,12 @@ export function UsageTrendChart({ payload, metric, t, lang }: UsageTrendChartPro
 	const series = useMemo(() => metric === "tokens" ? modelSeries(payload, t) : [], [metric, payload, t]);
 	const display = (value: number) => metric === "cost" ? formatUsd(value)
 		: metric === "cache" ? `${formatDecimal(value)}%` : formatCompactNumber(value, lang);
-	const label = (index: number) => localizeHourLabel(buckets[index]?.label ?? `${index}时`, lang);
+	// 桶自带标签（服务端给的是中文「14时」）按界面语言本地化；缺标签时用词典兜底，不再硬编码「时」。
+	const label = (index: number) => {
+		const bucketLabel = buckets[index]?.label;
+		if (bucketLabel) return localizeHourLabel(bucketLabel, lang);
+		return fill(t.uHourLabel, { h: String(index) });
+	};
 	const scale = tickScale(Math.max(peak, average), metric);
 	const left = clamp(Math.max(...scale.ticks.map(tick => display(tick).length)) * 6.5 + 12, 32, 82);
 	const top = 31;

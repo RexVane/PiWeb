@@ -63,12 +63,13 @@ export function SkillsSection({
 		const loadSeq = ++loadSeqRef.current;
 		try {
 			const r = await fetch(`/api/skills${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
-			const j = await r.json();
+			// 服务端偶尔会返回 HTML 错误页：解析失败时回落到通用文案，别把 JSON 解析异常抛给用户。
+			const j = await r.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current || loadSeq !== loadSeqRef.current) return;
-			if (j.success && Array.isArray(j.data?.skills)) {
+			if (j?.success && Array.isArray(j.data?.skills)) {
 				setSkills(j.data.skills);
 				setError(null);
-			} else setError(j.error || t.toastError);
+			} else setError(j?.error || t.toastError);
 		} catch (err: unknown) {
 			if (workspaceSeq === workspaceSeqRef.current && loadSeq === loadSeqRef.current) {
 				setError(err instanceof Error ? err.message : t.toastError);
@@ -102,8 +103,8 @@ export function SkillsSection({
 			let expectedPath: string | undefined;
 			if (action === "delete") {
 				const previewResponse = await fetch("/api/skills", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "previewDelete", filePath: s.filePath, cwd }) });
-				const preview = await previewResponse.json();
-				if (!previewResponse.ok || !preview.success || typeof preview.data?.removed !== "string") throw new Error(preview.error || t.toastError);
+				const preview = await previewResponse.json().catch(() => null);
+				if (!previewResponse.ok || !preview?.success || typeof preview.data?.removed !== "string") throw new Error(preview?.error || t.toastError);
 				expectedPath = preview.data.removed;
 				if (!(await confirm({ title: t.delete, message: `${t.confirmDeleteSkill.replace("{name}", s.name)}\n\n${expectedPath}`, confirmLabel: t.delete }))) return;
 				if (workspaceSeq !== workspaceSeqRef.current) return;
@@ -114,9 +115,9 @@ export function SkillsSection({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action, filePath: s.filePath, ...(expectedPath ? { expectedPath } : {}), ...(action === "toggle" ? { disabled: !s.disabled } : {}), cwd }),
 			});
-			const j = await r.json();
+			const j = await r.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current) return;
-			if (!j.success) setError(j.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j.error || t.toastError);
+			if (!j?.success) setError(j?.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j?.error || t.toastError);
 			else if (action === "read") onOpenFileContent?.(s.filePath, j.data.content);
 			else { await load(); if (j.data?.warning) setError(j.data.warning); }
 		} catch (err: unknown) {

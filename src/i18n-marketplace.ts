@@ -36,6 +36,8 @@ const zh = {
 
 	mEnabled: "已启用",
 	mDisabled: "已停用",
+	mPluginEnabling: "正在启用…",
+	mPluginDisabling: "正在停用…",
 	mLoading: "加载中…",
 	mRefresh: "刷新",
 	mRetry: "重试",
@@ -305,6 +307,8 @@ const en: MarketplaceDict = {
 
 	mEnabled: "Enabled",
 	mDisabled: "Disabled",
+	mPluginEnabling: "Enabling…",
+	mPluginDisabling: "Disabling…",
 	mLoading: "Loading…",
 	mRefresh: "Refresh",
 	mRetry: "Retry",
@@ -571,6 +575,8 @@ const zhHant: MarketplaceDict = {
 
 	mEnabled: "已啟用",
 	mDisabled: "已停用",
+	mPluginEnabling: "正在啟用…",
+	mPluginDisabling: "正在停用…",
 	mLoading: "載入中…",
 	mRefresh: "重新整理",
 	mRetry: "重試",
@@ -837,6 +843,8 @@ const ja: MarketplaceDict = {
 
 	mEnabled: "有効",
 	mDisabled: "無効",
+	mPluginEnabling: "有効化中…",
+	mPluginDisabling: "無効化中…",
 	mLoading: "読み込み中…",
 	mRefresh: "更新",
 	mRetry: "再試行",
@@ -1103,6 +1111,8 @@ const ru: MarketplaceDict = {
 
 	mEnabled: "Включено",
 	mDisabled: "Отключено",
+	mPluginEnabling: "Включение…",
+	mPluginDisabling: "Отключение…",
 	mLoading: "Загрузка…",
 	mRefresh: "Обновить",
 	mRetry: "Повторить",

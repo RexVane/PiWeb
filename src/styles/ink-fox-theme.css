@@ -159,14 +159,15 @@ body[data-pebrel-theme="ink-fox"] .isx-composer[data-streaming="true"]::after {
 }
 
 /* ---------- 发送圆钮：狐橙填充 ---------- */
-html[data-pebrel-theme="ink-fox"] .btn-primary-circle,
-body[data-pebrel-theme="ink-fox"] .btn-primary-circle {
+/* 停止态保持红色实心，避免与发送按钮同色而分不清当前是「发」还是「停」。 */
+html[data-pebrel-theme="ink-fox"] .btn-primary-circle:not([data-streaming="true"]):not(.isx-btn-stop),
+body[data-pebrel-theme="ink-fox"] .btn-primary-circle:not([data-streaming="true"]):not(.isx-btn-stop) {
 	background: var(--dsw-accent-fill);
 	color: #ffffff;
 	box-shadow: 0 2px 10px rgba(242, 88, 27, 0.28);
 }
-html[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled),
-body[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled) {
+html[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled):not([data-streaming="true"]):not(.isx-btn-stop),
+body[data-pebrel-theme="ink-fox"] .btn-primary-circle:hover:not(:disabled):not([data-streaming="true"]):not(.isx-btn-stop) {
 	box-shadow: 0 0 16px rgba(242, 88, 27, 0.42), 0 0 22px rgba(242, 88, 27, 0.2);
 }
 

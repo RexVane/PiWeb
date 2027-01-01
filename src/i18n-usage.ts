@@ -23,6 +23,9 @@ const zh = {
 	uPlanLoading: "正在查询套餐额度…",
 	uPlanError: "套餐额度读取失败",
 	uPlanProviderError: "该提供方的套餐额度读取失败",
+	uPlanErrorNotQuota: "该提供方没有返回额度窗口（可能只配置了 API key）",
+	uPlanErrorNoWindows: "该提供方没有可用的额度窗口",
+	uPlanErrorRequestFailed: "额度请求失败，请稍后重试",
 	uPlanWindowsExhausted: "个窗口已用完",
 	uPlanPlenty: "额度充足",
 	uPlanLowestRemaining: "最低 {percent}% 剩余",
@@ -153,6 +156,7 @@ const zh = {
 	uWeekdayFri: "周五",
 	uWeekdaySat: "周六",
 
+	uHourLabel: "{h}时",
 	uHourDistTitle: "按小时的分布",
 	uHourDistRange: "近 30 天",
 	uHourDistSummary: "最忙 {busiest} · {range} 占 {share}% · 最闲 {quietest}",
@@ -183,6 +187,9 @@ const en: Record<UsageKey, string> = {
 	uPlanLoading: "Checking plan quota…",
 	uPlanError: "Could not read plan quota",
 	uPlanProviderError: "Could not read plan quota for this provider",
+	uPlanErrorNotQuota: "This provider returned no quota window (it may only have an API key configured)",
+	uPlanErrorNoWindows: "This provider has no usable quota window",
+	uPlanErrorRequestFailed: "The quota request failed. Please try again later",
 	uPlanWindowsExhausted: "windows exhausted",
 	uPlanPlenty: "Quota available",
 	uPlanLowestRemaining: "{percent}% left at lowest",
@@ -313,6 +320,7 @@ const en: Record<UsageKey, string> = {
 	uWeekdayFri: "Fri",
 	uWeekdaySat: "Sat",
 
+	uHourLabel: "{h}:00",
 	uHourDistTitle: "By hour of day",
 	uHourDistRange: "Last 30 days",
 	uHourDistSummary: "Busiest {busiest} · {range} takes {share}% · Quietest {quietest}",
@@ -341,6 +349,9 @@ const zhHant: Record<UsageKey, string> = {
 	uPlanLoading: "正在查詢套餐額度…",
 	uPlanError: "套餐額度讀取失敗",
 	uPlanProviderError: "該提供方的套餐額度讀取失敗",
+	uPlanErrorNotQuota: "該提供方沒有回傳額度視窗（可能僅設定了 API key）",
+	uPlanErrorNoWindows: "該提供方沒有可用的額度視窗",
+	uPlanErrorRequestFailed: "額度請求失敗，請稍後再試",
 	uPlanWindowsExhausted: "個視窗已用完",
 	uPlanPlenty: "額度充足",
 	uPlanLowestRemaining: "最低 {percent}% 剩餘",
@@ -471,6 +482,7 @@ const zhHant: Record<UsageKey, string> = {
 	uWeekdayFri: "週五",
 	uWeekdaySat: "週六",
 
+	uHourLabel: "{h}時",
 	uHourDistTitle: "按小時的分布",
 	uHourDistRange: "近 30 天",
 	uHourDistSummary: "最忙 {busiest} · {range} 佔 {share}% · 最閒 {quietest}",
@@ -499,6 +511,9 @@ const ja: Record<UsageKey, string> = {
 	uPlanLoading: "プラン枠を確認中…",
 	uPlanError: "プラン枠を取得できません",
 	uPlanProviderError: "このプロバイダーのプラン枠を取得できませんでした",
+	uPlanErrorNotQuota: "このプロバイダーから枠が返されませんでした（API キーだけの可能性があります）",
+	uPlanErrorNoWindows: "このプロバイダーに利用可能な枠がありません",
+	uPlanErrorRequestFailed: "枠の取得に失敗しました。しばらくしてから再試行してください",
 	uPlanWindowsExhausted: "個の枠が上限に達しました",
 	uPlanPlenty: "枠に余裕あり",
 	uPlanLowestRemaining: "最小残り {percent}%",
@@ -629,6 +644,7 @@ const ja: Record<UsageKey, string> = {
 	uWeekdayFri: "金",
 	uWeekdaySat: "土",
 
+	uHourLabel: "{h}時",
 	uHourDistTitle: "時間帯別の分布",
 	uHourDistRange: "直近 30 日",
 	uHourDistSummary: "最多 {busiest} · {range} が {share}% · 最少 {quietest}",
@@ -657,6 +673,9 @@ const ru: Record<UsageKey, string> = {
 	uPlanLoading: "Проверка квоты тарифа…",
 	uPlanError: "Не удалось получить квоту тарифа",
 	uPlanProviderError: "Не удалось получить квоту этого провайдера",
+	uPlanErrorNotQuota: "Провайдер не вернул окно квоты (возможно, настроен только API-ключ)",
+	uPlanErrorNoWindows: "У провайдера нет доступных окон квоты",
+	uPlanErrorRequestFailed: "Не удалось запросить квоту. Попробуйте позже",
 	uPlanWindowsExhausted: "окон исчерпано",
 	uPlanPlenty: "Квота доступна",
 	uPlanLowestRemaining: "Минимум {percent}% осталось",
@@ -787,6 +806,7 @@ const ru: Record<UsageKey, string> = {
 	uWeekdayFri: "Пт",
 	uWeekdaySat: "Сб",
 
+	uHourLabel: "{h}:00",
 	uHourDistTitle: "По часам суток",
 	uHourDistRange: "Последние 30 дней",
 	uHourDistSummary: "Пик {busiest} · {range} даёт {share}% · минимум {quietest}",
@@ -801,7 +821,7 @@ const ru: Record<UsageKey, string> = {
 
 export type UsageDict = Record<UsageKey, string>;
 
-const USAGE_DICTS: ModuleDicts<UsageDict> = { zh, en, "zh-Hant": zhHant, ja, ru };
+export const USAGE_DICTS: ModuleDicts<UsageDict> = { zh, en, "zh-Hant": zhHant, ja, ru };
 
 /** 取用量页词典：当前语言的词条覆盖在全局词典之上。 */
 export function useUsageT() {

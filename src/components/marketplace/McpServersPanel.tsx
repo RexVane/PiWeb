@@ -985,7 +985,8 @@ export function McpServersPanel({
 		const loadSeq = ++loadSeqRef.current;
 		try {
 			const response = await clientFetch(`/api/mcp${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
-			const result = await response.json();
+			// 服务端偶尔会返回 HTML 错误页：解析失败时回落到通用文案，别把 JSON 解析异常抛给用户。
+			const result = await response.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current || loadSeq !== loadSeqRef.current) return;
 			if (result?.success && result.data && Array.isArray(result.data.servers)) {
 				const next = result.data as McpListPayload;
@@ -1043,7 +1044,7 @@ export function McpServersPanel({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			});
-			const result = await response.json();
+			const result = await response.json().catch(() => null);
 			if (!result?.success) throw new Error(result?.error || t.mErrorGeneric);
 			return result.data;
 		},

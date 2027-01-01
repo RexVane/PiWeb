@@ -3,6 +3,7 @@
  * 存 localStorage；用 useSyncExternalStore 让输入卡和设置面板同步（改设置立刻反映到提示文案）。
  */
 import { useSyncExternalStore } from "react";
+import { safeLocalStorage } from "./browser-storage";
 
 export type EnterBehavior = "steer" | "queue";
 
@@ -13,12 +14,21 @@ const listeners = new Set<() => void>();
 
 export function getEnterBehavior(): EnterBehavior {
 	if (typeof window === "undefined") return DEFAULT_ENTER_BEHAVIOR;
-	const v = localStorage.getItem(KEY);
-	return v === "queue" || v === "steer" ? v : DEFAULT_ENTER_BEHAVIOR;
+	try {
+		const v = safeLocalStorage.getItem(KEY);
+		return v === "queue" || v === "steer" ? v : DEFAULT_ENTER_BEHAVIOR;
+	} catch {
+		// 存储被浏览器策略禁用时也必须拿到可用值，绝不抛错。
+		return DEFAULT_ENTER_BEHAVIOR;
+	}
 }
 
 export function setEnterBehavior(v: EnterBehavior): void {
-	localStorage.setItem(KEY, v);
+	try {
+		safeLocalStorage.setItem(KEY, v);
+	} catch {
+		// 存储不可用时只丢持久化，界面状态照常更新。
+	}
 	for (const l of listeners) l();
 }
 

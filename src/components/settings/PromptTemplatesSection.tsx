@@ -81,9 +81,10 @@ export function PromptTemplatesSection({ cwd, onOpenFileContent, reloadSeq = 0, 
 		setLoading(true);
 		try {
 			const response = await clientFetch(`/api/prompt-templates?cwd=${encodeURIComponent(cwd)}`);
-			const result = await response.json();
+			// 服务端偶尔会返回 HTML 错误页：解析失败时回落到通用文案，别把 JSON 解析异常抛给用户。
+			const result = await response.json().catch(() => null);
 			if (workspace !== workspaceSeq.current || request !== loadSeq.current) return;
-			if (!result.success || !Array.isArray(result.data?.templates)) throw new Error(result.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : result.error || t.toastError);
+			if (!result?.success || !Array.isArray(result.data?.templates)) throw new Error(result?.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : result?.error || t.toastError);
 			setTemplates(result.data.templates);
 			setProjectTrusted(typeof result.data.projectTrusted === "boolean" ? result.data.projectTrusted : true);
 			setError(null);
@@ -101,8 +102,8 @@ export function PromptTemplatesSection({ cwd, onOpenFileContent, reloadSeq = 0, 
 		busyRef.current = true; setBusy(true); setError(null); setNotice(null);
 		const post = async (payload: Record<string, unknown>) => {
 			const response = await clientFetch("/api/prompt-templates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, cwd, filePath: template.filePath }) });
-			const result = await response.json();
-			if (!result.success) throw new Error(result.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : result.error || t.toastError);
+			const result = await response.json().catch(() => null);
+			if (!result?.success) throw new Error(result?.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : result?.error || t.toastError);
 			return result.data;
 		};
 		try {
@@ -165,20 +166,20 @@ export function PromptTemplatesSection({ cwd, onOpenFileContent, reloadSeq = 0, 
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			});
-			const result = await response.json();
+			const result = await response.json().catch(() => null);
 			if (workspace !== workspaceSeq.current) return { ok: true };
-			if (!result.success) {
-				if (result.errorCode === "TEMPLATE_EXISTS") {
-					return { ok: false, error: result.error || t.toastError, conflict: "exists", conflicts: Array.isArray(result.conflicts) ? result.conflicts : undefined };
+			if (!result?.success) {
+				if (result?.errorCode === "TEMPLATE_EXISTS") {
+					return { ok: false, error: result?.error || t.toastError, conflict: "exists", conflicts: Array.isArray(result.conflicts) ? result.conflicts : undefined };
 				}
-				if (result.errorCode === "TEMPLATE_CHANGED") {
-					return { ok: false, error: result.error || t.toastError, conflict: "changed" };
+				if (result?.errorCode === "TEMPLATE_CHANGED") {
+					return { ok: false, error: result?.error || t.toastError, conflict: "changed" };
 				}
-				if (result.errorCode === "PROJECT_UNTRUSTED") {
+				if (result?.errorCode === "PROJECT_UNTRUSTED") {
 					setProjectTrusted(false);
 					return { ok: false, error: t.promptTemplatesProjectUntrusted };
 				}
-				return { ok: false, error: result.error || t.toastError };
+				return { ok: false, error: result?.error || t.toastError };
 			}
 			loadSeq.current += 1;
 			await load();
@@ -202,17 +203,17 @@ export function PromptTemplatesSection({ cwd, onOpenFileContent, reloadSeq = 0, 
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action: "import", cwd, scope: payload.scope, items: payload.items, overwrite: payload.overwrite }),
 			});
-			const result = await response.json();
+			const result = await response.json().catch(() => null);
 			if (workspace !== workspaceSeq.current) return { ok: true, imported: [], overwritten: [] };
-			if (!result.success) {
-				if (result.errorCode === "TEMPLATE_EXISTS") {
-					return { ok: false, error: result.error || t.toastError, conflicts: Array.isArray(result.conflicts) ? result.conflicts : undefined };
+			if (!result?.success) {
+				if (result?.errorCode === "TEMPLATE_EXISTS") {
+					return { ok: false, error: result?.error || t.toastError, conflicts: Array.isArray(result.conflicts) ? result.conflicts : undefined };
 				}
-				if (result.errorCode === "PROJECT_UNTRUSTED") {
+				if (result?.errorCode === "PROJECT_UNTRUSTED") {
 					setProjectTrusted(false);
 					return { ok: false, error: t.promptTemplatesProjectUntrusted };
 				}
-				return { ok: false, error: result.error || t.toastError };
+				return { ok: false, error: result?.error || t.toastError };
 			}
 			const imported = Array.isArray(result.data?.imported) ? result.data.imported as string[] : [];
 			const overwritten = Array.isArray(result.data?.overwritten) ? result.data.overwritten as string[] : [];

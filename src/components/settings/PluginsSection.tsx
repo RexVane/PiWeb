@@ -14,6 +14,7 @@ import {
 	IconTerminalOutline14,
 } from "@/components/icons";
 import { useI18n } from "@/i18n";
+import { getMarketplaceDict } from "@/i18n-marketplace";
 import { ScopeWorkspaceFilterBar } from "@/components/settings/SharedControls";
 import type { PluginResourceType } from "@/lib/plugins-service";
 
@@ -192,6 +193,8 @@ export function PluginsSection({
 	onCwdChange?: (cwd: string) => void;
 }) {
 	const { t, lang } = useI18n();
+	// 扩展开关的「正在启用 / 正在停用」提示走市场私有词典，5 语齐全，不硬编码中英文。
+	const mt = getMarketplaceDict(lang);
 	const { confirm, confirmDialog } = useConfirmDialog();
 	const confirmUninstall = async (src: string) => {
 		const workspaceSeq = workspaceSeqRef.current;
@@ -218,12 +221,13 @@ export function PluginsSection({
 		const loadSeq = ++loadSeqRef.current;
 		try {
 			const r = await fetch(`/api/plugins${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
-			const j = await r.json();
+			// 服务端偶尔会返回 HTML 错误页：解析失败时回落到通用文案，别把 JSON 解析异常抛给用户。
+			const j = await r.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current || loadSeq !== loadSeqRef.current) return;
-			if (j.success) {
-				setPackages(j.data.packages ?? []);
-				setExtensions(j.data.extensions ?? []);
-			} else setToast({ ok: false, msg: j.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j.error || t.toastError });
+			if (j?.success) {
+				setPackages(j.data?.packages ?? []);
+				setExtensions(j.data?.extensions ?? []);
+			} else setToast({ ok: false, msg: j?.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j?.error || t.toastError });
 		} catch (err: unknown) {
 			if (workspaceSeq === workspaceSeqRef.current && loadSeq === loadSeqRef.current) {
 				setToast({ ok: false, msg: err instanceof Error ? err.message : t.toastError });
@@ -279,15 +283,15 @@ export function PluginsSection({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action: "reload", cwd }),
 			});
-			const j = await r.json();
+			const j = await r.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current) return;
 			notify(
-				j.success,
-				j.success
+				j?.success,
+				j?.success
 					? t.reloadedSessions.replace("{loaders}", String(j.data?.loaders ?? 0)).replace("{sessions}", String(j.data?.sessions ?? 0))
-					: j.error,
+					: j?.error || t.toastError,
 			);
-			if (j.success) await load();
+			if (j?.success) await load();
 		} catch (e: any) {
 			if (workspaceSeq === workspaceSeqRef.current) notify(false, e?.message ?? t.toastError);
 		} finally {
@@ -327,14 +331,14 @@ export function PluginsSection({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action, cwd, ...payload }),
 			});
-			const j = await r.json();
+			const j = await r.json().catch(() => null);
 			if (workspaceSeq !== workspaceSeqRef.current) return false;
-			if (j.success) {
+			if (j?.success) {
 				notify(!j.data?.warning, j.data?.warningCode === "PACKAGE_TRASH_PENDING" ? t.pluginTrashPendingWarning : j.data?.warning ?? successMsg ?? (action === "toggle" ? (payload.disabled ? t.disabled : t.enabled) : t.toastSaved));
 				await load();
 				return true;
 			}
-			notify(false, j.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j.error ?? t.toastError);
+			notify(false, j?.errorCode === "TRASH_UNAVAILABLE" ? t.apiErrorTrashUnavailable : j?.error ?? t.toastError);
 			return false;
 		} catch (e: any) {
 			if (workspaceSeq === workspaceSeqRef.current) notify(false, e?.message ?? t.toastError);
@@ -511,12 +515,8 @@ export function PluginsSection({
 					payload,
 					itemKey,
 					isDisabled
-						? lang === "zh"
-							? "正在启用..."
-							: "Enabling..."
-						: lang === "zh"
-						? "正在停用..."
-						: "Disabling...",
+						? mt.mPluginEnabling
+						: mt.mPluginDisabling,
 					isDisabled ? t.enabled : t.disabled,
 				)
 			}
