@@ -9,8 +9,6 @@ export type McpTransportKind = "stdio" | "http";
 
 export type McpScope = "user" | "project";
 
-export type McpCatalogCategory = "dev" | "cloud" | "design" | "docs" | "web" | "productivity";
-
 export interface McpOAuthClientConfig {
 	clientName?: string;
 	clientId?: string;

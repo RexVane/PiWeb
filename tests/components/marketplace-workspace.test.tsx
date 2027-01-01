@@ -318,7 +318,8 @@ describe("MarketplaceWorkspaceView", () => {
 		});
 		const { posts } = setupFetch(db);
 		render(<MarketplaceWorkspaceView {...baseProps} initialTab="mcp" />);
-		await screen.findByTestId("mcp-catalog-section");
+		await screen.findByTestId("mcp-empty");
+		expect(screen.queryByTestId("mcp-catalog-section")).toBeNull();
 
 		fireEvent.click(screen.getByRole("button", { name: "添加" }));
 		const dialog = await screen.findByRole("dialog");
