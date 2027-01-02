@@ -311,6 +311,51 @@ describe("热力图与小时分布：手机点击提示、点外/滑动关闭、
 		}
 	});
 
+	it("热力图月份与星期轴在五种语言下输出对应译文", () => {
+		const cases: Array<{ lang: Lang; weekdays: string[]; months: string[] }> = [
+			{
+				lang: "zh",
+				weekdays: ["一", "三", "五"],
+				months: ["10月", "12月", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月"],
+			},
+			{
+				lang: "zh-Hant",
+				weekdays: ["一", "三", "五"],
+				months: ["10月", "12月", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月"],
+			},
+			{
+				lang: "en",
+				weekdays: ["Mon", "Wed", "Fri"],
+				months: ["Oct", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct"],
+			},
+			{
+				lang: "ja",
+				weekdays: ["月", "水", "金"],
+				months: ["10月", "12月", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月"],
+			},
+			{
+				lang: "ru",
+				weekdays: ["Пн", "Ср", "Пт"],
+				months: ["окт.", "дек.", "янв.", "февр.", "март", "апр.", "май", "июнь", "июль", "авг.", "сент.", "окт."],
+			},
+		];
+		try {
+			for (const item of cases) {
+				render(<ChartsHarness lang={item.lang} />);
+				const todayKey = localDateKey(NOW);
+				const svg = screen.getByTestId(`usage-heat-cell-${todayKey}`).closest("svg")!;
+				const texts = Array.from(svg.querySelectorAll("text"));
+				const weekdayTexts = texts.filter((node) => node.getAttribute("x") === "0").map((node) => node.textContent);
+				const monthTexts = texts.filter((node) => node.getAttribute("y") === "11").map((node) => node.textContent);
+				expect(weekdayTexts, item.lang).toEqual(item.weekdays);
+				expect(monthTexts, item.lang).toEqual(item.months);
+				cleanup();
+			}
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("短屏桌面热力图压缩到 53px 高度时，星期标签字号按 dy 自适应缩小以避免垂直碰撞", () => {
 		const widthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(620);
 		const heightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(53);

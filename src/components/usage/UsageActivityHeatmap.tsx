@@ -46,21 +46,20 @@ interface HeatTip {
 	topPct: number;
 }
 
-const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const RU_MONTHS = ["янв.", "февр.", "март", "апр.", "май", "июнь", "июль", "авг.", "сент.", "окт.", "нояб.", "дек."];
-
-function monthShortLabel(monthIndex: number, lang: CompactLang): string {
-	if (lang === "zh" || lang === "zh-Hant" || lang === "ja") return `${monthIndex + 1}月`;
-	if (lang === "ru") return RU_MONTHS[monthIndex] ?? String(monthIndex + 1);
-	return EN_MONTHS[monthIndex] ?? String(monthIndex + 1);
-}
-
-function weekdayAxisLabels(lang: CompactLang): string[] {
-	if (lang === "zh" || lang === "zh-Hant") return ["一", "三", "五"];
-	if (lang === "ja") return ["月", "水", "金"];
-	if (lang === "ru") return ["Пн", "Ср", "Пт"];
-	return ["Mon", "Wed", "Fri"];
-}
+const MONTH_SHORT_KEYS = [
+	"uMonthShort1",
+	"uMonthShort2",
+	"uMonthShort3",
+	"uMonthShort4",
+	"uMonthShort5",
+	"uMonthShort6",
+	"uMonthShort7",
+	"uMonthShort8",
+	"uMonthShort9",
+	"uMonthShort10",
+	"uMonthShort11",
+	"uMonthShort12",
+] as const;
 
 const WEEKDAY_LABEL_KEY: Record<WeekdayKey, "uWeekdaySun" | "uWeekdayMon" | "uWeekdayTue" | "uWeekdayWed" | "uWeekdayThu" | "uWeekdayFri" | "uWeekdaySat"> = {
 	sun: "uWeekdaySun",
@@ -126,13 +125,14 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 			if (month !== lastMonth) {
 				lastMonth = month;
 				if (col - lastLabelCol >= 3) {
-					labels.push({ col, text: monthShortLabel(month, lang) });
+					const monthKey = MONTH_SHORT_KEYS[month];
+					labels.push({ col, text: monthKey ? t[monthKey] : String(month + 1) });
 					lastLabelCol = col;
 				}
 			}
 		}
 		return { cells: builtCells, monthLabels: labels };
-	}, [days, payload.generatedAt, lang]);
+	}, [days, payload.generatedAt, t]);
 
 	const visibleMonthLabels = useMemo(() => {
 		const minGap = labelWidth + 6;
@@ -152,7 +152,7 @@ export function UsageActivityHeatmap({ payload, t, lang }: UsageActivityHeatmapP
 	const totalDays = days.length;
 	const yearTokens = days.reduce((sum, day) => sum + (Number.isFinite(day.tokens) ? day.tokens : 0), 0);
 	const dailyAverage = activeDays > 0 ? Math.round(yearTokens / activeDays) : 0;
-	const weekdayLabels = weekdayAxisLabels(lang);
+	const weekdayLabels = [t.uWeekdayAxisMon, t.uWeekdayAxisWed, t.uWeekdayAxisFri];
 	const mostActiveWeekday = (WEEKDAY_KEYS as readonly string[]).includes(stats.mostActiveWeekday) ? (stats.mostActiveWeekday as WeekdayKey) : "sun";
 	const showTip = (cell: HeatCell) => {
 		setTip({

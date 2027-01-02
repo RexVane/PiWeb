@@ -50,4 +50,44 @@ describe("用量词典 5 语对称性", () => {
 			for (const reason of reasons) expect(reason.trim(), lang).not.toBe("");
 		}
 	});
+
+	it("热力图月份与星期轴在五语中对称且文案正确", () => {
+		const monthKeys = [
+			"uMonthShort1",
+			"uMonthShort2",
+			"uMonthShort3",
+			"uMonthShort4",
+			"uMonthShort5",
+			"uMonthShort6",
+			"uMonthShort7",
+			"uMonthShort8",
+			"uMonthShort9",
+			"uMonthShort10",
+			"uMonthShort11",
+			"uMonthShort12",
+		] as const;
+		const axisKeys = ["uWeekdayAxisMon", "uWeekdayAxisWed", "uWeekdayAxisFri"] as const;
+		const expectedMonths: Record<(typeof LANGS)[number], string[]> = {
+			zh: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+			en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+			"zh-Hant": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+			ja: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+			ru: ["янв.", "февр.", "март", "апр.", "май", "июнь", "июль", "авг.", "сент.", "окт.", "нояб.", "дек."],
+		};
+		const expectedAxis: Record<(typeof LANGS)[number], string[]> = {
+			zh: ["一", "三", "五"],
+			en: ["Mon", "Wed", "Fri"],
+			"zh-Hant": ["一", "三", "五"],
+			ja: ["月", "水", "金"],
+			ru: ["Пн", "Ср", "Пт"],
+		};
+		for (const lang of LANGS) {
+			const dict = dictOf(lang);
+			expect(monthKeys.map((key) => dict[key]), lang).toEqual(expectedMonths[lang]);
+			expect(axisKeys.map((key) => dict[key]), lang).toEqual(expectedAxis[lang]);
+			for (const key of [...monthKeys, ...axisKeys]) {
+				expect(dict[key].trim(), `${lang}:${key}`).not.toBe("");
+			}
+		}
+	});
 });
