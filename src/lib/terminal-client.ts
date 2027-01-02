@@ -5,6 +5,7 @@ import { safeLocalStorage } from "@/lib/browser-storage";
 import { clientFetch as fetch } from "@/lib/client-fetch";
 import { pollEventStream, usesEventPolling } from "@/lib/chat/event-stream";
 import {
+	canonicalizeTerminalScopeKey,
 	TERMINAL_DEFAULT_SHELL_STORAGE_KEY,
 	TERMINAL_PLACEMENT_STORAGE_KEY,
 	type TerminalBusEvent,
@@ -56,7 +57,15 @@ type InputBatch = {
 };
 const pendingInputById = new Map<string, InputBatch[]>();
 const activeInputPumpById = new Map<string, Promise<void>>();
+interface StreamEntry {
+	scopeKey: string;
+	references: number;
+	stop: () => void;
+	mergedInto?: StreamEntry;
+}
+
 const inflightRefreshByScope = new Map<string, Promise<{
+	scopeKey: string;
 	support: TerminalSupport;
 	environment: TerminalEnvironment;
 	shells: TerminalShell[];
@@ -64,12 +73,124 @@ const inflightRefreshByScope = new Map<string, Promise<{
 	terminals: TerminalInfo[];
 	cleanup: TerminalCleanupFailure[];
 }>>();
+const canonicalScopeByRaw = new Map<string, string>();
+let mutationTick = 0;
 const scopeMutationSeq = new Map<string, number>();
-const streamsByScope = new Map<string, { references: number; stop: () => void }>();
+const streamsByScope = new Map<string, StreamEntry>();
+
+/** Resolve a raw or client-normalized scope key to the latest known canonical scope key. */
+export function resolveClientScope(rawScope: string): string {
+	const canonical = canonicalizeTerminalScopeKey(rawScope);
+	if (!canonical) return "";
+	let resolved = canonical;
+	const seen = new Set<string>();
+	while (canonicalScopeByRaw.has(resolved) && !seen.has(resolved)) {
+		seen.add(resolved);
+		resolved = canonicalScopeByRaw.get(resolved)!;
+	}
+	return resolved;
+}
 
 function bumpScopeMutation(scopeKey: string): void {
-	if (!scopeKey) return;
-	scopeMutationSeq.set(scopeKey, (scopeMutationSeq.get(scopeKey) ?? 0) + 1);
+	const resolved = resolveClientScope(scopeKey);
+	if (!resolved) return;
+	mutationTick += 1;
+	scopeMutationSeq.set(resolved, mutationTick);
+}
+
+function resolveStreamEntry(entry: StreamEntry): StreamEntry {
+	let current = entry;
+	while (current.mergedInto) current = current.mergedInto;
+	return current;
+}
+
+function migrateStreamScope(oldKey: string, canonical: string): void {
+	const existingOld = streamsByScope.get(oldKey);
+	if (!existingOld) return;
+	const oldActive = resolveStreamEntry(existingOld);
+	streamsByScope.delete(oldKey);
+	if (oldActive.scopeKey === canonical) return;
+	const target = streamsByScope.get(canonical);
+	if (target && target !== oldActive) {
+		const targetActive = resolveStreamEntry(target);
+		targetActive.references += oldActive.references;
+		oldActive.references = 0;
+		oldActive.stop();
+		oldActive.mergedInto = targetActive;
+		return;
+	}
+	oldActive.scopeKey = canonical;
+	streamsByScope.set(canonical, oldActive);
+}
+
+function registerScopeAlias(rawScope: string, serverScopeRaw: string): { canonical: string; migratedKeys: string[] } {
+	const rawKey = canonicalizeTerminalScopeKey(rawScope);
+	const prevResolved = resolveClientScope(rawScope);
+	const canonical = canonicalizeTerminalScopeKey(serverScopeRaw);
+	if (!canonical) {
+		return { canonical: prevResolved || rawKey, migratedKeys: [] };
+	}
+	canonicalScopeByRaw.delete(canonical);
+	const migratedKeys: string[] = [];
+	const candidates = new Set<string>();
+	if (rawKey && rawKey !== canonical) candidates.add(rawKey);
+	if (prevResolved && prevResolved !== canonical) candidates.add(prevResolved);
+	for (const [alias, target] of canonicalScopeByRaw.entries()) {
+		if (alias !== canonical && (target === rawKey || (prevResolved && target === prevResolved))) {
+			candidates.add(alias);
+		}
+	}
+	for (const oldKey of candidates) {
+		canonicalScopeByRaw.set(oldKey, canonical);
+		migratedKeys.push(oldKey);
+		const oldSeq = scopeMutationSeq.get(oldKey);
+		if (oldSeq !== undefined) {
+			scopeMutationSeq.set(canonical, Math.max(scopeMutationSeq.get(canonical) ?? 0, oldSeq));
+			scopeMutationSeq.delete(oldKey);
+		}
+		migrateStreamScope(oldKey, canonical);
+	}
+	return { canonical, migratedKeys };
+}
+
+function mergeTerminalLists(existing: TerminalInfo[], incoming: TerminalInfo[]): TerminalInfo[] {
+	const byId = new Map<string, TerminalInfo>();
+	for (const item of incoming) byId.set(item.id, item);
+	for (const item of existing) byId.set(item.id, item);
+	return [...byId.values()];
+}
+
+function migrateClientStateKeys(prev: TerminalClientState, migratedKeys: readonly string[], canonical: string): TerminalClientState {
+	if (migratedKeys.length === 0 || !canonical) return prev;
+	let changed = false;
+	const nextByScope = { ...prev.byScope };
+	const nextActive = { ...prev.activeIdByScope };
+	let mergedTerminals = nextByScope[canonical] ? [...nextByScope[canonical]!] : undefined;
+	let nextActiveId = nextActive[canonical];
+
+	for (const oldKey of migratedKeys) {
+		if (oldKey === canonical) continue;
+		if (Object.prototype.hasOwnProperty.call(nextByScope, oldKey)) {
+			const oldList = nextByScope[oldKey] ?? [];
+			mergedTerminals = mergedTerminals ? mergeTerminalLists(mergedTerminals, oldList) : [...oldList];
+			delete nextByScope[oldKey];
+			changed = true;
+		}
+		if (Object.prototype.hasOwnProperty.call(nextActive, oldKey)) {
+			if (!nextActiveId && nextActive[oldKey]) nextActiveId = nextActive[oldKey];
+			delete nextActive[oldKey];
+			changed = true;
+		}
+	}
+
+	if (!changed) return prev;
+	if (mergedTerminals !== undefined) nextByScope[canonical] = mergedTerminals;
+	if (nextActiveId) nextActive[canonical] = nextActiveId;
+	return {
+		...prev,
+		byScope: nextByScope,
+		activeIdByScope: nextActive,
+	};
 }
 
 function notifyStore(): void {
@@ -99,7 +220,13 @@ export function getTerminalClientState(): TerminalClientState {
 }
 
 export function terminalsForScope(state: TerminalClientState, scopeKey: string): TerminalInfo[] {
-	return state.byScope[scopeKey] ?? EMPTY_TERMINALS;
+	const resolved = resolveClientScope(scopeKey);
+	return state.byScope[resolved] ?? state.byScope[scopeKey] ?? EMPTY_TERMINALS;
+}
+
+export function activeTerminalIdForScope(state: TerminalClientState, scopeKey: string): string | undefined {
+	const resolved = resolveClientScope(scopeKey);
+	return state.activeIdByScope[resolved] ?? state.activeIdByScope[scopeKey];
 }
 
 export function resetTerminalClientState(): void {
@@ -117,6 +244,8 @@ export function resetTerminalClientState(): void {
 	pendingInputById.clear();
 	activeInputPumpById.clear();
 	inflightRefreshByScope.clear();
+	canonicalScopeByRaw.clear();
+	mutationTick = 0;
 	scopeMutationSeq.clear();
 	notifyStore();
 }
@@ -169,34 +298,39 @@ function handleBusEvent(event: TerminalBusEvent): void {
 		case "terminal_closed":
 			removeTerminalInfo(event.sessionPath, event.terminalId);
 			return;
-		case "terminal_cleanup_failed":
+		case "terminal_cleanup_failed": {
+			const scopeKey = resolveClientScope(event.sessionPath) || event.sessionPath;
 			updateState((prev) => ({
 				...prev,
 				cleanup: [
 					...prev.cleanup.filter((item) => item.id !== event.terminalId),
-					{ id: event.terminalId, sessionPath: event.sessionPath, message: event.message },
+					{ id: event.terminalId, sessionPath: scopeKey, message: event.message },
 				],
 			}));
 			return;
+		}
 	}
 }
 
 function upsertTerminalInfo(info: TerminalInfo): void {
+	const scopeKey = resolveClientScope(info.sessionPath);
+	if (!scopeKey) return;
 	updateState((prev) => {
-		const list = prev.byScope[info.sessionPath] ?? [];
+		const list = prev.byScope[scopeKey] ?? [];
 		const index = list.findIndex((item) => item.id === info.id);
 		const nextList = index === -1 ? [...list, info] : list.map((item, i) => (i === index ? info : item));
 		return {
 			...prev,
-			byScope: { ...prev.byScope, [info.sessionPath]: nextList },
-			activeIdByScope: prev.activeIdByScope[info.sessionPath]
+			byScope: { ...prev.byScope, [scopeKey]: nextList },
+			activeIdByScope: prev.activeIdByScope[scopeKey]
 				? prev.activeIdByScope
-				: { ...prev.activeIdByScope, [info.sessionPath]: info.id },
+				: { ...prev.activeIdByScope, [scopeKey]: info.id },
 		};
 	});
 }
 
-function removeTerminalInfo(scopeKey: string, id: string): void {
+function removeTerminalInfo(rawScopeKey: string, id: string): void {
+	const scopeKey = resolveClientScope(rawScopeKey);
 	updateState((prev) => {
 		const list = prev.byScope[scopeKey] ?? [];
 		if (!list.some((item) => item.id === id)) return prev;
@@ -216,31 +350,40 @@ function removeTerminalInfo(scopeKey: string, id: string): void {
 }
 
 export function setActiveTerminalId(scopeKey: string, id: string): void {
+	const resolved = resolveClientScope(scopeKey);
+	if (!resolved) return;
 	updateState((prev) => ({
 		...prev,
-		activeIdByScope: { ...prev.activeIdByScope, [scopeKey]: id },
+		activeIdByScope: { ...prev.activeIdByScope, [resolved]: id },
 	}));
 }
 
-export function retainTerminalStream(scopeKey: string): () => void {
+export function retainTerminalStream(rawScopeKey: string): () => void {
+	const scopeKey = resolveClientScope(rawScopeKey);
 	if (!scopeKey || typeof window === "undefined") return () => {};
-	const stream = streamsByScope.get(scopeKey) ?? { references: 0, stop: startTerminalStream(scopeKey) };
-	stream.references += 1;
-	streamsByScope.set(scopeKey, stream);
+	let stream = streamsByScope.get(scopeKey);
+	if (!stream) {
+		stream = { scopeKey, references: 0, stop: () => {} };
+		stream.stop = startTerminalStream(stream);
+		streamsByScope.set(scopeKey, stream);
+	}
+	const activeStream = resolveStreamEntry(stream);
+	activeStream.references += 1;
 	let released = false;
 	return () => {
 		if (released) return;
 		released = true;
-		stream.references = Math.max(0, stream.references - 1);
-		if (stream.references === 0) {
-			stream.stop();
-			if (streamsByScope.get(scopeKey) === stream) streamsByScope.delete(scopeKey);
+		const current = resolveStreamEntry(activeStream);
+		current.references = Math.max(0, current.references - 1);
+		if (current.references === 0) {
+			current.stop();
+			if (streamsByScope.get(current.scopeKey) === current) streamsByScope.delete(current.scopeKey);
 		}
 	};
 }
 
-function startTerminalStream(scopeKey: string): () => void {
-	const url = `/api/terminal/events?${new URLSearchParams({ scope: scopeKey })}`;
+function startTerminalStream(stream: StreamEntry): () => void {
+	const url = `/api/terminal/events?${new URLSearchParams({ scope: stream.scopeKey })}`;
 	let hadStreamOpen = false;
 	const processPayload = (raw: string) => {
 		try {
@@ -249,7 +392,15 @@ function startTerminalStream(scopeKey: string): () => void {
 				emitResync();
 				return;
 			}
-			if (event && typeof event.type === "string" && "sessionPath" in event && event.sessionPath === scopeKey) handleBusEvent(event as TerminalBusEvent);
+			if (
+				event
+				&& typeof event.type === "string"
+				&& "sessionPath" in event
+				&& typeof event.sessionPath === "string"
+				&& resolveClientScope(event.sessionPath) === resolveClientScope(stream.scopeKey)
+			) {
+				handleBusEvent(event as TerminalBusEvent);
+			}
 		} catch {
 			emitResync();
 		}
@@ -377,25 +528,32 @@ function extractTerminalInfo(data: unknown): TerminalInfo | null {
  * Updates the client store with the terminal state returned by the host.
  */
 export async function interruptTerminal(scopeKey: string, id: string): Promise<TerminalInfo> {
+	const resolvedScope = resolveClientScope(scopeKey);
 	const res = await fetch(`/api/terminal/${encodeURIComponent(id)}/interrupt`, {
 		method: "POST",
-		headers: terminalRequestHeaders(id, scopeKey),
+		headers: terminalRequestHeaders(id, resolvedScope),
 		body: JSON.stringify({}),
 	});
 	const data = await unwrapResponse<unknown>(res);
 	const terminal = extractTerminalInfo(data);
 	if (terminal) {
-		bumpScopeMutation(scopeKey || terminal.sessionPath);
+		const { canonical: targetScope, migratedKeys } = registerScopeAlias(resolvedScope || scopeKey, terminal.sessionPath);
+		const scope = targetScope || resolveClientScope(terminal.sessionPath);
+		bumpScopeMutation(scope);
+		if (migratedKeys.length > 0 && scope) {
+			updateState((prev) => migrateClientStateKeys(prev, migratedKeys, scope));
+		}
 		upsertTerminalInfo(terminal);
 		return terminal;
 	}
-	const existing = terminalsForScope(currentState, scopeKey).find((item) => item.id === id)
+	const existing = terminalsForScope(currentState, resolvedScope).find((item) => item.id === id)
 		?? Object.values(currentState.byScope).flat().find((item) => item.id === id);
 	if (existing) return existing;
 	throw new TerminalApiError(res.status, "Invalid interrupt response");
 }
 
 export async function refreshTerminalState(options: { sessionPath: string; cwd: string; scopeKey: string }): Promise<{
+	scopeKey: string;
 	support: TerminalSupport;
 	environment: TerminalEnvironment;
 	shells: TerminalShell[];
@@ -403,15 +561,17 @@ export async function refreshTerminalState(options: { sessionPath: string; cwd: 
 	terminals: TerminalInfo[];
 	cleanup: TerminalCleanupFailure[];
 }> {
-	const inflight = inflightRefreshByScope.get(options.scopeKey);
+	const requestScope = resolveClientScope(options.scopeKey);
+	const inflight = inflightRefreshByScope.get(requestScope);
 	if (inflight) return inflight;
-	const startSeq = scopeMutationSeq.get(options.scopeKey) ?? 0;
+	const startTick = mutationTick;
 	const request = (async () => {
 		const params = new URLSearchParams();
 		if (options.sessionPath) params.set("sessionPath", options.sessionPath);
 		if (options.cwd) params.set("cwd", options.cwd);
 		const res = await fetch(`/api/terminal?${params.toString()}`, { cache: "no-store" });
 		const data = await unwrapResponse<{
+			scopeKey?: string;
 			support?: TerminalSupport;
 			environment?: TerminalEnvironment;
 			shells?: TerminalShell[];
@@ -422,7 +582,10 @@ export async function refreshTerminalState(options: { sessionPath: string; cwd: 
 		const terminals = Array.isArray(data?.terminals) ? data.terminals : [];
 		const shells = Array.isArray(data?.shells) ? data.shells : [];
 		const cleanup = Array.isArray(data?.cleanup) ? data.cleanup : [];
+		const serverScope = typeof data?.scopeKey === "string" ? canonicalizeTerminalScopeKey(data.scopeKey) : "";
+		const { canonical: targetScope, migratedKeys } = registerScopeAlias(options.scopeKey, serverScope);
 		const normalized = {
+			scopeKey: targetScope,
 			support: data?.support ?? null,
 			environment: data?.environment ?? null,
 			shells,
@@ -431,27 +594,42 @@ export async function refreshTerminalState(options: { sessionPath: string; cwd: 
 			cleanup,
 		};
 		// 若请求在途期间该作用域发生过新建/关闭变更，避免旧快照覆盖新状态。
-		if ((scopeMutationSeq.get(options.scopeKey) ?? 0) === startSeq) {
+		const mutatedDuringFetch = targetScope ? (scopeMutationSeq.get(targetScope) ?? 0) > startTick : false;
+		if (!mutatedDuringFetch) {
 			updateState((prev) => {
-				const currentActive = prev.activeIdByScope[options.scopeKey];
+				const migrated = migrateClientStateKeys(prev, migratedKeys, targetScope);
+				if (!targetScope) {
+					return {
+						...migrated,
+						support: normalized.support ?? migrated.support,
+						environment: normalized.environment ?? migrated.environment,
+						shells: normalized.shells,
+						defaultShell: normalized.defaultShell,
+						cleanup: normalized.cleanup,
+					};
+				}
+				const currentActive = migrated.activeIdByScope[targetScope];
 				const stillPresent = currentActive && terminals.some((item) => item.id === currentActive);
-				const nextActive = { ...prev.activeIdByScope };
-				if (stillPresent) nextActive[options.scopeKey] = currentActive;
-				else if (terminals.length > 0) nextActive[options.scopeKey] = terminals[0]!.id;
-				else delete nextActive[options.scopeKey];
+				const nextActive = { ...migrated.activeIdByScope };
+				if (stillPresent) nextActive[targetScope] = currentActive;
+				else if (terminals.length > 0) nextActive[targetScope] = terminals[0]!.id;
+				else delete nextActive[targetScope];
 				return {
-					...prev,
-					support: normalized.support ?? prev.support,
-					environment: normalized.environment ?? prev.environment,
+					...migrated,
+					support: normalized.support ?? migrated.support,
+					environment: normalized.environment ?? migrated.environment,
 					shells: normalized.shells,
 					defaultShell: normalized.defaultShell,
 					cleanup: normalized.cleanup,
-					byScope: { ...prev.byScope, [options.scopeKey]: terminals },
+					byScope: { ...migrated.byScope, [targetScope]: terminals },
 					activeIdByScope: nextActive,
 				};
 			});
+		} else if (migratedKeys.length > 0 && targetScope) {
+			updateState((prev) => migrateClientStateKeys(prev, migratedKeys, targetScope));
 		}
 		return {
+			scopeKey: targetScope,
 			support: normalized.support ?? { available: false },
 			environment: normalized.environment ?? { cwd: options.cwd, maxCols: 500, maxRows: 200, maxInputBytes: 65536, scrollback: 1000 },
 			shells: normalized.shells,
@@ -460,12 +638,12 @@ export async function refreshTerminalState(options: { sessionPath: string; cwd: 
 			cleanup: normalized.cleanup,
 		};
 	})();
-	inflightRefreshByScope.set(options.scopeKey, request);
+	inflightRefreshByScope.set(requestScope, request);
 	try {
 		return await request;
 	} finally {
-		if (inflightRefreshByScope.get(options.scopeKey) === request) {
-			inflightRefreshByScope.delete(options.scopeKey);
+		if (inflightRefreshByScope.get(requestScope) === request) {
+			inflightRefreshByScope.delete(requestScope);
 		}
 	}
 }
@@ -491,14 +669,17 @@ export async function createTerminalTab(input: {
 		}),
 	});
 	const { terminal } = await unwrapResponse<{ terminal: TerminalInfo }>(res);
-	bumpScopeMutation(terminal.sessionPath);
+	const { canonical: targetScope, migratedKeys } = registerScopeAlias(input.scopeKey, terminal.sessionPath);
+	const scopeKey = targetScope || resolveClientScope(terminal.sessionPath);
+	bumpScopeMutation(scopeKey);
 	updateState((prev) => {
-		const list = prev.byScope[terminal.sessionPath] ?? [];
+		const migrated = migrateClientStateKeys(prev, migratedKeys, scopeKey);
+		const list = migrated.byScope[scopeKey] ?? [];
 		const nextList = list.some((item) => item.id === terminal.id) ? list : [...list, terminal];
 		return {
-			...prev,
-			byScope: { ...prev.byScope, [terminal.sessionPath]: nextList },
-			activeIdByScope: { ...prev.activeIdByScope, [terminal.sessionPath]: terminal.id },
+			...migrated,
+			byScope: { ...migrated.byScope, [scopeKey]: nextList },
+			activeIdByScope: { ...migrated.activeIdByScope, [scopeKey]: terminal.id },
 		};
 	});
 	return terminal;
@@ -629,21 +810,22 @@ export async function closeTerminalTab(
 	id: string,
 	options?: { optimistic?: boolean },
 ): Promise<boolean> {
+	const resolvedScope = resolveClientScope(scopeKey);
 	const optimistic = options?.optimistic !== false;
-	const previousInfo = terminalsForScope(currentState, scopeKey).find((item) => item.id === id);
+	const previousInfo = terminalsForScope(currentState, resolvedScope).find((item) => item.id === id);
 	const commitRemoval = () => {
-		bumpScopeMutation(scopeKey);
-		removeTerminalInfo(scopeKey, id);
+		bumpScopeMutation(resolvedScope);
+		removeTerminalInfo(resolvedScope, id);
 	};
 	if (optimistic) commitRemoval();
 	try {
-		const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE", headers: terminalRequestHeaders(id, scopeKey) });
+		const res = await fetch(`/api/terminal/${encodeURIComponent(id)}`, { method: "DELETE", headers: terminalRequestHeaders(id, resolvedScope) });
 		const { closed } = await unwrapResponse<{ closed: boolean }>(res);
 		if (!optimistic) commitRemoval();
 		return closed;
 	} catch (error) {
 		if (optimistic && previousInfo) {
-			bumpScopeMutation(scopeKey);
+			bumpScopeMutation(resolvedScope);
 			upsertTerminalInfo(previousInfo);
 		}
 		throw error;
@@ -651,8 +833,9 @@ export async function closeTerminalTab(
 }
 
 export function detachTerminal(id: string, attachmentId: string, scopeKey = terminalScopeOf(id)): void {
+	const resolvedScope = resolveClientScope(scopeKey);
 	const url = `/api/terminal/${encodeURIComponent(id)}/detach`;
-	const body = JSON.stringify({ attachmentId, scopeKey });
+	const body = JSON.stringify({ attachmentId, scopeKey: resolvedScope });
 	if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
 		const blob = new Blob([body], { type: "application/json" });
 		if (navigator.sendBeacon(url, blob)) return;
@@ -667,11 +850,12 @@ export function detachTerminal(id: string, attachmentId: string, scopeKey = term
 
 function terminalScopeOf(id: string): string {
 	for (const [scopeKey, terminals] of Object.entries(currentState.byScope)) {
-		if (terminals.some((terminal) => terminal.id === id)) return scopeKey;
+		if (terminals.some((terminal) => terminal.id === id)) return resolveClientScope(scopeKey);
 	}
 	return "";
 }
 
 function terminalRequestHeaders(id: string, scopeKey = terminalScopeOf(id)): Record<string, string> {
-	return { "Content-Type": "application/json", "X-PiWeb-Terminal-Scope": encodeURIComponent(scopeKey) };
+	const resolvedScope = resolveClientScope(scopeKey);
+	return { "Content-Type": "application/json", "X-PiWeb-Terminal-Scope": encodeURIComponent(resolvedScope) };
 }

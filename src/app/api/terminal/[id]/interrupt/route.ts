@@ -8,7 +8,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 	try {
 		const hasScope = req.headers.has("x-piweb-terminal-scope") || new URL(req.url).searchParams.has("scope");
 		const body = !hasScope && req.body ? await parseJsonBody(req) : undefined;
-		assertTerminalRequestScope(req, id, body);
+		await assertTerminalRequestScope(req, id, body);
 		const terminal = getTerminalManager().interrupt(id);
 		return jsonOk({ terminal });
 	} catch (error) {

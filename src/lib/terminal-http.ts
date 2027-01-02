@@ -1,9 +1,11 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
-import { encodeSessionId } from "@/lib/agent-paths";
-import { BoundaryError, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
+import { encodeSessionId, getAgentDir } from "@/lib/agent-paths";
+import { BoundaryError, isPathInside, resolveSessionPath, resolveWorkspacePath } from "@/lib/path-security";
 import { getTerminalManager, TerminalError } from "@/lib/terminal-manager";
-import { normalizeTerminalScopeKey } from "@/lib/terminal-types";
+import { canonicalizeTerminalScopeKey, normalizeTerminalScopeKey } from "@/lib/terminal-types";
 
 export function jsonOk(data: unknown, status = 200): NextResponse {
 	return NextResponse.json({ success: true, data }, { status, headers: { "Cache-Control": "no-store" } });
@@ -49,8 +51,132 @@ export function terminalRequestScope(req: Request, body?: Record<string, unknown
 	return scope.trim();
 }
 
-export function assertTerminalRequestScope(req: Request, id: string, body?: Record<string, unknown>): void {
-	getTerminalManager().assertScope(id, terminalRequestScope(req, body));
+function hasParentTraversal(rawPath: string): boolean {
+	return /(?:^|[\\/])\.\.(?:$|[\\/])/.test(rawPath);
+}
+
+function isAbsoluteScopePath(rawPath: string): boolean {
+	return path.posix.isAbsolute(rawPath) || /^[a-zA-Z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+}
+
+function isNativeAbsolutePath(rawPath: string): boolean {
+	if (process.platform === "win32") {
+		return /^[a-zA-Z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+	}
+	return path.isAbsolute(rawPath);
+}
+
+function isNotFoundBoundaryError(error: unknown): boolean {
+	if (error instanceof BoundaryError) {
+		return error.code === "NOT_FOUND" || /not found/i.test(error.message);
+	}
+	return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+async function resolveExistingAncestorPath(rawPath: string): Promise<string> {
+	const trimmed = rawPath.trim();
+	if (!isNativeAbsolutePath(trimmed)) return trimmed;
+	const resolved = path.resolve(trimmed);
+	let current = resolved;
+	for (;;) {
+		try {
+			const real = await fs.realpath(current);
+			const rel = path.relative(current, resolved);
+			return rel ? path.join(real, rel) : real;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException | null)?.code;
+			if (code !== "ENOENT") throw error;
+			const parent = path.dirname(current);
+			if (parent === current) return resolved;
+			current = parent;
+		}
+	}
+}
+
+async function resolveCanonicalSessionFile(resolved: string): Promise<string> {
+	try {
+		return await fs.realpath(resolved);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code !== "ENOENT") throw error;
+		return resolveExistingAncestorPath(resolved);
+	}
+}
+
+async function isInsideSessionStore(rawScope: string): Promise<boolean> {
+	const sessionsRoot = path.join(getAgentDir(), "sessions");
+	const realRoot = await fs.realpath(sessionsRoot).catch(() => path.resolve(sessionsRoot));
+	const resolvedScope = isNativeAbsolutePath(rawScope) ? path.resolve(rawScope) : rawScope;
+	if (isPathInside(sessionsRoot, resolvedScope) || isPathInside(realRoot, resolvedScope)) {
+		return true;
+	}
+	if (isNativeAbsolutePath(rawScope)) {
+		const parent = await resolveExistingAncestorPath(path.dirname(resolvedScope)).catch(() => null);
+		if (parent && (isPathInside(sessionsRoot, parent) || isPathInside(realRoot, parent))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+async function canonicalizeScopeString(rawScope: string): Promise<string> {
+	if (rawScope.startsWith("workspace:")) {
+		const rawCwd = rawScope.slice("workspace:".length);
+		if (hasParentTraversal(rawCwd)) {
+			throw new BoundaryError("invalid workspace path");
+		}
+		try {
+			const realCwd = await resolveWorkspacePath(rawCwd);
+			return normalizeTerminalScopeKey("", realCwd);
+		} catch (error) {
+			if (!isNotFoundBoundaryError(error)) throw error;
+			const trimmed = rawCwd.trim();
+			if (!isAbsoluteScopePath(trimmed)) throw error;
+			const resolvedMissing = await resolveExistingAncestorPath(trimmed);
+			return normalizeTerminalScopeKey("", resolvedMissing);
+		}
+	}
+
+	if (hasParentTraversal(rawScope) || !isAbsoluteScopePath(rawScope)) {
+		throw new BoundaryError("invalid session path");
+	}
+	try {
+		const resolved = await resolveSessionPath(encodeSessionId(rawScope), { allowPending: true });
+		const canonical = await resolveCanonicalSessionFile(resolved);
+		return canonicalizeTerminalScopeKey(canonical);
+	} catch (error) {
+		if (!(error instanceof BoundaryError)) throw error;
+		if (error.message === "session is not a file") throw error;
+		if (error.message === "session path escapes the Pi session store" && await isInsideSessionStore(rawScope)) {
+			throw error;
+		}
+		return canonicalizeTerminalScopeKey(rawScope);
+	}
+}
+
+export async function resolveTerminalRequestScope(req: Request, body?: Record<string, unknown>): Promise<string> {
+	const rawScope = terminalRequestScope(req, body);
+	return canonicalizeScopeString(rawScope);
+}
+
+export async function assertTerminalRequestScope(req: Request, id: string, body?: Record<string, unknown>): Promise<void> {
+	const resolvedScope = await resolveTerminalRequestScope(req, body);
+	const manager = getTerminalManager();
+	const stored = typeof manager.list === "function"
+		? manager.list().find((item) => item.id === id)
+		: undefined;
+	const failure = !stored && typeof manager.cleanupFailures === "function"
+		? manager.cleanupFailures().find((item) => item.id === id)
+		: undefined;
+	const recordScope = stored?.sessionPath ?? failure?.sessionPath;
+	if (recordScope !== undefined && recordScope !== resolvedScope) {
+		const canonicalRecordScope = await canonicalizeScopeString(recordScope).catch(() => canonicalizeTerminalScopeKey(recordScope));
+		if (canonicalRecordScope === resolvedScope) {
+			manager.assertScope(id, recordScope);
+			return;
+		}
+	}
+	manager.assertScope(id, resolvedScope);
 }
 
 export function requireNonEmptyString(body: Record<string, unknown>, field: string): string {
@@ -81,7 +207,7 @@ export async function resolveTerminalScope(options: { sessionPath?: unknown; cwd
 	const rawSession = typeof options.sessionPath === "string" ? options.sessionPath.trim() : "";
 	const rawCwd = typeof options.cwd === "string" ? options.cwd.trim() : "";
 	const canonicalSession = rawSession
-		? await resolveSessionPath(encodeSessionId(rawSession), { allowPending: true })
+		? await resolveCanonicalSessionFile(await resolveSessionPath(encodeSessionId(rawSession), { allowPending: true }))
 		: "";
 	let realCwd = "";
 	if (rawCwd || options.requireWorkspace) {

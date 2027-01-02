@@ -121,10 +121,43 @@ export type TerminalBusEvent =
 		busSeq?: number;
 	};
 
+const WINDOWS_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/;
+
+function canonicalizeScopePath(rawPath: string): string {
+	const trimmed = rawPath.trim();
+	if (!trimmed) return "";
+	if (WINDOWS_DRIVE_PATH_RE.test(trimmed)) {
+		const normalized = trimmed[0]!.toUpperCase() + ":" + trimmed.slice(2).replace(/[\\/]+/g, "\\");
+		return normalized.length > 3 ? normalized.replace(/\\+$/, "") : normalized;
+	}
+	if (trimmed.startsWith("\\\\")) {
+		const rest = trimmed.slice(2).replace(/[\\/]+/g, "\\").replace(/\\+$/, "");
+		return rest ? `\\\\${rest}` : "\\\\";
+	}
+	if (trimmed.startsWith("/")) {
+		const collapsed = trimmed.replace(/\/+/g, "/");
+		const stripped = collapsed.replace(/[\\/]+$/, "");
+		return stripped || "/";
+	}
+	const stripped = trimmed.replace(/[\\/]+$/, "");
+	return stripped || trimmed;
+}
+
+/** Pure string-level canonicalization for terminal scope keys shared between server and client. */
+export function canonicalizeTerminalScopeKey(scopeKey: string): string {
+	const trimmed = typeof scopeKey === "string" ? scopeKey.trim() : "";
+	if (!trimmed) return "";
+	if (trimmed.startsWith("workspace:")) {
+		const pathPart = canonicalizeScopePath(trimmed.slice("workspace:".length));
+		return pathPart ? `workspace:${pathPart}` : "";
+	}
+	return canonicalizeScopePath(trimmed);
+}
+
 /** Canonicalize terminal owner scope: active session path, or workspace fallback in Hero view. */
 export function normalizeTerminalScopeKey(sessionPath?: string | null, cwd?: string | null): string {
-	const cleanSession = typeof sessionPath === "string" ? sessionPath.trim() : "";
-	if (cleanSession) return cleanSession;
-	const cleanCwd = typeof cwd === "string" ? cwd.trim() : "";
-	return cleanCwd ? `workspace:${cleanCwd}` : "";
+	const cleanSession = typeof sessionPath === "string" ? canonicalizeScopePath(sessionPath) : "";
+	if (cleanSession) return canonicalizeTerminalScopeKey(cleanSession);
+	const cleanCwd = typeof cwd === "string" ? canonicalizeScopePath(cwd) : "";
+	return cleanCwd ? canonicalizeTerminalScopeKey(`workspace:${cleanCwd}`) : "";
 }

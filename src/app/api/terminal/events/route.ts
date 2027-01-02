@@ -1,6 +1,6 @@
 import { getTerminalManager } from "@/lib/terminal-manager";
 import type { TerminalBusEvent } from "@/lib/terminal-types";
-import { jsonTerminalError, terminalRequestScope } from "@/lib/terminal-http";
+import { jsonTerminalError, resolveTerminalRequestScope } from "@/lib/terminal-http";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,7 @@ const POLL_HOLD_MS = 25_000;
 
 export async function GET(req: Request) {
 	let scope: string;
-	try { scope = terminalRequestScope(req); }
+	try { scope = await resolveTerminalRequestScope(req); }
 	catch (error) { return jsonTerminalError(error, "读取终端事件失败"); }
 	const manager = getTerminalManager();
 	const poll = new URL(req.url).searchParams.get("poll") === "1";

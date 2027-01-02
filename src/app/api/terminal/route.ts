@@ -12,6 +12,7 @@ export async function GET(req: Request) {
 		const manager = getTerminalManager();
 		const shells = manager.shells();
 		return jsonOk({
+			scopeKey,
 			support: manager.support(),
 			environment: manager.environment(realCwd),
 			shells,

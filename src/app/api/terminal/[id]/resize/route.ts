@@ -7,7 +7,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 	const { id } = await params;
 	try {
 		const body = await parseJsonBody(req);
-		assertTerminalRequestScope(req, id, body);
+		await assertTerminalRequestScope(req, id, body);
 		getTerminalManager().resize(
 			id,
 			requireNonEmptyString(body, "attachmentId"),
