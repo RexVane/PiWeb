@@ -92,10 +92,12 @@ describe("ChatInput inline queue editing", () => {
 		fireEvent.keyDown(view.textarea, { key: "ArrowUp" });
 		expect((screen.getByRole("textbox", { name: "编辑待发消息" }) as HTMLTextAreaElement).value).toBe("最近的消息"); expect(view.onClearQueue).not.toHaveBeenCalled();
 	});
-	it("drop still clears the queue without restoring text", async () => {
-		const view = renderQueued({ steering: ["要丢弃的"], followUp: [] });
+	it("clearing the queue restores cleared text and images into the draft instead of dropping them", async () => {
+		const view = renderQueued({ steering: ["要取回的插话"], followUp: ["要取回的排队"] });
+		fireEvent.change(view.textarea, { target: { value: "已有草稿" } });
 		fireEvent.click(screen.getByRole("button", { name: "丢弃" }));
-		await waitFor(() => expect(view.onClearQueue).toHaveBeenCalledTimes(1)); expect(view.textarea.value).toBe("");
+		await waitFor(() => expect(view.onClearQueue).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(view.textarea.value).toBe("要取回的插话\n\n要取回的排队\n\n已有草稿"));
 	});
 	it("send-now is the last footer button and recovers text on failure", async () => {
 		const view = renderQueued({ steering: ["立刻回答"], followUp: [] });

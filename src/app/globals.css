@@ -6332,3 +6332,40 @@ body[data-ds-dark-theme] .pw-favicon[data-github="true"] {
 	color: var(--dsw-label-caption);
 	font-size: var(--piweb-chat-font-t);
 }
+
+/* Esc 停止二次确认轻提示 */
+.pw-esc-confirm-hint {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	border-radius: 10px;
+	background: rgba(34, 34, 37, 0.97);
+	color: #f2f2f3;
+	font-size: 12px;
+	line-height: 1.4;
+	white-space: nowrap;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+	animation: pw-in 160ms var(--isx-ease, ease-out) both;
+}
+
+/* 思考步骤行内折叠小箭头：展开时顺滑旋转 90°，与 ActivityRun 一致 */
+.pw-step[data-kind="think"] button.pw-line > .pw-disclosure {
+	margin-inline: -2px -1px;
+	transition: transform 180ms var(--isx-ease), color 160ms var(--isx-ease);
+}
+.pw-step[data-kind="think"] button.pw-line[aria-expanded="true"] > .pw-disclosure {
+	transform: rotate(90deg);
+	color: var(--dsw-label-primary);
+}
+.pw-phase-body > .pw-step[data-kind="think"] .pw-disclosure {
+	display: inline-flex;
+}
+@media (prefers-reduced-motion: reduce) {
+	.pw-esc-confirm-hint {
+		animation: none;
+	}
+	.pw-step[data-kind="think"] button.pw-line > .pw-disclosure {
+		transition: none;
+	}
+}

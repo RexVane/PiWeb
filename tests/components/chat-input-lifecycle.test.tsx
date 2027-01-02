@@ -159,7 +159,7 @@ describe("ChatInput acceptance and attachments", () => {
 	it("dismisses composer errors via close button, new send, or 6s timeout", async () => {
 		const onClearUploadError = vi.fn();
 		const nextSend = deferred<{ success: boolean; error?: string }>();
-		const onSend = vi.fn(() => nextSend.promise);
+		const onSend = vi.fn((): Promise<{ success: boolean; error?: string; errorCode?: string }> => nextSend.promise);
 		render(<ChatInput {...props({ uploadFailure: "上传失败：network", onClearUploadError, onSend })} />);
 
 		expect(screen.getByRole("alert").textContent).toContain("上传失败：network");
@@ -169,9 +169,9 @@ describe("ChatInput acceptance and attachments", () => {
 
 		const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
 		fireEvent.change(textarea, { target: { value: "first" } });
-		onSend.mockResolvedValueOnce({ success: false, error: "session is busy accepting another command" });
+		onSend.mockResolvedValueOnce({ success: false, error: "session is busy accepting another command", errorCode: "SESSION_COMMAND_BUSY" });
 		fireEvent.keyDown(textarea, { key: "Enter" });
-		await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("session is busy accepting another command"));
+		await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("当前会话正忙，请稍后再发送"));
 
 		onSend.mockImplementationOnce(() => nextSend.promise);
 		fireEvent.keyDown(textarea, { key: "Enter" });

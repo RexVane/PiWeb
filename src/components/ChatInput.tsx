@@ -33,8 +33,10 @@ import "@/components/chat-input/composer.css";
 import { ModelSelector, type ModelChoice } from "@/components/ModelSelector";
 const DirectoryPicker = dynamic(() => import("@/components/DirectoryPicker").then((m) => m.DirectoryPicker), { ssr: false });
 import { useComposerT } from "@/i18n-composer-kettu";
+import { useI18n } from "@/i18n";
 import { useWorkspaceFiles } from "@/hooks/useWorkspaceFiles";
 import { fmtBytes } from "@/lib/format";
+import { getUiPrefs } from "@/lib/ui-prefs";
 import { otherBehavior, useEnterBehavior } from "@/lib/enter-behavior";
 import { atToken, candidateText, suggestPaths, type PathCandidate } from "@/lib/workspace-index";
 import { slashCommandToken } from "@/lib/slash-command-token";
@@ -86,7 +88,7 @@ export interface DraftStore {
 }
 export const EMPTY_CHAT_DRAFT: ChatDraft = { text: "", images: [], uploads: [], references: [] };
 
-export type SendResult = { success: boolean; error?: string };
+export type SendResult = { success: boolean; error?: string; errorCode?: string };
 const MAX_UPLOAD_FILES = 16;
 const MAX_VISIBLE_REFERENCES = 4;
 /** 服务端同一时刻只收一个上传（多出来的直接 503）：一次选了多个文件就排队逐个发；切会话重挂载也共用这一条队 */
@@ -95,7 +97,37 @@ let uploadQueue: Promise<void> = Promise.resolve();
 const useComposerLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** abort / clearQueue / sendQueueNow 命令的返回：服务端清出来的排队文本，放回输入框用 */
-type QueueResult = { success?: boolean; error?: string; data?: { steering?: string[]; followUp?: string[]; images?: ImageAttachment[] } };
+type QueueResult = { success?: boolean; error?: string; errorCode?: string; data?: { steering?: string[]; followUp?: string[]; images?: ImageAttachment[] } };
+
+/** 服务端常见内部英文报错 → 本地化文案（支持 errorCode 或原始英文串匹配） */
+function localizeComposerError(error: string | undefined, errorCode: string | undefined, t: ReturnType<typeof useI18n>["t"]): string | undefined {
+	const code = errorCode ?? "";
+	const msg = (error ?? "").trim();
+	const lower = msg.toLowerCase();
+	if (
+		code === "SESSION_NOT_STREAMING" ||
+		/not accepting queued messages/i.test(msg)
+	) return t.composerErrNotStreaming;
+	if (
+		code === "SESSION_BUSY" ||
+		code === "SESSION_COMMAND_BUSY" ||
+		/session is busy/i.test(msg)
+	) return t.composerErrBusy;
+	if (
+		code === "EMPTY_PROMPT" ||
+		lower === "empty prompt"
+	) return t.composerErrEmpty;
+	if (
+		code === "PROMPT_ACCEPTANCE_PENDING" ||
+		/prompt acceptance pending/i.test(msg)
+	) return t.composerErrPending;
+	if (
+		code === "SESSION_DISPOSED" ||
+		/session is disposed/i.test(msg)
+	) return t.composerErrDisposed;
+	if (lower === "no session" || code === "NO_SESSION") return t.cmdRequiresSession;
+	return error;
+}
 
 export function ChatInput({
 	disabled,
@@ -175,7 +207,7 @@ export function ChatInput({
 	authByProvider: Record<string, boolean>;
 	queue: WebQueue;
 	commands?: SlashCommand[];
-	onCommand?: (name: string, args: string) => void;
+	onCommand?: (name: string, args: string) => void | SendResult | Promise<SendResult | void>;
 	onSend: (text: string, images: ImageAttachment[]) => Promise<SendResult> | SendResult;
 	onSteer: (text: string, images: ImageAttachment[]) => Promise<SendResult> | SendResult;
 	onFollowUp?: (text: string, images: ImageAttachment[]) => Promise<SendResult> | SendResult;
@@ -183,8 +215,8 @@ export function ChatInput({
 	onAbort: () => Promise<QueueResult | void> | void;
 	onSelectModel: (provider: string, id: string) => void;
 	onSelectLevel: (level: string) => void;
-	/** 清空队列并返回被丢弃的文本；编辑走单条消息的 onEditQueue，不清空队列。 */
-	onClearQueue?: () => Promise<QueueResult | void> | void;
+	/** 清空队列并返回被清掉的文本与图片，回填到输入框草稿避免误点丢失；编辑走单条消息的 onEditQueue。 */
+	onClearQueue?: () => Promise<QueueResult | void> | QueueResult | void;
 	onEditQueue?: (request: QueueEditRequest) => Promise<SendResult | void> | SendResult | void;
 	/** 打断当前回复并立即发送队列里的待发消息 */
 	onSendQueueNow?: () => Promise<QueueResult | void> | void;
@@ -284,6 +316,7 @@ export function ChatInput({
 	const [pastedHighlight, setPastedHighlight] = useState<{ from: number; to: number } | null>(null);
 	const [chipMenu, setChipMenu] = useState<{ token: ComposerToken; x: number; y: number } | null>(null);
 	const { t } = useComposerT();
+	const { t: baseT } = useI18n();
 	const isBlocked = !model?.id;
 	const enterBehavior = useEnterBehavior();
 	const handleRemoveImage = useCallback((index: number) => {
@@ -314,9 +347,11 @@ export function ChatInput({
 	if (queueEditing && !queuedRows.some((row) => row.key === queueEditing.key)) queuedRows.push(queueEditing);
 	const startQueueEdit = (row: (typeof queuedRows)[number]) => {
 		if (!onEditQueue || !row.revision || queueSending || queueEditing) return;
+		queueEditorTextRef.current = row.text;
 		setQueueEditing(row);
 	};
 	const closeQueueEdit = () => { setQueueEditing(null); taRef.current?.focus(); };
+	const queueEditorTextRef = useRef("");
 	const saveQueueEdit = async (text: string) => {
 		if (!queueEditing || !onEditQueue) return { success: false, error: t.apiErrorQueueEditUnsupported };
 		const result = await onEditQueue({ kind: queueEditing.kind, index: queueEditing.index, revision: queueEditing.revision, text });
@@ -509,13 +544,14 @@ export function ChatInput({
 		setCmdDismissed(true);
 		try {
 			const result = await onSend(`/${entry.name}`, []);
-			if (!result?.success) throw new Error(result?.error || "Command failed");
+			if (!result?.success) throw new Error(localizeComposerError(result?.error, result?.errorCode, baseT) || "Command failed");
 		} catch (error) {
 			setText((previous) => previous === remaining ? original : previous);
 			if (mountedRef.current) {
 				setCommandCaret(commandToken?.tokenEnd ?? original.length);
 				setCmdDismissed(false);
-				setAttachmentError(error instanceof Error ? error.message : String(error));
+				const raw = error instanceof Error ? error.message : String(error);
+				setAttachmentError(localizeComposerError(raw, undefined, baseT) || raw);
 			}
 		} finally {
 			sendingRef.current = false;
@@ -524,17 +560,43 @@ export function ChatInput({
 		}
 	};
 
+	const runBuiltinCommand = async (name: string, args: string): Promise<boolean> => {
+		try {
+			const res = await onCommand?.(name, args);
+			if (res && res.success === false) {
+				if (mountedRef.current && res.error) setAttachmentError(localizeComposerError(res.error, res.errorCode, baseT) || res.error);
+				return false;
+			}
+			return true;
+		} catch (error) {
+			if (mountedRef.current) {
+				const raw = error instanceof Error ? error.message : String(error);
+				setAttachmentError(localizeComposerError(raw, undefined, baseT) || raw);
+			}
+			return false;
+		} finally {
+			setCmdDismissed(false);
+		}
+	};
+
 	const runEntry = (entry: SlashCommand) => {
 		if (draftRef.current.adopted) return;
 		// 命令出现在正文中间：只替换这一段 token，前后文字原样保留
 		if (commandToken && (commandToken.start > 0 || commandToken.tokenEnd < text.length)) {
 			if (entry.kind === "builtin") {
-				if (entry.name === "model") setModelOpen(true);
-				else onCommand?.(entry.name, "");
-				const remaining = withoutCommandToken();
-				setText(remaining);
-				setCommandCaret(remaining.length);
-				setCmdDismissed(true);
+				if (entry.name === "model") {
+					setModelOpen(true);
+					const remaining = withoutCommandToken();
+					setText(remaining);
+					setCommandCaret(remaining.length);
+					setCmdDismissed(true);
+				} else {
+					onCommand?.(entry.name, "");
+					const remaining = withoutCommandToken();
+					setText(remaining);
+					setCommandCaret(remaining.length);
+					setCmdDismissed(true);
+				}
 			} else if (entry.kind === "extension") void runInlineExtension(entry);
 			else adoptCommand(entry);
 			return;
@@ -547,21 +609,23 @@ export function ChatInput({
 			return;
 		}
 		if (entry.kind === "builtin") {
-			onCommand?.(entry.name, args);
-		} else if (entry.kind === "template" && entry.argumentHint && !args) {
+			const snapshot = draftRef.current.text;
+			void runBuiltinCommand(entry.name, args).then((ok) => {
+				if (!ok || !mountedRef.current || draftRef.current.text !== snapshot) return;
+				setText("");
+				setCmdIdx(0);
+			});
+			return;
+		}
+		if (entry.kind === "template" && entry.argumentHint && !args) {
 			// 模板要参数：把 /name 留在输入框里等用户补参数，而不是直接发空参数
 			setText(`/${qualifiedCommandName(entry)} `);
 			setCmdDismissed(true);
 			requestAnimationFrame(() => taRef.current?.focus());
 			return;
-		} else {
-			// 技能 / 模板 / 扩展命令：交给 pi 展开执行（SDK 的 prompt() 会识别 /skill:x、/template、扩展命令）
-			doSend(undefined, `/${qualifiedCommandName(entry)}${args ? ` ${args}` : ""}`);
-			return;
 		}
-		setText("");
-		setCmdIdx(0);
-		setCmdDismissed(false);
+		// 技能 / 模板 / 扩展命令：交给 pi 展开执行（SDK 的 prompt() 会识别 /skill:x、/template、扩展命令）
+		doSend(undefined, `/${qualifiedCommandName(entry)}${args ? ` ${args}` : ""}`);
 	};
 
 	// 自动高度：上限 14 行（约 336px）；清空后恢复自然单行高度，避免被弹性容器拉伸后的 scrollHeight 自锁
@@ -704,9 +768,19 @@ export function ChatInput({
 					const [head, ...rest] = trimmed.slice(1).split(/\s+/);
 					const builtin = !explicit && (commands ?? []).find((c) => c.kind === "builtin" && c.name.toLowerCase() === head.toLowerCase());
 					if (builtin) {
-						if (builtin.name === "model") setModelOpen(true);
-						else onCommand?.(builtin.name, rest.join(" "));
-						changeDraft((previous) => ({ ...previous, text: "", adopted: null }));
+						if (builtin.name === "model") {
+							setModelOpen(true);
+							changeDraft((previous) => ({ ...previous, text: "", adopted: null }));
+							setCmdDismissed(false);
+							return;
+						}
+						const snapshot = draftRef.current.text;
+						const res = await onCommand?.(builtin.name, rest.join(" "));
+						if (res && res.success === false) {
+							if (res.error && mountedRef.current) setAttachmentError(localizeComposerError(res.error, res.errorCode, baseT) || res.error);
+							return;
+						}
+						changeDraft((previous) => ({ ...previous, text: previous.text === snapshot ? "" : previous.text, adopted: null }));
 						setCmdDismissed(false);
 						return;
 					}
@@ -719,15 +793,30 @@ export function ChatInput({
 					return composePrompt(base, parts);
 				};
 				const wireText = explicit && explicitEntry ? `/${explicitEntry.name}${trimmed.slice(explicit[0].length)}` : trimmed;
+				const payload = compose(wireText);
 				let result: SendResult;
 				if (isStreaming) {
 					const mode = override ?? (enterBehavior === "steer" ? "steer" : "followUp");
-					if (mode === "followUp" && onFollowUp) result = await onFollowUp(compose(wireText), attachments);
-					else result = await onSteer(compose(wireText), attachments);
-				} else result = await onSend(compose(wireText), attachments);
+					if (mode === "followUp" && onFollowUp) result = await onFollowUp(payload, attachments);
+					else result = await onSteer(payload, attachments);
+					// 回答恰在毫秒内结束：插话/排队被拒时静默回退为普通发送
+					if (!result?.success && (result.errorCode === "SESSION_NOT_STREAMING" || /not accepting queued messages/i.test(result.error ?? ""))) {
+						result = await onSend(payload, attachments);
+					}
+				} else {
+					result = await onSend(payload, attachments);
+					// 回答恰在发送瞬间进入流式：普通发送被拒时按 enterBehavior 静默回退为插话 / 排队
+					if (!result?.success && (result.errorCode === "SESSION_BUSY" || /session is busy; choose steer or followUp/i.test(result.error ?? ""))) {
+						const behavior = enterBehavior as string;
+						if (behavior === "queue" || behavior === "followUp") {
+							result = onFollowUp ? await onFollowUp(payload, attachments) : await onSteer(payload, attachments);
+						} else result = await onSteer(payload, attachments);
+					}
+				}
 				if (!result?.success) {
 					if (forcedText) setText(forcedText);
-					if (result?.error && mountedRef.current) setAttachmentError(result.error);
+					const localized = localizeComposerError(result?.error, result?.errorCode, baseT);
+					if (localized && mountedRef.current) setAttachmentError(localized);
 					return;
 				}
 				// Acceptance, not completion of streaming, releases the composer. Only remove
@@ -742,7 +831,10 @@ export function ChatInput({
 				}));
 			} catch (error) {
 				if (forcedText) setText(forcedText);
-				if (mountedRef.current) setAttachmentError(error instanceof Error ? error.message : String(error));
+				if (mountedRef.current) {
+					const raw = error instanceof Error ? error.message : String(error);
+					setAttachmentError(localizeComposerError(raw, undefined, baseT) || raw);
+				}
 			} finally {
 				sendingRef.current = false;
 				onSendPendingChange?.(false);
@@ -769,15 +861,88 @@ export function ChatInput({
 		taRef.current?.focus();
 	}, [restoreTick, autoSize]);
 	const stopAndRestore = async () => {
+		resetEscConfirm();
 		if (stoppingRef.current) return;
 		stoppingRef.current = true;
 		setStopping(true);
 		try {
 			const result = await onAbort();
 			restoreQueued(result);
-			if (result?.success === false && result.error) setAttachmentError(result.error);
-		} catch (error) { setAttachmentError(error instanceof Error ? error.message : String(error)); }
+			if (result?.success === false && result.error) setAttachmentError(localizeComposerError(result.error, result.errorCode, baseT) || result.error);
+		} catch (error) {
+			if (mountedRef.current) {
+				const raw = error instanceof Error ? error.message : String(error);
+				setAttachmentError(localizeComposerError(raw, undefined, baseT) || raw);
+			}
+		}
 		finally { stoppingRef.current = false; if (mountedRef.current) setStopping(false); }
+	};
+	const handleClearQueue = async () => {
+		if (!onClearQueue || queueSendingRef.current) return;
+		queueSendingRef.current = true;
+		setQueueSending(true);
+		try {
+			const result = await onClearQueue();
+			restoreQueued(result);
+			if (result?.success === false && result.error && mountedRef.current) {
+				setAttachmentError(localizeComposerError(result.error, result.errorCode, baseT) || result.error);
+			}
+		} catch (error) {
+			if (mountedRef.current) {
+				const raw = error instanceof Error ? error.message : String(error);
+				setAttachmentError(localizeComposerError(raw, undefined, baseT) || raw);
+			}
+		} finally {
+			queueSendingRef.current = false;
+			if (mountedRef.current) setQueueSending(false);
+		}
+	};
+
+	// ---------- Esc 停止二次确认（uiPrefs.escConfirmStop 开启时生效，2500ms 未再按自动解除） ----------
+	const [escArmed, setEscArmed] = useState(false);
+	const escTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const resetEscConfirm = () => {
+		if (escTimerRef.current) {
+			clearTimeout(escTimerRef.current);
+			escTimerRef.current = null;
+		}
+		setEscArmed(false);
+	};
+	useEffect(() => {
+		if (!isStreaming) resetEscConfirm();
+	}, [isStreaming]);
+	useEffect(() => () => {
+		if (escTimerRef.current) clearTimeout(escTimerRef.current);
+	}, []);
+	const handleStreamingEscape = () => {
+		if (!getUiPrefs().escConfirmStop) {
+			resetEscConfirm();
+			void stopAndRestore();
+			return;
+		}
+		if (escArmed) {
+			resetEscConfirm();
+			void stopAndRestore();
+			return;
+		}
+		setEscArmed(true);
+		if (escTimerRef.current) clearTimeout(escTimerRef.current);
+		escTimerRef.current = setTimeout(() => {
+			escTimerRef.current = null;
+			if (mountedRef.current) setEscArmed(false);
+		}, 2500);
+	};
+
+	const queueEditStale = queueEditing ? !queue.editTokens?.[queueEditing.kind]?.includes(queueEditing.revision) : false;
+	const restoreStaleQueueEdit = () => {
+		if (!queueEditing) return;
+		const draftText = queueEditorTextRef.current || queueEditing.text;
+		setQueueEditing(null);
+		if (draftText.trim()) {
+			restoreQueued({ data: { steering: [draftText], followUp: [] } });
+		} else {
+			taRef.current?.focus();
+		}
 	};
 	const editLatestQueued = () => { const row = queuedRows[queuedRows.length - 1]; if (row) startQueueEdit(row); };
 	const sendQueueNow = async () => {
@@ -1284,8 +1449,27 @@ export function ChatInput({
 						<div className="pw-queue-list">
 							{queuedRows.map((row) => (
 								<div key={row.key} className="pw-queue-row" title={row.text || t.outlineImagePrompt}>
-									{queueEditing?.key === row.key ? <QueueMessageEditor initialText={queueEditing.text}
-										stale={!queue.editTokens?.[queueEditing.kind].includes(queueEditing.revision)} onSave={saveQueueEdit} onCancel={closeQueueEdit} /> : <>
+									{queueEditing?.key === row.key ? (
+										<div style={{ flex: 1, minWidth: 0 }} onChangeCapture={(event) => { if (event.target instanceof HTMLTextAreaElement) queueEditorTextRef.current = event.target.value; }}>
+											<QueueMessageEditor initialText={queueEditing.text}
+												stale={!queue.editTokens?.[queueEditing.kind]?.includes(queueEditing.revision)} onSave={saveQueueEdit} onCancel={closeQueueEdit} />
+											{queueEditStale && (
+												<div className="mt-1 flex items-center justify-end gap-2">
+													<button
+														type="button"
+														className="pw-queue-btn h-6 w-auto px-2 text-xs"
+														data-testid="queue-stale-restore"
+														style={{ color: "var(--dsw-accent)" }}
+														title={baseT.queueStaleRestore}
+														aria-label={baseT.queueStaleRestore}
+														onClick={restoreStaleQueueEdit}
+													>
+														{baseT.queueStaleRestore}
+													</button>
+												</div>
+											)}
+										</div>
+									) : <>
 										<span className={`pw-queue-tag ${row.kind === "steering" ? "pw-queue-tag-steer" : "pw-queue-tag-queue"}`}><span className="pw-queue-dot" />{row.kind === "steering" ? t.modeSteer : t.modeQueue}</span>
 										<span className="pw-queue-text">{row.text || t.outlineImagePrompt}</span>
 										<button type="button" className="pw-queue-btn pw-queue-btn-pull" disabled={queueSending || !!queueEditing || !onEditQueue || !row.revision}
@@ -1299,7 +1483,7 @@ export function ChatInput({
 								type="button"
 								className="pw-queue-btn pw-queue-btn-drop"
 								disabled={queueSending}
-								onClick={() => void onClearQueue?.()}
+								onClick={() => void handleClearQueue()}
 								title={t.queueDrop}
 								aria-label={t.queueDrop}
 							>
@@ -1502,6 +1686,7 @@ export function ChatInput({
 								setPlusOpen(false);
 								return;
 							}
+							if (e.key !== "Escape" && escArmed) resetEscConfirm();
 							// 输入法组字时的按键归输入法（Esc 取消组字、↑↓ 选字、Enter 上屏），一律不当候选操作
 							if (mentionMode && !e.nativeEvent.isComposing) {
 								// 候选开着时优先于发送：Esc 关掉、↑↓ 选、Enter / Tab 采纳。
@@ -1575,7 +1760,9 @@ export function ChatInput({
 								return;
 							}
 							if (e.key === "Escape" && isStreaming && !e.nativeEvent.isComposing) {
-								e.preventDefault(); void stopAndRestore(); return;
+								e.preventDefault();
+								handleStreamingEscape();
+								return;
 							}
 							if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
 								e.preventDefault();
@@ -1758,6 +1945,11 @@ export function ChatInput({
 					)}
 				</div>
 			</div>
+				{escArmed && isStreaming && (
+					<div className="pw-esc-confirm-hint absolute bottom-full right-4 z-40 mb-2" data-testid="esc-confirm-hint" role="status" aria-live="polite">
+						{baseT.escConfirmStopHint}
+					</div>
+				)}
 				{activePastedRange && (
 					<div ref={pasteToastRef} className="pw-paste-toast absolute bottom-full left-4 z-40 mb-2" data-testid="paste-link-toast" role="status">
 						<span>{t.chipPastedLink}</span>

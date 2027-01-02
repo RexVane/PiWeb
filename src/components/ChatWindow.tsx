@@ -947,14 +947,28 @@ const ToolStep = memo(function ToolStep({
 	);
 });
 
-// Pi 返回的 thinking 内容默认按需展开（设置里的「思考过程默认展开」可改为默认展开），流式增量不会挤开相邻操作。
-const ThinkStep = memo(function ThinkStep({ text, live, startedAt, durationMs }: { text: string; live?: boolean; startedAt?: number; durationMs?: number }) {
-	const [open, setOpen] = useState(() => getUiPrefs().thinkingDefaultExpanded);
+// Pi 返回的 thinking：实时思考中自动展开便于阅读，思考结束后自动收起；历史消息按设置默认值，手动点过则以用户选择为准。
+const ThinkStep = memo(function ThinkStep({ text, live, startedAt, durationMs, streamLive = false }: { text: string; live?: boolean; startedAt?: number; durationMs?: number; streamLive?: boolean }) {
+	const [open, setOpen] = useState(() => (streamLive && live) || getUiPrefs().thinkingDefaultExpanded);
+	const userToggledRef = useRef(false);
+	const wasLiveRef = useRef(Boolean(live));
 	const { t } = useI18n();
 	const elapsed = useElapsed(startedAt, Boolean(live));
+	useEffect(() => {
+		const prevLive = wasLiveRef.current;
+		const nextLive = Boolean(live);
+		wasLiveRef.current = nextLive;
+		if (userToggledRef.current) return;
+		if (nextLive && !prevLive) {
+			if (!getUiPrefs().thinkingDefaultExpanded) setOpen(true);
+		} else if (!nextLive && prevLive) {
+			if (!getUiPrefs().thinkingDefaultExpanded) setOpen(false);
+		}
+	}, [live]);
 	return (
 		<Step kind="think" tone={live ? "live" : "dim"} live={live} expanded={open}>
-			<button type="button" className="pw-line pw-clickable" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+			<button type="button" className="pw-line pw-clickable" onClick={() => { userToggledRef.current = true; setOpen(value => !value); }} aria-expanded={open}>
+				<IconChevronRight14 size={13} className="pw-disclosure" aria-hidden />
 				<span className={live ? "pw-shimmer" : "pw-verb"}>{live ? t.thinkingStepLive + "…" : t.thinkLabel}</span>
 				{live && elapsed >= 1000 && <span className="pw-meta">{fmtSpan(elapsed)}</span>}
 				{!live && durationMs !== undefined && durationMs >= 1000 && <span className="pw-meta">{t.thinkLasted.replace("{d}", fmtSpan(durationMs))}</span>}
@@ -1187,10 +1201,16 @@ function modelDurationOf(message: WebMessage): number | undefined {
 	return undefined;
 }
 
+/** 消息仍在生成中：stopReason 为 pending 或未填（单测/旧事件）视为进行中；明确给出终态后不再标 live */
+function isMessagePending(message: WebMessage): boolean {
+	return message.stopReason === undefined || message.stopReason === "pending";
+}
+
 function buildItems(messages: WebMessage[], k: number, tools: Record<string, ToolCardState>, live: boolean, omitText: boolean, errorCount: number | undefined): ProcessItem[] {
 	const message = messages[k];
 	const lastIndex = message.content.length - 1;
 	const isError = message.stopReason === "error";
+	const itemLive = live && isMessagePending(message);
 	// 思考时长：整条消息只有这一个思考块、且没有正文时，这条消息的生成耗时就是它（工具调用参数的生成时间很短，忽略）。
 	// 多个思考块或带正文时拆不准，留空，行上退回显示首句。
 	const thinkBlocks = message.content.filter((c) => c.type === "thinking" && c.thinking.trim()).length;
@@ -1208,9 +1228,9 @@ function buildItems(messages: WebMessage[], k: number, tools: Record<string, Too
 	}
 	message.content.forEach((c, i) => {
 		const key = `${k}-${i}`;
-		if (c.type === "thinking" && c.thinking.trim()) items.push({ kind: "think", key, msgIndex: k, text: c.thinking, live: live && i === lastIndex, startedAt: message.timestamp, durationMs: thinkDuration });
+		if (c.type === "thinking" && c.thinking.trim()) items.push({ kind: "think", key, msgIndex: k, text: c.thinking, live: itemLive && i === lastIndex, startedAt: message.timestamp, durationMs: thinkDuration });
 		else if (c.type === "toolCall") items.push({ kind: "tool", key: `${key}-${c.id}`, msgIndex: k, call: c, state: tools[c.id], nested: nestedNodes(tools, c.id) });
-		else if (c.type === "text" && !omitText && c.text.trim()) items.push({ kind: "narr", key, msgIndex: k, text: c.text, live: live && i === lastIndex, error: isError });
+		else if (c.type === "text" && !omitText && c.text.trim()) items.push({ kind: "narr", key, msgIndex: k, text: c.text, live: itemLive && i === lastIndex, error: isError });
 		else if (c.type === "image" && !omitText) items.push({ kind: "image", key, msgIndex: k, data: c.data, mimeType: c.mimeType, url: (c as { url?: string }).url });
 	});
 	if (isError && (errorCount ?? 1) > 0) items.push({ kind: "error", key: `${k}-err`, msgIndex: k, message: message.errorMessage?.trim() || message.stopReason || "error", count: errorCount ?? 1 });
@@ -1239,10 +1259,10 @@ function groupViewedImageReads(items: ProcessItem[]): ProcessItem[] {
 	return grouped;
 }
 
-function ItemView({ item, cwd, onInspectTool, onOpenFile }: { item: ProcessItem; cwd?: string; onInspectTool?: (toolCallId: string) => void; onOpenFile?: (path: string) => void }) {
+function ItemView({ item, cwd, onInspectTool, onOpenFile, streamLive = false }: { item: ProcessItem; cwd?: string; onInspectTool?: (toolCallId: string) => void; onOpenFile?: (path: string) => void; streamLive?: boolean }) {
 	switch (item.kind) {
 		case "think":
-			return <ThinkStep text={item.text} live={item.live} startedAt={item.startedAt} durationMs={item.durationMs} />;
+			return <ThinkStep text={item.text} live={item.live} startedAt={item.startedAt} durationMs={item.durationMs} streamLive={streamLive} />;
 		case "narr":
 			return <NarrationBlock text={item.text} live={item.live} error={item.error} />;
 		case "image":
@@ -1652,10 +1672,19 @@ function TurnBlockView({
 		return duration;
 	};
 	const lastStop = lastIdx !== undefined ? messages[lastIdx]?.stopReason : undefined;
+	// 已在流式输出可见正文且没有运行中的工具时，正文本身就是进度指示，不再在底部挂冗余「工作中」行
+	const lastAssistantMessage = lastIdx !== undefined ? messages[lastIdx] : undefined;
+	const lastAssistantHasVisibleText = Boolean(
+		turnLive &&
+		lastAssistantMessage &&
+		lastAssistantMessage.content.some((c) => c.type === "text" && c.text.trim()) &&
+		!lastAssistantMessage.content.some((c) => c.type === "toolCall" && tools[c.id]?.state !== "done")
+	);
+	const showWorkingStep = Boolean(turnLive && streamStartedAt && !lastAssistantHasVisibleText);
 	const blocks: ProcessBlock[] = buildProcessBlocks(items, spanOf, { turnLive, cwd });
 	const showProcess = items.length > 0 || Boolean(contextFiles?.length) || turnLive || Boolean(skill) || (isLast && Boolean(retryNotice));
 	const renderItem = (item: ProcessItem) => (
-		<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} />
+		<ItemView key={item.key} item={item} cwd={cwd} onInspectTool={onInspectTool} onOpenFile={onOpenFile} streamLive={Boolean(turnLive && messages[item.msgIndex]?.stopReason === "pending")} />
 	);
 	const turnDurationMs = (() => {
 		const endIdx = finalIdx >= 0 ? finalIdx : (lastStop === "aborted" || lastStop === "error") ? lastIdx : -1;
@@ -1695,7 +1724,7 @@ function TurnBlockView({
 						<ActivityRun key={block.key} run={block} renderItem={renderItem} />
 					))}
 					{isLast && retryNotice && <RetryStep text={retryNotice} />}
-					{turnLive && streamStartedAt && <WorkingStep startedAt={streamStartedAt} outputTokens={outputTokens} workingMessage={workingMessage} />}
+					{showWorkingStep && streamStartedAt && <WorkingStep startedAt={streamStartedAt} outputTokens={outputTokens} workingMessage={workingMessage} />}
 				</div>
 			)}
 			{finalIdx >= 0 && (
