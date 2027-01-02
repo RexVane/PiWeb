@@ -32,11 +32,56 @@ function readMode(theme: PebrelTheme): ThemeMode {
 	return isThemeMode(value) ? value : DEFAULT_THEME_MODE;
 }
 
+interface ThemeSwatch {
+	accent: string;
+	surface: string;
+	side: string;
+	ink: string;
+}
+
+/**
+ * 4 套主题色卡预览色，与 globals.css / ink-fox-theme.css 的真实令牌一一对应：
+ * accent = --dsw-accent，surface = --dsw-bg-base，side = 侧栏/层 2 表面，ink = --dsw-label-primary。
+ */
+const THEME_SWATCHES: Record<PebrelTheme, { light: ThemeSwatch; dark: ThemeSwatch }> = {
+	"frost-sky": {
+		light: { accent: "#2C67C5", surface: "#FFFFFF", side: "#F2F7F9", ink: "#1A1C1F" },
+		dark: { accent: "#5B9BFF", surface: "#0F1115", side: "#14171C", ink: "#EEF1F6" },
+	},
+	"nord-paper": {
+		light: { accent: "#2B5A38", surface: "#FCFBF9", side: "#F5F4F0", ink: "#1A1A1A" },
+		dark: { accent: "#88C0D0", surface: "#2E3440", side: "#3B4252", ink: "#E5E9F0" },
+	},
+	"dusk-mist": {
+		light: { accent: "#2B5A38", surface: "#FCFBF9", side: "#E6EDF5", ink: "#1A1A1A" },
+		dark: { accent: "#88C0D0", surface: "#141A2E", side: "#1F263A", ink: "#EEF2FA" },
+	},
+	"ink-fox": {
+		light: { accent: "#F2581B", surface: "#FFFFFF", side: "#F8F8F8", ink: "#262626" },
+		dark: { accent: "#F2581B", surface: "#141416", side: "#0E0E10", ink: "#D0D0D0" },
+	},
+};
+
+/** 当前页面实际生效的亮暗：显式 light/dark 直接取之，system 跟随 documentElement 上的暗色标记。 */
+function isDarkPreviewActive(mode: ThemeMode): boolean {
+	if (mode === "dark") return true;
+	if (mode === "light") return false;
+	if (typeof document !== "undefined") {
+		if (document.documentElement.hasAttribute("data-ds-dark-theme")) return true;
+		if (document.documentElement.hasAttribute("data-ds-light-theme")) return false;
+	}
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+		return window.matchMedia("(prefers-color-scheme: dark)").matches;
+	}
+	return false;
+}
+
 export function AppearanceSection() {
 	const { t } = useModuleT(SETTINGS_V2_DICTS);
 	const prefs = useUiPrefs();
 	const [theme, setTheme] = useState<PebrelTheme>(DEFAULT_PEBREL_THEME);
 	const [themeMode, setThemeMode] = useState<ThemeMode>(DEFAULT_THEME_MODE);
+	const [, refreshPreviewMode] = useState(0);
 
 	useEffect(() => {
 		const sync = () => {
@@ -55,6 +100,21 @@ export function AppearanceSection() {
 	}, []);
 
 	useEffect(() => {
+		// 跟随系统时，系统亮暗切换由 AppShell 重放主题属性；这里只负责触发预览重绘。
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const mq = window.matchMedia("(prefers-color-scheme: dark)");
+		const onChange = () => refreshPreviewMode((n) => n + 1);
+		if (typeof mq.addEventListener === "function") {
+			mq.addEventListener("change", onChange);
+			return () => mq.removeEventListener("change", onChange);
+		}
+		if (typeof mq.addListener === "function") {
+			mq.addListener(onChange);
+			return () => mq.removeListener(onChange);
+		}
+	}, []);
+
+	useEffect(() => {
 		applyPaneBorderStyle(prefs.paneBorderStyle);
 	}, [prefs.paneBorderStyle]);
 
@@ -69,11 +129,12 @@ export function AppearanceSection() {
 		setThemeMode(selectThemeMode(theme, mode));
 	};
 
-	const themes: { id: PebrelTheme; label: string; accent: string; surface: string; side: string; ink: string }[] = [
-		{ id: "frost-sky", label: t.themeFrostSky, accent: "#2C67C5", surface: "#FFFFFF", side: "#EAF1FC", ink: "#1F2937" },
-		{ id: "nord-paper", label: t.themeNordPaper, accent: "#88C0D0", surface: "#2E3440", side: "#3B4252", ink: "#ECEFF4" },
-		{ id: "dusk-mist", label: t.themeDuskMist, accent: "#8090B8", surface: "#272B3B", side: "#1D2130", ink: "#E6E9F2" },
-		{ id: "ink-fox", label: t.s2ThemeInkFox, accent: "#f2581b", surface: "#161618", side: "#101012", ink: "#F4F4F5" },
+	const isDarkPreview = isDarkPreviewActive(themeMode);
+	const themes: { id: PebrelTheme; label: string; swatch: { light: ThemeSwatch; dark: ThemeSwatch } }[] = [
+		{ id: "frost-sky", label: t.themeFrostSky, swatch: THEME_SWATCHES["frost-sky"] },
+		{ id: "nord-paper", label: t.themeNordPaper, swatch: THEME_SWATCHES["nord-paper"] },
+		{ id: "dusk-mist", label: t.themeDuskMist, swatch: THEME_SWATCHES["dusk-mist"] },
+		{ id: "ink-fox", label: t.s2ThemeInkFox, swatch: THEME_SWATCHES["ink-fox"] },
 	];
 
 	const modes: { id: ThemeMode; label: string }[] = [
@@ -95,22 +156,24 @@ export function AppearanceSection() {
 				<div className={styles.themeGrid}>
 					{themes.map((item) => {
 						const active = theme === item.id;
+						const swatch = isDarkPreview ? item.swatch.dark : item.swatch.light;
 						return (
 							<button
 								key={item.id}
 								type="button"
 								data-testid={`theme-card-${item.id}`}
+								data-preview-mode={isDarkPreview ? "dark" : "light"}
 								aria-pressed={active}
 								data-active={active ? "true" : undefined}
 								className={styles.themeCard}
 								onClick={() => pickTheme(item.id)}
 							>
-								<span className={styles.themeSwatch} aria-hidden="true" style={{ background: item.surface }}>
-									<span className={styles.themeSwatchSide} style={{ background: item.side }} />
+								<span className={styles.themeSwatch} data-swatch="surface" aria-hidden="true" style={{ background: swatch.surface }}>
+									<span className={styles.themeSwatchSide} data-swatch="side" style={{ background: swatch.side }} />
 									<span className={styles.themeSwatchBody}>
-										<span className={styles.themeSwatchLine} style={{ background: item.ink, opacity: 0.55 }} />
-										<span className={styles.themeSwatchLine} style={{ background: item.ink, opacity: 0.3, width: "64%" }} />
-										<span className={styles.themeSwatchAccent} style={{ background: item.accent }} />
+										<span className={styles.themeSwatchLine} data-swatch="ink" style={{ background: swatch.ink, opacity: 0.55 }} />
+										<span className={styles.themeSwatchLine} style={{ background: swatch.ink, opacity: 0.3, width: "64%" }} />
+										<span className={styles.themeSwatchAccent} data-swatch="accent" style={{ background: swatch.accent }} />
 									</span>
 								</span>
 								<span className={styles.themeCardLabel}>{item.label}</span>

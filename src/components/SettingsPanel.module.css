@@ -341,7 +341,7 @@
 	height: 18px;
 	border-radius: 999px;
 	background: var(--dsw-accent);
-	color: #fff;
+	color: var(--pw-on-accent, #ffffff);
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
@@ -685,7 +685,7 @@
 	height: 18px;
 	border-radius: 999px;
 	background: var(--dsw-accent);
-	color: #fff;
+	color: var(--pw-on-accent, #ffffff);
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
