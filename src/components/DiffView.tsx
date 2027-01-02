@@ -5,7 +5,7 @@
  * 解析 unified diff（含多文件 git diff / git show 输出），按行号渲染红绿；
  * 每行按文件语言做语法高亮（highlight.js），多文件 diff 跟着 +++ 头切换语言。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { highlightLine, languageForPath } from "@/lib/highlight";
 import { loadTypographyPrefs } from "@/lib/theme";
 import { TYPOGRAPHY_CHANGED_EVENT, TYPOGRAPHY_DEFAULTS } from "@/lib/typography-contract";
@@ -18,11 +18,18 @@ export interface CodeTypographyPrefs {
 	codeLigatures: boolean;
 }
 
+const SERVER_CODE_TYPOGRAPHY: CodeTypographyPrefs = {
+	codeSize: TYPOGRAPHY_DEFAULTS.codeSize,
+	codeLigatures: false,
+};
+
+let cachedCodeTypography: CodeTypographyPrefs = SERVER_CODE_TYPOGRAPHY;
+
 function readCodeTypographyPrefs(): CodeTypographyPrefs {
 	// 部分测试会用仅含 syncPebrelTheme 的轻量桩替换 @/lib/theme；属性读取必须在 try 内，避免 Vitest Mock Proxy 直接抛错。
 	try {
 		if (typeof loadTypographyPrefs !== "function") {
-			return { codeSize: TYPOGRAPHY_DEFAULTS.codeSize, codeLigatures: false };
+			return SERVER_CODE_TYPOGRAPHY;
 		}
 		const prefs = loadTypographyPrefs();
 		return {
@@ -30,30 +37,39 @@ function readCodeTypographyPrefs(): CodeTypographyPrefs {
 			codeLigatures: Boolean(prefs.codeLigatures),
 		};
 	} catch {
-		return { codeSize: TYPOGRAPHY_DEFAULTS.codeSize, codeLigatures: false };
+		return SERVER_CODE_TYPOGRAPHY;
 	}
 }
 
-/** 订阅代码区排版偏好（codeSize 与 codeLigatures），响应设置即时更新及跨标签 storage 同步。 */
+function getCodeTypographySnapshot(): CodeTypographyPrefs {
+	const next = readCodeTypographyPrefs();
+	if (next.codeSize === cachedCodeTypography.codeSize && next.codeLigatures === cachedCodeTypography.codeLigatures) {
+		return cachedCodeTypography;
+	}
+	cachedCodeTypography = next;
+	return next;
+}
+
+function getServerCodeTypographySnapshot(): CodeTypographyPrefs {
+	return SERVER_CODE_TYPOGRAPHY;
+}
+
+function subscribeCodeTypography(onStoreChange: () => void): () => void {
+	if (typeof window === "undefined") return () => {};
+	const onStorage = (event: StorageEvent) => {
+		if (event.key === null || event.key === "piweb.typography") onStoreChange();
+	};
+	window.addEventListener(TYPOGRAPHY_CHANGED_EVENT, onStoreChange);
+	window.addEventListener("storage", onStorage);
+	return () => {
+		window.removeEventListener(TYPOGRAPHY_CHANGED_EVENT, onStoreChange);
+		window.removeEventListener("storage", onStorage);
+	};
+}
+
+/** 订阅代码区排版偏好（codeSize 与 codeLigatures），通过 useSyncExternalStore 同步订阅，消除挂载期事件竞态。 */
 export function useCodeTypography(): CodeTypographyPrefs {
-	const [prefs, setPrefs] = useState<CodeTypographyPrefs>(readCodeTypographyPrefs);
-	useEffect(() => {
-		const sync = () => {
-			const next = readCodeTypographyPrefs();
-			setPrefs((prev) => (prev.codeSize === next.codeSize && prev.codeLigatures === next.codeLigatures ? prev : next));
-		};
-		sync();
-		const onStorage = (event: StorageEvent) => {
-			if (event.key === null || event.key === "piweb.typography") sync();
-		};
-		window.addEventListener(TYPOGRAPHY_CHANGED_EVENT, sync);
-		window.addEventListener("storage", onStorage);
-		return () => {
-			window.removeEventListener(TYPOGRAPHY_CHANGED_EVENT, sync);
-			window.removeEventListener("storage", onStorage);
-		};
-	}, []);
-	return prefs;
+	return useSyncExternalStore(subscribeCodeTypography, getCodeTypographySnapshot, getServerCodeTypographySnapshot);
 }
 
 export interface DiffLine {

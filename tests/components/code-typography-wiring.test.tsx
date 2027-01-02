@@ -7,7 +7,7 @@
  * - ChatInput：主输入 textarea 与 MirrorOverlay 镜像层共同绑定 --piweb-font-prose。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChatInput } from "@/components/ChatInput";
 import { DiffView, type DiffLine } from "@/components/DiffView";
 import { FileViewer } from "@/components/FileViewer";
@@ -201,21 +201,30 @@ describe("FileViewer CodeBlock code typography wiring", () => {
 		act(() => {
 			saveTypographyPrefs({ codeSize: 18, codeLigatures: true });
 		});
-		expect(codeContainer.style.fontSize).toBe("18px");
-		expect(codeContainer.style.lineHeight).toBe("30px");
+		await waitFor(() => {
+			const current = screen.getByTestId("viewer-code");
+			expect(current.style.fontSize).toBe("18px");
+			expect(current.style.lineHeight).toBe("30px");
+		});
 
 		// Combine codeSize=18 with 110% viewer zoom
 		fireEvent.click(screen.getByTestId("viewer-zoom-in"));
-		expect(codeContainer.style.fontSize).toBe("19.8px");
-		expect(codeContainer.style.lineHeight).toBe("33px");
+		await waitFor(() => {
+			const current = screen.getByTestId("viewer-code");
+			expect(current.style.fontSize).toBe("19.8px");
+			expect(current.style.lineHeight).toBe("33px");
+		});
 
 		// Cross-tab storage update
 		act(() => {
 			localStorage.setItem("piweb.typography", JSON.stringify({ codeSize: 16 }));
 			window.dispatchEvent(new StorageEvent("storage", { key: "piweb.typography" }));
 		});
-		expect(codeContainer.style.fontSize).toBe("17.6px");
-		expect(codeContainer.style.lineHeight).toBe("29px");
+		await waitFor(() => {
+			const current = screen.getByTestId("viewer-code");
+			expect(current.style.fontSize).toBe("17.6px");
+			expect(current.style.lineHeight).toBe("29px");
+		});
 	});
 });
 
