@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAttentionNotifications } from "@/hooks/useAttentionNotifications";
+import { playNotificationChime, useAttentionNotifications } from "@/hooks/useAttentionNotifications";
 import type { ExtensionDialog } from "@/hooks/usePiWeb";
 import type { WebMessage, WebSnapshot } from "@/lib/types";
 import { attentionNotifyEnabled, attentionNotifyPreferred, attentionNotifySupport, requestAttentionPermissionOnce, setAttentionNotify } from "@/lib/attention-notify";
+import { updateUiPref } from "@/lib/ui-prefs";
 
 class FakeNotification {
 	static permission: NotificationPermission = "granted";
@@ -239,5 +240,178 @@ describe("系统通知开关", () => {
 		requestAttentionPermissionOnce();
 		expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
 		expect(attentionNotifyEnabled()).toBe(false);
+	});
+});
+
+function installAudioMock(options: { resumeReject?: boolean; closeReject?: boolean; throwOnCtor?: boolean } = {}) {
+	const created: Array<{
+		state: AudioContextState;
+		resume: ReturnType<typeof vi.fn>;
+		close: ReturnType<typeof vi.fn>;
+		oscillators: Array<{
+			type: OscillatorType;
+			frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+			connect: ReturnType<typeof vi.fn>;
+			start: ReturnType<typeof vi.fn>;
+			stop: ReturnType<typeof vi.fn>;
+			disconnect: ReturnType<typeof vi.fn>;
+			onended: (() => void) | null;
+		}>;
+	}> = [];
+	class FakeAudioContext {
+		state: AudioContextState = "suspended";
+		currentTime = 0;
+		destination = {} as AudioDestinationNode;
+		oscillators: (typeof created)[number]["oscillators"] = [];
+		resume = vi.fn(() => (options.resumeReject ? Promise.reject(new Error("autoplay blocked")) : Promise.resolve()));
+		close = vi.fn(() => (options.closeReject ? Promise.reject(new Error("close failed")) : Promise.resolve()));
+		constructor() {
+			if (options.throwOnCtor) throw new Error("AudioContext disabled");
+			created.push(this as unknown as (typeof created)[number]);
+		}
+		createOscillator() {
+			const osc = {
+				type: "sine" as OscillatorType,
+				frequency: { setValueAtTime: vi.fn() },
+				connect: vi.fn(),
+				start: vi.fn(),
+				stop: vi.fn(),
+				disconnect: vi.fn(),
+				onended: null as (() => void) | null,
+			};
+			this.oscillators.push(osc);
+			return osc;
+		}
+		createGain() {
+			return {
+				gain: {
+					setValueAtTime: vi.fn(),
+					exponentialRampToValueAtTime: vi.fn(),
+				},
+				connect: vi.fn(),
+				disconnect: vi.fn(),
+			};
+		}
+	}
+	vi.stubGlobal("AudioContext", FakeAudioContext);
+	return created;
+}
+
+describe("通知细分开关与提示音", () => {
+	it("notifyOnNeedsInput 为 false 时不弹待确认通知与提示音，但已有通知仍会在作答后关闭", () => {
+		const audio = installAudioMock();
+		updateUiPref("notifySound", true);
+		const view = mount([ask("q1")]);
+		expect(FakeNotification.created).toHaveLength(1);
+		expect(audio).toHaveLength(1);
+
+		act(() => {
+			updateUiPref("notifyOnNeedsInput", false);
+		});
+		// 新对话框 q2 不弹通知也不响提示音
+		view.rerender({ dialogs: [ask("q1"), ask("q2")], title: "整理文档" });
+		expect(FakeNotification.created).toHaveLength(1);
+		expect(audio).toHaveLength(1);
+
+		// q1 被答掉后，原有通知照常关闭
+		view.rerender({ dialogs: [ask("q2")], title: "整理文档" });
+		expect(FakeNotification.created[0].close).toHaveBeenCalled();
+
+		// 重新打开开关，已见过的 q2 不补弹；新出现的 q3 正常提醒
+		act(() => {
+			updateUiPref("notifyOnNeedsInput", true);
+		});
+		view.rerender({ dialogs: [ask("q2")], title: "整理文档" });
+		expect(FakeNotification.created).toHaveLength(1);
+		view.rerender({ dialogs: [ask("q2"), ask("q3")], title: "整理文档" });
+		expect(FakeNotification.created).toHaveLength(2);
+		expect(audio).toHaveLength(2);
+	});
+
+	it("notifyOnComplete 为 false 时回合完成与出错都不弹通知也不响提示音", () => {
+		const audio = installAudioMock();
+		updateUiPref("notifySound", true);
+		updateUiPref("notifyOnComplete", false);
+
+		const doneView = mount([], "整理文档", { streaming: true });
+		doneView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: false, messages: [reply("stop")] } });
+
+		const errView = mount([], "整理文档", { streaming: true, sessionPath: "/sessions/b.jsonl" });
+		errView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: false, sessionPath: "/sessions/b.jsonl", messages: [reply("error", "500")] } });
+
+		expect(FakeNotification.created).toHaveLength(0);
+		expect(audio).toHaveLength(0);
+	});
+
+	it("notifySound 默认关闭；开启后在等待确认、完成、出错时播放柔和正弦波提示音并释放上下文", () => {
+		const audio = installAudioMock();
+		const quietView = mount([ask("q1")], "整理文档", { streaming: true });
+		quietView.rerender({ dialogs: [ask("q1")], title: "整理文档", turn: { streaming: false, messages: [reply("stop")] } });
+		expect(audio).toHaveLength(0);
+
+		act(() => {
+			updateUiPref("notifySound", true);
+		});
+		// 等待确认：播放双音并在结束后自动释放
+		mount([ask("q2")]);
+		expect(audio).toHaveLength(1);
+		expect(audio[0].resume).toHaveBeenCalledTimes(1);
+		expect(audio[0].oscillators.length).toBeGreaterThanOrEqual(1);
+		expect(audio[0].oscillators.every((osc) => osc.type === "sine")).toBe(true);
+		audio[0].oscillators.at(-1)?.onended?.();
+		expect(audio[0].close).toHaveBeenCalledTimes(1);
+
+		// 完成 & 出错
+		const turnView = mount([], "整理文档", { streaming: true, sessionPath: "/sessions/c.jsonl" });
+		turnView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: false, sessionPath: "/sessions/c.jsonl", messages: [reply("stop")] } });
+		expect(audio).toHaveLength(2);
+		turnView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: true, sessionPath: "/sessions/c.jsonl" } });
+		turnView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: false, sessionPath: "/sessions/c.jsonl", messages: [reply("error", "boom")] } });
+		expect(audio).toHaveLength(3);
+
+		// 用户中止回合或页面在前台时，不播放提示音
+		turnView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: true, sessionPath: "/sessions/c.jsonl" } });
+		turnView.rerender({ dialogs: [], title: "整理文档", turn: { streaming: false, sessionPath: "/sessions/c.jsonl", messages: [reply("aborted")] } });
+		expect(audio).toHaveLength(3);
+
+		visibility = "visible";
+		focused = true;
+		mount([ask("q4")]);
+		expect(audio).toHaveLength(3);
+	});
+
+	it("系统通知总开关关闭时不响提示音；即使未授系统通知权限或 Notification 构造失败，开启 notifySound 仍安全尝试播放", () => {
+		const audio = installAudioMock();
+		updateUiPref("notifySound", true);
+
+		// 主开关关闭：不播
+		localStorage.setItem("piweb.notifyAttention", "0");
+		mount([ask("q-off")]);
+		expect(audio).toHaveLength(0);
+
+		// 未授系统通知权限（如移动端 pending）：不建 Notification，但仍尝试播放提示音
+		localStorage.removeItem("piweb.notifyAttention");
+		FakeNotification.permission = "default";
+		mount([ask("q-pending")]);
+		expect(FakeNotification.created).toHaveLength(0);
+		expect(audio).toHaveLength(1);
+
+		// Notification 构造抛错（如安卓 Chrome）：不崩溃且仍尝试播放提示音
+		FakeNotification.permission = "granted";
+		vi.stubGlobal("Notification", Object.assign(function () { throw new TypeError("Illegal constructor"); }, { permission: "granted" }));
+		expect(() => mount([ask("q-android")])).not.toThrow();
+		expect(audio).toHaveLength(2);
+	});
+
+	it("playNotificationChime 在无 AudioContext 或 WebAudio 被静音策略阻止时静默兜底不抛错", () => {
+		vi.stubGlobal("AudioContext", undefined);
+		vi.stubGlobal("webkitAudioContext", undefined);
+		expect(() => playNotificationChime("attention")).not.toThrow();
+
+		installAudioMock({ throwOnCtor: true });
+		expect(() => playNotificationChime("done")).not.toThrow();
+
+		installAudioMock({ resumeReject: true, closeReject: true });
+		expect(() => playNotificationChime("error")).not.toThrow();
 	});
 });

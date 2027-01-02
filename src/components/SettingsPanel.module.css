@@ -1,4 +1,4 @@
-/* 设置 v2 弹窗：宽居中模态、左侧 224px 分组导航、柔和激活胶囊、≤768px 下钻 */
+/* 设置 v2 弹窗：居中模态、左侧分组导航、柔和激活胶囊、≤768px 下钻 */
 
 .dialog {
 	display: flex;
@@ -6,11 +6,11 @@
 	min-height: 0;
 }
 
-/* 用 :global(.settings-dialog) 提高优先级，压过 globals.css 里 ≤840px 的旧规则；桌面至少占视口 74%×82% */
+/* 用 :global(.settings-dialog) 提高优先级，压过 globals.css 里 ≤840px 的旧规则 */
 .dialog:global(.settings-dialog) {
-	width: min(max(960px, 74vw), calc(100vw - 48px)) !important;
-	max-width: none !important;
-	height: min(max(720px, 82vh), calc(100vh - 48px)) !important;
+	width: min(920px, calc(100vw - 48px)) !important;
+	max-width: 960px !important;
+	height: min(760px, calc(100vh - 48px)) !important;
 	flex-direction: row !important;
 	background: var(--dsw-bg-base) !important;
 	border: 1px solid var(--pw-pane-border, var(--dsw-border-l3)) !important;
@@ -32,7 +32,7 @@
 
 .nav {
 	flex: none;
-	width: clamp(224px, 19%, 268px);
+	width: 220px;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
@@ -168,7 +168,7 @@
 	align-items: center;
 	gap: 8px;
 	flex: none;
-	padding: 14px 16px 10px 24px;
+	padding: 16px 24px 10px 28px;
 }
 
 .headerTitle {
@@ -209,7 +209,7 @@
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 4px 24px 24px;
+	padding: 4px 28px 24px;
 	overscroll-behavior: contain;
 }
 

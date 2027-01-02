@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 /** 设置 v2（账号无关、4 组 11 节）：无搜索、无账号、共享 pi 设置状态、缓存预热、分隔线属性、手机下钻。 */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SettingsPanel } from "@/components/SettingsPanel";
@@ -219,6 +221,50 @@ describe("SettingsPanel v2 shell", () => {
 		expect(unified.getAttribute("aria-pressed")).toBe("false");
 		expect(getUiPrefs().gitDiffLayout).toBe("split");
 		expect(JSON.parse(localStorage.getItem(UI_PREFS_STORAGE_KEY) ?? "{}").gitDiffLayout).toBe("split");
+	});
+
+	it("keeps compact desktop dialog sizing and mobile drill-down rules in SettingsPanel.module.css", () => {
+		const css = readFileSync(resolve(process.cwd(), "src/components/SettingsPanel.module.css"), "utf8");
+		expect(css).toContain("width: min(920px, calc(100vw - 48px)) !important;");
+		expect(css).toContain("max-width: 960px !important;");
+		expect(css).toContain("height: min(760px, calc(100vh - 48px)) !important;");
+		expect(css).toMatch(/\.nav\s*\{[\s\S]*?width:\s*220px;/);
+		expect(css).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.dialog:global\(\.settings-dialog\)/);
+		expect(css).toMatch(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*?\.nav\s*\{[\s\S]*?width:\s*100%;/);
+	});
+
+	it("updates defaultNewSessionWorkspace and notification sub-toggles in local UI prefs", async () => {
+		setup();
+		render(<SettingsPanel open onClose={vi.fn()} />);
+
+		const defaultWsTrigger = screen.getByRole("button", { name: "新建会话默认工作区" });
+		expect(defaultWsTrigger.textContent).toContain("上次使用的工作区");
+		fireEvent.click(defaultWsTrigger);
+		const noneOption = screen.getAllByRole("option").find((option) => option.textContent?.includes("不绑定工作区"));
+		expect(noneOption).toBeTruthy();
+		fireEvent.click(noneOption!);
+		expect(getUiPrefs().defaultNewSessionWorkspace).toBe("no-workspace");
+
+		fireEvent.click(screen.getByTestId("settings-nav-notifications"));
+		await screen.findByTestId("settings-section-notifications");
+
+		const completeSwitch = screen.getByRole("switch", { name: "任务完成时通知" });
+		const needsInputSwitch = screen.getByRole("switch", { name: "需要确认或输入时通知" });
+		const soundSwitch = screen.getByRole("switch", { name: "提示音" });
+		expect(completeSwitch.getAttribute("aria-checked")).toBe("true");
+		expect(needsInputSwitch.getAttribute("aria-checked")).toBe("true");
+		expect(soundSwitch.getAttribute("aria-checked")).toBe("false");
+
+		fireEvent.click(completeSwitch);
+		fireEvent.click(needsInputSwitch);
+		fireEvent.click(soundSwitch);
+
+		expect(getUiPrefs()).toMatchObject({
+			defaultNewSessionWorkspace: "no-workspace",
+			notifyOnComplete: false,
+			notifyOnNeedsInput: false,
+			notifySound: true,
+		});
 	});
 });
 

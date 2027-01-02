@@ -116,10 +116,13 @@ const EMPTY_CONTEXT_FILES: Array<ContextResource | string> = [];
 const EMPTY_OVERVIEW_MESSAGES: WebMessage[] = [];
 const EMPTY_OVERVIEW_TOOLS: Record<string, OverviewToolSnapshot> = {};
 const EMPTY_OVERVIEW_ATTENTION: NonNullable<BoardPanelProps["attentionDialogs"]> = [];
+const EMPTY_STRING_LIST: string[] = [];
 const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const emptyDraftSnapshot = () => EMPTY_CHAT_DRAFT;
 /** 未发送草稿的会话级存储键（sessionStorage：同一浏览器标签页内有效）。 */
 const DRAFTS_STORAGE_KEY = "piweb.drafts";
+/** 最近一次使用的真实工作区路径（localStorage：供「新建会话默认工作区 = 上次使用的工作区」恢复）。 */
+const LAST_WORKSPACE_STORAGE_KEY = "piweb.lastWorkspace";
 
 /**
  * 输入区渲染边界：AppShell 仍会随流式消息每帧渲染，但 ChatInput 只在草稿、
@@ -163,8 +166,8 @@ export function AppShell() {
 		loadEarlierMessages,
 		models,
 		addedWorkspaces,
-		removedWorkspaces,
-		missingWorkspaces = [],
+		removedWorkspaces = EMPTY_STRING_LIST,
+		missingWorkspaces = EMPTY_STRING_LIST,
 		noWorkspaceDir = "",
 		getWorkspaceName: rawGetWorkspaceName,
 		renameWorkspace,
@@ -213,6 +216,7 @@ export function AppShell() {
 	const draftSequence = useRef(0);
 	const [heroDraftKey, setHeroDraftKey] = useState("__hero__:0");
 	const heroStorage = useRef({ key: "__hero__:0", cwd: "" });
+	const heroCwdExplicitRef = useRef(false);
 	const draftStorageWarning = useRef(false);
 	const draftListeners = useRef(new Set<() => void>());
 	const draftPersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -277,7 +281,10 @@ export function AppShell() {
 			}
 			if (saved?.version === 1 && typeof saved.heroKey === "string" && /^__hero__:\d+$/.test(saved.heroKey)) {
 				setHeroDraftKey(saved.heroKey);
-				if (typeof saved.heroCwd === "string") setHeroCwd(saved.heroCwd);
+				if (typeof saved.heroCwd === "string" && saved.heroCwd.trim()) {
+					heroCwdExplicitRef.current = true;
+					setHeroCwd(saved.heroCwd);
+				}
 				draftSequence.current = Number(saved.heroKey.split(":").pop()) || 0;
 			}
 			draftsChanged();
@@ -374,6 +381,10 @@ export function AppShell() {
 	const [drawerMaximized, setDrawerMaximized] = useState(false);
 	const toggleDrawerMaximize = useCallback(() => setDrawerMaximized(value => !value), []);
 	const [heroCwd, setHeroCwd] = useState("");
+	const selectHeroCwd = useCallback((cwd: string) => {
+		heroCwdExplicitRef.current = true;
+		setHeroCwd(cwd);
+	}, []);
 	heroStorage.current = { key: heroDraftKey, cwd: heroCwd };
 	const [heroModel, setHeroModel] = useState<{ provider: string; id: string } | null>(null);
 	/** 当前工作区的新会话默认值（pi 的初始模型规则 + 设置里的思考档位），切换工作区时重新取 */
@@ -570,6 +581,10 @@ export function AppShell() {
 			const detail = (event as CustomEvent<{ from?: string; to?: string }>).detail;
 			if (!detail?.from || !detail?.to) return;
 			setHeroCwd((current) => (current && samePath(current, detail.from!) ? detail.to! : current));
+			const savedLast = safeLocalStorage.getItem(LAST_WORKSPACE_STORAGE_KEY);
+			if (savedLast && samePath(savedLast, detail.from!)) {
+				safeLocalStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, detail.to!);
+			}
 		};
 		window.addEventListener("piweb:workspace-folder-changed", onFolderChanged);
 		return () => window.removeEventListener("piweb:workspace-folder-changed", onFolderChanged);
@@ -646,14 +661,61 @@ export function AppShell() {
 		setSelected(null);
 	}, [currentPath]);
 
-	// 已知工作区列表（给 Hero 建议）；启动不预选任何工作区，
-	// 未选择时输入框仍可用，发送会提示先选择工作区。
+	// 已知工作区列表（给 Hero 建议）；
 	// 已删除工作区要过滤（与会话栏分组同口径）：否则它下面残留的会话 cwd
 	// 会把刚删掉的工作区重新加入项目菜单。
 	const knownCwds = useMemo(
 		() => knownWorkspaceCwds(addedWorkspaces, removedWorkspaces, sessions.map((s) => s.cwd)),
 		[addedWorkspaces, sessions, removedWorkspaces],
 	);
+	const removedWorkspaceKeys = useMemo(
+		() => new Set((removedWorkspaces ?? []).map(canonicalDraftPath).filter(Boolean)),
+		[removedWorkspaces],
+	);
+	const isRemovedWorkspace = useCallback(
+		(target: string | null | undefined) => {
+			const key = canonicalDraftPath(target);
+			return Boolean(key) && removedWorkspaceKeys.has(key);
+		},
+		[removedWorkspaceKeys],
+	);
+	const firstAliveWorkspace = useMemo(
+		() => knownCwds.find((c) => !isWorkspaceMissing(c)) ?? "",
+		[knownCwds, isWorkspaceMissing],
+	);
+	const activeRealWorkspaceCwd = useMemo(() => {
+		if (!currentId || activeSessionIsNoWorkspace) return "";
+		const candidate = activeSessionRecord?.cwd || activeSnapshotCwd || pendingSessionCwd || "";
+		if (!candidate || isNoWorkspacePath(candidate) || isWorkspaceMissing(candidate) || isRemovedWorkspace(candidate)) return "";
+		return candidate;
+	}, [currentId, activeSessionIsNoWorkspace, activeSessionRecord?.cwd, activeSnapshotCwd, pendingSessionCwd, isNoWorkspacePath, isWorkspaceMissing, isRemovedWorkspace]);
+	// 记录最近使用的真实工作区：打开真实会话或在 Hero 选定真实工作区时持久化
+	useEffect(() => {
+		if (activeRealWorkspaceCwd) safeLocalStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, activeRealWorkspaceCwd);
+	}, [activeRealWorkspaceCwd]);
+	useEffect(() => {
+		if (currentId || !heroCwdExplicitRef.current) return;
+		if (!heroCwd || isNoWorkspacePath(heroCwd) || isWorkspaceMissing(heroCwd) || isRemovedWorkspace(heroCwd)) return;
+		safeLocalStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, heroCwd);
+	}, [currentId, heroCwd, isNoWorkspacePath, isWorkspaceMissing, isRemovedWorkspace]);
+	// 首次进入 Hero 页（无 currentId 且未从 sessionStorage 恢复出明确 heroCwd）时，按偏好初始化默认工作区
+	useEffect(() => {
+		if (currentId || heroCwdExplicitRef.current) return;
+		const mode = getUiPrefs().defaultNewSessionWorkspace;
+		if (mode === "no-workspace") {
+			if (heroCwd !== NO_WORKSPACE_CWD) setHeroCwd(NO_WORKSPACE_CWD);
+			return;
+		}
+		const savedLast = safeLocalStorage.getItem(LAST_WORKSPACE_STORAGE_KEY)?.trim() ?? "";
+		const pick = [savedLast, firstAliveWorkspace].find(
+			(candidate) =>
+				Boolean(candidate) &&
+				!isNoWorkspacePath(candidate) &&
+				!isWorkspaceMissing(candidate) &&
+				!isRemovedWorkspace(candidate),
+		) ?? "";
+		if (pick && heroCwd !== pick) setHeroCwd(pick);
+	}, [currentId, heroCwd, firstAliveWorkspace, isNoWorkspacePath, isWorkspaceMissing, isRemovedWorkspace]);
 
 	// 模型目录派生值：数百个模型对象的映射只在目录变化时重算，
 	// 不能跟着每次 token 增量 / 3 秒轮询重跑（usePiWeb 的 setState 都会触发本组件渲染）
@@ -932,26 +994,51 @@ export function AppShell() {
 	}, []);
 	const getWorkspaceName = rawGetWorkspaceName;
 	const startNewSessionInCurrentWorkspace = useCallback(() => {
-		// 对齐 dsh startSession：新会话默认落在当前会话的可用工作区（跳过本地已删除目录；无文件夹会话继续保持无文件夹模式）
-		if (activeSessionIsNoWorkspace) {
+		heroCwdExplicitRef.current = true;
+		const defaultMode = getUiPrefs().defaultNewSessionWorkspace;
+		if (defaultMode === "no-workspace") {
+			setHeroCwd(NO_WORKSPACE_CWD);
+		} else if (activeSessionIsNoWorkspace) {
 			setHeroCwd(NO_WORKSPACE_CWD);
 		} else {
-			const cur = currentPath ? sessions.find((s) => samePath(s.path, currentPath))?.cwd : undefined;
-			const firstAlive = knownCwds.find((c) => !isWorkspaceMissing(c)) ?? "";
-			const pick = [cur, heroCwd, firstAlive].find((candidate) => Boolean(candidate) && !isWorkspaceMissing(candidate)) ?? "";
+			const cur = currentPath ? (activeSessionRecord?.cwd || activeSnapshotCwd || pendingSessionCwd) : undefined;
+			const savedLast = safeLocalStorage.getItem(LAST_WORKSPACE_STORAGE_KEY)?.trim() ?? "";
+			const validHero = isNoWorkspacePath(heroCwd) ? "" : heroCwd;
+			const pick = [cur, validHero, savedLast, firstAliveWorkspace].find(
+				(candidate) =>
+					Boolean(candidate) &&
+					!isNoWorkspacePath(candidate) &&
+					!isWorkspaceMissing(candidate) &&
+					!isRemovedWorkspace(candidate),
+			) ?? "";
 			setHeroCwd(pick);
 		}
 		closeSession();
 		setActiveView("chat");
 		setMobileSidebarOpen(false);
-	}, [activeSessionIsNoWorkspace, sessions, currentPath, heroCwd, knownCwds, isWorkspaceMissing, closeSession]);
+	}, [
+		activeSessionIsNoWorkspace,
+		currentPath,
+		activeSessionRecord?.cwd,
+		activeSnapshotCwd,
+		pendingSessionCwd,
+		heroCwd,
+		firstAliveWorkspace,
+		isNoWorkspacePath,
+		isWorkspaceMissing,
+		isRemovedWorkspace,
+		closeSession,
+	]);
 	const startNewSessionInWorkspace = useCallback((cwd: string) => {
 		// dsh 惰性新建：只预选工作区进草稿态，发送第一条消息才真正创建会话
+		heroCwdExplicitRef.current = true;
 		setHeroCwd(cwd);
 		closeSession();
 		setActiveView("chat");
 		setMobileSidebarOpen(false);
 	}, [closeSession]);
+	const startNewSessionInCurrentWorkspaceRef = useRef(startNewSessionInCurrentWorkspace);
+	startNewSessionInCurrentWorkspaceRef.current = startNewSessionInCurrentWorkspace;
 
 	const exportSessionFile = useCallback((path: string) => {
 		window.open(`/api/sessions/${encodeURIComponent(b64url(path))}/export?format=jsonl`, "_blank");
@@ -977,7 +1064,10 @@ export function AppShell() {
 	/** 所有「新建工作区 / 添加工作区」入口统一直接弹系统原生选择器（不再弹名称表单） */
 	const handlePickWorkspaceDirect = useCallback(async (selectForHero: boolean) => {
 		const path = await addWorkspaceByPicker();
-		if (path && selectForHero) setHeroCwd(path);
+		if (path && selectForHero) {
+			heroCwdExplicitRef.current = true;
+			setHeroCwd(path);
+		}
 	}, [addWorkspaceByPicker]);
 	const addWorkspaceFromSidebar = useCallback(() => {
 		setMobileSidebarOpen(false);
@@ -998,7 +1088,12 @@ export function AppShell() {
 		async (cwd: string) => {
 			// 工作区列表由 removeWorkspace 按服务端返回更新；不 resync 当前会话（同 doRename）
 			await removeWorkspace(cwd);
+			const savedLast = safeLocalStorage.getItem(LAST_WORKSPACE_STORAGE_KEY);
+			if (savedLast && samePath(savedLast, cwd)) {
+				safeLocalStorage.removeItem(LAST_WORKSPACE_STORAGE_KEY);
+			}
 			if (heroCwd && samePath(heroCwd, cwd)) {
+				heroCwdExplicitRef.current = false;
 				setHeroCwd("");
 			}
 		},
@@ -1128,25 +1223,53 @@ export function AppShell() {
 	}, [commandResources, t]);
 
 	const runSlashCommand = useCallback(
-		(name: string, args: string) => {
-			if (name === "compact") void sendCommand({ cmd: "compact", instructions: args || undefined });
-			else if (name === "export" && currentId) window.open(`/api/sessions/${currentId}/export?format=jsonl`, "_blank");
-			else if (name === "new") {
-				closeSession();
-			} else if (name === "fork" && currentId) {
-				void sendCommand({ cmd: "fork" }).then((r) => {
-					if (r.success && r.data?.sessionPath) openSession(r.data.sessionPath);
-				});
-			} else if (name === "reload") {
-				// 新会话页没有会话可重载：重新发现命令并刷模型目录即可
-				if (currentId) void sendCommand({ cmd: "reload" }).then(() => refreshModels());
-				else {
-					setResourcesVersion((version) => version + 1);
-					void refreshModels();
+		async (name: string, args: string): Promise<{ success: boolean; error?: string }> => {
+			if (name === "compact") {
+				const r = await sendCommand({ cmd: "compact", instructions: args || undefined });
+				return r?.success ? { success: true } : { success: false, error: r?.error };
+			}
+			if (name === "export") {
+				if (!currentId) {
+					const error = t.noSessions || "no session";
+					setError(error);
+					return { success: false, error };
 				}
-			} else setError(t.cmdUnknown.replace("{name}", name));
+				window.open(`/api/sessions/${currentId}/export?format=jsonl`, "_blank");
+				return { success: true };
+			}
+			if (name === "new") {
+				startNewSessionInCurrentWorkspaceRef.current();
+				return { success: true };
+			}
+			if (name === "fork") {
+				if (!currentId) {
+					const error = t.noSessions || "no session";
+					setError(error);
+					return { success: false, error };
+				}
+				const r = await sendCommand({ cmd: "fork" });
+				if (r?.success && r.data?.sessionPath) {
+					openSession(r.data.sessionPath);
+					return { success: true };
+				}
+				return { success: false, error: r?.error };
+			}
+			if (name === "reload") {
+				// 新会话页没有会话可重载：重新发现命令并刷模型目录即可
+				if (currentId) {
+					const r = await sendCommand({ cmd: "reload" });
+					if (r?.success) void refreshModels();
+					return r?.success ? { success: true } : { success: false, error: r?.error };
+				}
+				setResourcesVersion((version) => version + 1);
+				void refreshModels();
+				return { success: true };
+			}
+			const error = t.cmdUnknown.replace("{name}", name);
+			setError(error);
+			return { success: false, error };
 		},
-		[sendCommand, currentId, closeSession, openSession, refreshModels, setError, t],
+		[sendCommand, currentId, openSession, refreshModels, setError, t],
 	);
 
 	const projectTrust = snapshot?.projectTrust;
@@ -1187,10 +1310,6 @@ export function AppShell() {
 		"pi";
 
 	// 项目栏/文件查看器的工作区：当前会话的工作区优先，无文件夹会话与无文件夹 Hero 返回空串，回落时跳过已删除工作区
-	const firstAliveWorkspace = useMemo(
-		() => knownCwds.find((c) => !isWorkspaceMissing(c)) ?? "",
-		[knownCwds, isWorkspaceMissing],
-	);
 	const panelCwd = activeSessionIsNoWorkspace || (!currentId && isNoWorkspaceSentinel(heroCwd))
 		? ""
 		: (
@@ -1781,7 +1900,7 @@ export function AppShell() {
 								commands={slashCommands}
 								onCommand={runSlashCommand}
 								cwd={heroCwd}
-								setCwd={setHeroCwd}
+								setCwd={selectHeroCwd}
 								knownCwds={knownCwds}
 								missingWorkspaces={missingWorkspaces}
 								getWorkspaceName={getWorkspaceName}
@@ -2120,7 +2239,7 @@ function Hero({
 	/** 点输入框里的附件卡：用页内文件查看器预览 */
 	onPreviewFile?: (path: string) => void;
 	commands: Array<{ name: string; desc: string; kind: "builtin" | "skill" | "template" | "extension"; argumentHint?: string }>;
-	onCommand: (name: string, args: string) => void;
+	onCommand: (name: string, args: string) => Promise<{ success: boolean; error?: string }> | void;
 	cwd: string;
 	setCwd: (v: string) => void;
 	knownCwds: string[];
