@@ -43,7 +43,8 @@ jobs:
         env:
           PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-test-agent
           PI_OFFLINE: "0"
-      - run: npm run check
+      - id: run-check
+        run: npm run check
         env:
           PI_CODING_AGENT_DIR: ${{ runner.temp }}/piweb-test-agent
           PI_OFFLINE: "1"
@@ -56,7 +57,7 @@ jobs:
         env:
           PIWEB_LINT_SKIP_INSTALL: "1"
       - name: Reject unexpected skipped tests
-        if: always()
+        if: always() && (steps.run-check.outcome == 'success' || steps.run-check.outcome == 'failure')
         run: node scripts/testing/check-skips.mjs
         env:
           PIWEB_TEST_REPORT: ${{ runner.temp }}/piweb-vitest.json
