@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { GeneralSection } from "@/components/settings/GeneralSection";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { usePiSettingsState } from "@/hooks/usePiSettingsState";
+import { ChatBehaviorSection } from "@/components/settings/sections/ChatBehaviorSection";
+import { AppearanceSection } from "@/components/settings/sections/AppearanceSection";
+import { SETTINGS_V2_DICTS } from "@/components/settings/sections/i18n-settings-v2";
+import { useModuleT } from "@/lib/module-i18n";
 
-vi.mock("@/components/update/update-store", () => ({
-	loadUpdates: vi.fn(), checkUpdate: vi.fn(), runUpdate: vi.fn(),
-	useUpdates: () => ({ targets: { pi: { phase: "idle" }, piweb: { phase: "idle" } } }),
-}));
 const settings = (maxRetries = 3, compactionOverrides: Partial<{ enabled: boolean; reserveTokens: number; keepRecentTokens: number }> = {}) => ({
 	compaction: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000, ...compactionOverrides },
 	retry: { enabled: true, maxRetries, baseDelayMs: 2_000 },
@@ -16,6 +16,30 @@ const response = (data: unknown) => Response.json({ success: true, data });
 const input = () => screen.getByRole("spinbutton", { name: "最大重试次数" }) as HTMLInputElement;
 const reserveInput = () => screen.getByRole("spinbutton", { name: "触发阈值保留 (Tokens)" }) as HTMLInputElement;
 const keepRecentInput = () => screen.getByRole("spinbutton", { name: "保留近期内容 (Tokens)" }) as HTMLInputElement;
+
+/** 轻量 harness：接入真实的 usePiSettingsState，并像 SettingsPanel 一样展示加载/保存失败横幅。 */
+function Harness() {
+	const pi = usePiSettingsState({ enabled: true });
+	const { t } = useModuleT(SETTINGS_V2_DICTS);
+	return (
+		<div>
+			{(pi.loading || pi.error) && (
+				<div role={pi.error ? "alert" : "status"}>
+					<span>
+						{pi.error === "load"
+							? t.settingsLoadFailed
+							: pi.error === "save"
+								? `${t.settingsSaveFailed}${pi.saveErrorDetail ? ` (${pi.saveErrorDetail})` : ""}`
+								: t.settingsLoading}
+					</span>
+				</div>
+			)}
+			<ChatBehaviorSection pi={pi} />
+			<AppearanceSection />
+		</div>
+	);
+}
+
 function setup(save?: (patch: unknown) => Promise<Response>) {
 	let current = settings();
 	const writes = vi.fn(save ?? (async (patch) => {
@@ -29,14 +53,21 @@ function setup(save?: (patch: unknown) => Promise<Response>) {
 	}));
 	vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
 		if (url === "/api/pi-settings") return init?.method === "PUT" ? writes(JSON.parse(String(init.body))) : response(current);
-		if (url === "/api/proxy") return response({ source: "none", http: null, https: null });
 		if (url === "/api/version") return response({ piWeb: "test", piEngine: "test" });
 		if (url === "/api/web-auth") return response({ enabled: false });
+		if (url === "/api/memories") return response({ config: { enabled: false, writeMode: "auto", maxEntriesPerLayer: 50 } });
+		if (url === "/api/fonts") return response({ sans: [], cjk: [], mono: [], source: "fallback" });
 		throw new Error(`Unexpected URL ${url}`);
 	}));
-	render(<GeneralSection lang="zh" setLang={vi.fn()} />);
+	render(<Harness />);
 	return writes;
 }
+beforeEach(() => {
+	localStorage.clear();
+	document.documentElement.removeAttribute("data-pebrel-theme");
+	document.documentElement.removeAttribute("data-ds-dark-theme");
+	document.documentElement.removeAttribute("data-ds-light-theme");
+});
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("retry count draft commits", () => {
@@ -80,19 +111,19 @@ describe("retry count draft commits", () => {
 describe("theme mode & compaction parameters", () => {
 	it("defaults to Frost & Sky in light mode, defaults Nord & Dusk to dark on first pick, and preserves user mode edits afterwards", async () => {
 		setup();
-		await waitFor(() => expect(reserveInput().value).toBe("16384"));
-		const appearance = screen.getByRole("group", { name: "外观" });
-		const trigger = within(appearance).getByRole("button", { name: "外观" });
-		// 1) 首次安装默认：素雪晴空 + 浅色
-		expect(trigger.textContent).toContain("素雪晴空");
+		const cardLabel = (id: string) => screen.getByTestId(`theme-card-${id}`).textContent?.trim();
+		await waitFor(() => expect(screen.getByTestId("theme-card-frost-sky").getAttribute("aria-pressed")).toBe("true"));
+
+		// 1) 首次安装默认：素雪晴空 + 浅色，4 套主题卡顺序与名称保持不变
+		expect(cardLabel("frost-sky")).toBe("素雪晴空");
+		expect(cardLabel("nord-paper")).toBe("北欧纸墨");
+		expect(cardLabel("dusk-mist")).toBe("暮色微光");
+		expect(cardLabel("ink-fox")).toBe("墨曜");
 		expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true");
 
 		// 2) 首次选择「暮色微光」自动跟随深色
-		fireEvent.click(trigger);
-		const options = screen.getAllByRole("option");
-		expect(options.map((el) => el.textContent?.trim())).toEqual(["素雪晴空", "北欧纸墨", "暮色微光", "墨曜"]);
-		fireEvent.click(options[2]!);
-		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
+		fireEvent.click(screen.getByTestId("theme-card-dusk-mist"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-dusk-mist").getAttribute("aria-pressed")).toBe("true"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("dusk-mist");
 		expect(localStorage.getItem("piweb.theme")).toBe("dark");
 		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
@@ -103,25 +134,21 @@ describe("theme mode & compaction parameters", () => {
 		expect(localStorage.getItem("piweb.theme")).toBe("light");
 
 		// 4) 首次选择「北欧纸墨」自动跟随深色
-		fireEvent.click(trigger);
-		fireEvent.click(screen.getAllByRole("option")[1]!);
-		await waitFor(() => expect(trigger.textContent).toContain("北欧纸墨"));
+		fireEvent.click(screen.getByTestId("theme-card-nord-paper"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-nord-paper").getAttribute("aria-pressed")).toBe("true"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("nord-paper");
 		expect(localStorage.getItem("piweb.theme")).toBe("dark");
 		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
 
 		// 5) 切回「暮色微光」保留用户修改后的浅色（不再重置为深色）
-		fireEvent.click(trigger);
-		fireEvent.click(screen.getAllByRole("option")[2]!);
-		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
+		fireEvent.click(screen.getByTestId("theme-card-dusk-mist"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-dusk-mist").getAttribute("aria-pressed")).toBe("true"));
 		expect(localStorage.getItem("piweb.theme")).toBe("light");
 		expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true");
 
 		// 6) 切回「素雪晴空」仍保持浅色；用户改成深色后再切走切回也保持深色
-		fireEvent.click(trigger);
-		const nextOptions = screen.getAllByRole("option");
-		fireEvent.click(nextOptions[0]!);
-		await waitFor(() => expect(trigger.textContent).toContain("素雪晴空"));
+		fireEvent.click(screen.getByTestId("theme-card-frost-sky"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-frost-sky").getAttribute("aria-pressed")).toBe("true"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("frost-sky");
 		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("frost-sky");
 		expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true");
@@ -131,20 +158,17 @@ describe("theme mode & compaction parameters", () => {
 		expect(localStorage.getItem("piweb.theme")).toBe("dark");
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("frost-sky");
 
-		fireEvent.click(trigger);
-		fireEvent.click(screen.getAllByRole("option")[2]!);
-		await waitFor(() => expect(trigger.textContent).toContain("暮色微光"));
+		fireEvent.click(screen.getByTestId("theme-card-dusk-mist"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-dusk-mist").getAttribute("aria-pressed")).toBe("true"));
 		expect(screen.getByRole("button", { name: "浅色" }).getAttribute("aria-pressed")).toBe("true");
 
-		fireEvent.click(trigger);
-		fireEvent.click(screen.getAllByRole("option")[0]!);
-		await waitFor(() => expect(trigger.textContent).toContain("素雪晴空"));
+		fireEvent.click(screen.getByTestId("theme-card-frost-sky"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-frost-sky").getAttribute("aria-pressed")).toBe("true"));
 		expect(screen.getByRole("button", { name: "深色" }).getAttribute("aria-pressed")).toBe("true");
 
 		// 7) 第 4 套「墨曜」首次选择默认深色（样式由 layout.tsx 静态导入，不再运行时注入 <style>）
-		fireEvent.click(trigger);
-		fireEvent.click(screen.getAllByRole("option")[3]!);
-		await waitFor(() => expect(trigger.textContent).toContain("墨曜"));
+		fireEvent.click(screen.getByTestId("theme-card-ink-fox"));
+		await waitFor(() => expect(screen.getByTestId("theme-card-ink-fox").getAttribute("aria-pressed")).toBe("true"));
 		expect(localStorage.getItem("piweb.pebrelTheme")).toBe("ink-fox");
 		expect(document.documentElement.getAttribute("data-pebrel-theme")).toBe("ink-fox");
 		expect(document.getElementById("piweb-ink-fox-theme")).toBeNull();

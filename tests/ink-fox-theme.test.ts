@@ -166,8 +166,9 @@ describe("墨曜 / Ink Fox 主题（ink-fox）", () => {
 		expect(layout).toContain("buildThemeBootScript()");
 		expect(layout).not.toContain("dusk-mist\"&&p!==");
 
-		const general = read("src/components/settings/GeneralSection.tsx");
-		expect(general).not.toContain("ink-fox-theme.css");
+		const appearance = read("src/components/settings/sections/AppearanceSection.tsx");
+		// 注释说明色卡与 ink-fox-theme.css 的令牌对应关系；代码本身不得导入或注入该样式表。
+		expect(appearance.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("ink-fox-theme.css");
 
 		const themeSource = read("src/lib/theme.ts");
 		expect(themeSource).not.toContain("INK_FOX_THEME_CSS");
@@ -210,7 +211,6 @@ describe("墨曜 / Ink Fox 主题（ink-fox）", () => {
 			// 亮色
 			"--dsw-bg-base: #ffffff",
 			"--dsw-sidebar-fill: #f8f8f8",
-			"--dsw-bubble: #f4f4f5",
 			"--dsw-label-primary: #262626",
 			"--dsw-label-secondary: #5c5c5c",
 			"--dsw-label-tertiary: #686868",
@@ -229,6 +229,8 @@ describe("墨曜 / Ink Fox 主题（ink-fox）", () => {
 		expect(css).not.toContain("--dsw-warning");
 		expect(css).not.toContain("--dsw-surface-l1");
 		expect(css).not.toContain("--dsw-markdown-code-block");
+		expect(css).not.toContain("--dsw-bubble");
+		expect(css).not.toContain("--dsw-border-strong");
 	});
 
 	it("私有模块词典带齐必需的 5 语种词条，且 5 语种键集合完全一致", () => {

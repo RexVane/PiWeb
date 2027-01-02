@@ -219,39 +219,6 @@ export function Row({ title, desc, children }: { title: string; desc?: string; c
 	);
 }
 
-/** 字号步进器：− 值 ＋（越界禁用；点中间数值回到 14 默认） */
-export function FontSizeStepper({ value, onChange, max }: { value: number; onChange: (v: number) => void; max: number }) {
-	return (
-		<div className="flex items-center gap-2">
-			<button
-				className="icon-btn"
-				style={{ width: 26, height: 26, border: "0.5px solid var(--dsw-border-l3)", borderRadius: 8 }}
-				disabled={value <= 12}
-				onClick={() => onChange(value - 1)}
-				aria-label="decrease font size"
-			>
-				−
-			</button>
-			<button
-				style={{ minWidth: 48, textAlign: "center", fontSize: "var(--dsh-ui-font-sm)", color: value === 14 ? "var(--dsw-label-tertiary)" : "var(--dsw-label-primary)" }}
-				title="reset"
-				onClick={() => onChange(14)}
-			>
-				{value} px
-			</button>
-			<button
-				className="icon-btn"
-				style={{ width: 26, height: 26, border: "0.5px solid var(--dsw-border-l3)", borderRadius: 8 }}
-				disabled={value >= max}
-				onClick={() => onChange(value + 1)}
-				aria-label="increase font size"
-			>
-				＋
-			</button>
-		</div>
-	);
-}
-
 export const fieldCls = "w-full rounded-xl px-3 py-2";
 
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {

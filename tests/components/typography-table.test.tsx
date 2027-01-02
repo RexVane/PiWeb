@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { TypographyTable } from "@/components/settings/TypographyTable";
-import { GeneralSection } from "@/components/settings/GeneralSection";
+import { AppearanceSection } from "@/components/settings/sections/AppearanceSection";
 import { I18nProvider } from "@/i18n";
 import {
 	applyTypography,
@@ -200,7 +200,7 @@ function getResetButton() {
 	return screen.getByTestId<HTMLButtonElement>("typography-reset");
 }
 
-describe("TypographyTable PiWeb-native redesign & GeneralSection integration", () => {
+describe("TypographyTable PiWeb-native redesign & AppearanceSection integration", () => {
 	it("renders a three-card region with live preview, disabled reset, and system default copy", () => {
 		stubOfflineFonts();
 		render(<TypographyTable />);
@@ -541,7 +541,7 @@ describe("TypographyTable PiWeb-native redesign & GeneralSection integration", (
 		expect(source).not.toContain("themeFont");
 	});
 
-	it("replaces old FontSizeStepper in GeneralSection with the PiWeb-native typography region", async () => {
+	it("replaces old FontSizeStepper with the PiWeb-native typography region in AppearanceSection", async () => {
 		vi.stubGlobal("fetch", vi.fn(async (url: string) => {
 			if (url === "/api/pi-settings") {
 				return Response.json({
@@ -561,7 +561,7 @@ describe("TypographyTable PiWeb-native redesign & GeneralSection integration", (
 			throw new Error(`Unexpected URL ${url}`);
 		}));
 
-		render(<GeneralSection lang="zh" setLang={vi.fn()} />);
+		render(<AppearanceSection />);
 
 		await waitFor(() => expect(screen.getByRole("region", { name: "字体与排版设置" })).toBeTruthy());
 		expect(screen.getByTestId("typography-settings")).toBeTruthy();

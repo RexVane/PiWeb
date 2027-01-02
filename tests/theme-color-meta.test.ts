@@ -41,7 +41,10 @@ describe("themeColor meta sync & CSS token integrity", () => {
 
 	it("keeps CSS token definitions clean and free of undefined legacy tokens", () => {
 		const css = fs.readFileSync(path.join(process.cwd(), "src/app/globals.css"), "utf8");
-		expect(css).toContain("--piweb-chat-line-height:");
+		expect(css).toContain("--piweb-font-ui:");
+		expect(css).not.toContain("--piweb-chat-line-height");
+		expect(css).not.toContain("--dsw-bubble");
+		expect(css).not.toContain("--dsw-border-strong");
 		expect(css).not.toContain("--dsw-surface-l1");
 		expect(css).not.toContain("--dsw-warning");
 		expect(css).not.toContain("--dsw-markdown-code-block");

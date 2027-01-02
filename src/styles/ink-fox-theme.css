@@ -14,7 +14,6 @@ body[data-pebrel-theme="ink-fox"] {
 	--dsw-drawer-fill: #f8f8f8;
 	--dsw-bg-elevated: #ffffff;
 	--dsw-input-major: #ffffff;
-	--dsw-bubble: #f4f4f5;
 	--dsw-hover: rgba(0, 0, 0, 0.04);
 	--dsw-active: rgba(0, 0, 0, 0.06);
 	--dsw-selector: rgba(0, 0, 0, 0.05);
@@ -27,7 +26,6 @@ body[data-pebrel-theme="ink-fox"] {
 	--dsw-border-l3: rgba(0, 0, 0, 0.16);
 	--dsw-border-l4: rgba(0, 0, 0, 0.24);
 	--pw-pane-border: rgba(0, 0, 0, 0.16);
-	--dsw-border-strong: rgba(0, 0, 0, 0.32);
 	--dsw-accent: #d94a14;
 	--dsw-accent-fill: #f2581b;
 	--dsw-accent-soft: rgba(242, 88, 27, 0.11);
@@ -66,7 +64,6 @@ body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] {
 	--dsw-drawer-fill: #0e0e10;
 	--dsw-bg-elevated: #212124;
 	--dsw-input-major: #1b1b1e;
-	--dsw-bubble: #212124;
 	--dsw-hover: rgba(255, 255, 255, 0.05);
 	--dsw-active: rgba(255, 255, 255, 0.07);
 	--dsw-selector: rgba(255, 255, 255, 0.06);
@@ -79,7 +76,6 @@ body[data-pebrel-theme="ink-fox"][data-ds-dark-theme] {
 	--dsw-border-l3: rgba(255, 255, 255, 0.16);
 	--dsw-border-l4: rgba(255, 255, 255, 0.24);
 	--pw-pane-border: rgba(255, 255, 255, 0.18);
-	--dsw-border-strong: rgba(255, 255, 255, 0.30);
 	--dsw-accent: #f2581b;
 	--dsw-accent-fill: #f2581b;
 	--dsw-accent-soft: rgba(242, 88, 27, 0.14);

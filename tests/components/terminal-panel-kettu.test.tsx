@@ -13,7 +13,7 @@ import { TerminalsSection } from "@/components/board/TerminalsSection";
 import type { BoardSectionShellProps } from "@/components/board/BoardSection";
 import { TerminalDockHost, clampTerminalFloatBounds, loadTerminalFloatBounds } from "@/components/TerminalDockHost";
 import { TerminalPanel } from "@/components/TerminalPanel";
-import { GeneralSection } from "@/components/settings/GeneralSection";
+import { DevToolsSection } from "@/components/settings/sections/DevToolsSection";
 import { partitionTerminals, type TerminalPartitionResult } from "@/lib/kettu-board-client";
 import {
 	getTerminalClientState,
@@ -430,7 +430,7 @@ describe("TerminalPanel Kettu metadata bar", () => {
 	});
 });
 
-describe("GeneralSection default shell setting", () => {
+describe("DevToolsSection default shell setting", () => {
 	it("loads host shells from /api/terminal and persists selection to localStorage", async () => {
 		vi.stubGlobal(
 			"fetch",
@@ -477,7 +477,7 @@ describe("GeneralSection default shell setting", () => {
 				return { ok: true, status: 200, json: async () => ({ success: true, data: { sans: [], cjk: [], mono: [], source: "fallback" } }) };
 			}),
 		);
-		render(<GeneralSection lang="zh" setLang={() => {}} />);
+		render(<DevToolsSection />);
 		const trigger = await screen.findByRole("button", { name: "默认 Shell" });
 		expect(trigger.textContent).toContain("cmd");
 		fireEvent.click(trigger);
