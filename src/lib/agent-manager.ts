@@ -10,6 +10,7 @@ import type { AgentSession, AgentSessionEvent, ExtensionCommandContextActions, S
 import {
 ExtensionRunner,
 ModelRegistry,
+SettingsManager,
 createBashToolDefinition,
 createEditToolDefinition,
 createFindToolDefinition,
@@ -66,6 +67,7 @@ import { canonicalWorkspacePath, setGrowthInitConsent } from "./workspace-store"
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { onThinkingCapabilitiesChanged } from "./automatic-thinking";
 import { editSessionQueue, sessionQueueState, QueueEditError } from "./session-queue";
+import { JsoncSettingsStorage } from "./jsonc-settings-storage";
 import { buildEffectiveContext, type BuildEffectiveContextInput, type EffectiveContextResponse, type EffectiveModelRef } from "./effective-context";
 import { registerActiveSessionRuntime } from "./active-session-registry";
 import type {
@@ -233,6 +235,8 @@ export function toWebMessage(m: any, entryId?: string): WebMessage {
 	if (entryId) out.id = entryId;
 	else if (typeof m.id === "string") out.id = m.id;
 	if (typeof m.timestamp === "number") out.timestamp = m.timestamp;
+	// 助手消息完成时刻：实时事件由 message_end 打点，持久消息随投影保留，刷新后耗时不再退化
+	if (typeof m.endedAt === "number" && Number.isFinite(m.endedAt)) out.endedAt = m.endedAt;
 	const items: WebMessage["content"] = [];
 	const content = Array.isArray(m.content) ? m.content : typeof m.content === "string" ? [{ type: "text", text: m.content }] : [];
 	for (const c of content) {
@@ -323,9 +327,23 @@ function modelChangeMessage(entry: SessionEntry | undefined): WebMessage | null 
 	return { id: entry.id, role: "modelChange", content: [], timestamp: Date.parse(entry.timestamp), modelChange: { from, to } };
 }
 
+/** 落盘条目的 ISO 时间戳就是助手消息完成的真实时刻；仅在消息本身没带 endedAt 且时间合法时回填。 */
+function endedAtFromEntry(entry: SessionEntry | undefined, message: WebMessage): number | undefined {
+	if (message.role !== "assistant" || message.endedAt !== undefined) return undefined;
+	if (entry?.type !== "message" || typeof entry.timestamp !== "string") return undefined;
+	const entryEndMs = Date.parse(entry.timestamp);
+	if (!Number.isFinite(entryEndMs) || typeof message.timestamp !== "number" || entryEndMs < message.timestamp) return undefined;
+	return entryEndMs;
+}
+
 /** 会话条目 → 显示消息，包括摘要、可见的扩展消息和 PiWeb 的模型切换记录。 */
 function entryToWebMessage(entry: SessionEntry | undefined, automatic?: Set<string>): WebMessage | null {
-	if (entry?.type === "message") return toWebMessage(entry.message, entry.id);
+	if (entry?.type === "message") {
+		const message = toWebMessage(entry.message, entry.id);
+		const endedAt = endedAtFromEntry(entry, message);
+		if (endedAt !== undefined) message.endedAt = endedAt;
+		return message;
+	}
 	if (entry?.type === "custom") return modelChangeMessage(entry);
 	if (entry?.type === "custom_message") {
 		// display: false 的注入只进模型上下文，pi 终端同样不渲染
@@ -470,7 +488,14 @@ function messageStreamId(m: Managed, message: unknown): string | undefined {
 }
 
 function projectMessage(m: Managed, message: unknown): WebMessage {
-	return { ...toWebMessage(message, entryIdForMessage(m.sm, message)), streamId: messageStreamId(m, message) };
+	const entryId = entryIdForMessage(m.sm, message);
+	const out = toWebMessage(message, entryId);
+	if (entryId) {
+		// 热会话快照里的消息对象本身不带 endedAt；按落盘条目的时间戳补齐，刷新后与实时耗时一致
+		const endedAt = endedAtFromEntry(m.sm.getEntry?.(entryId), out);
+		if (endedAt !== undefined) out.endedAt = endedAt;
+	}
+	return { ...out, streamId: messageStreamId(m, message) };
 }
 
 /** SDK 在 await 扩展 message_end 前先把 final 放入 messages；按 start 时的位置关联而非时间戳。 */
@@ -2858,6 +2883,29 @@ onThinkingCapabilitiesChanged((provider, id) => {
 });
 
 /**
+ * 按工作区同步最新磁盘设置：SettingsManager.reload() 是异步的，
+ * 这里同步构造一份最新快照读取生效值，并触发缓存实例后台刷新（失败时退回缓存实例）。
+ * 这样改全局 settings.json 时，带项目级 .pi/settings.json 覆盖的会话仍按项目生效值应用，不会被全局值误覆盖。
+ */
+function latestSettingsForCwd(cwd: string, cached: SettingsManager): SettingsManager {
+	// 测试里的替身只实现 getSteeringMode 等 getter：没有真实 reload/快照能力时直接用替身
+	if (typeof cached?.reload !== "function" || typeof cached.getSettings !== "function") return cached;
+	try {
+		const reloaded = cached.reload();
+		if (reloaded && typeof reloaded.catch === "function") reloaded.catch(() => undefined);
+	} catch {
+		/* 缓存实例刷新失败不影响下面按磁盘快照读取 */
+	}
+	try {
+		return SettingsManager.fromStorage(new JsoncSettingsStorage(path.resolve(cwd), getAgentDir()), {
+			projectTrusted: resolveProjectTrust(cwd).trusted,
+		});
+	} catch {
+		return cached;
+	}
+}
+
+/**
  * 设置面板改了排队投递方式 / 缓存预热：SDK 只在创建会话时把它们读进 agent，
  * settings.json 重新读盘不会改到已经开着的会话，这里当场给它们换上。
  */
@@ -2871,7 +2919,7 @@ export function applySettingsToSessions(patch: { steeringMode?: "all" | "one-at-
 		const session = m.session;
 		if (!session) continue;
 		try {
-			const settings = getSettingsManager(m.cwd);
+			const settings = latestSettingsForCwd(m.cwd, getSettingsManager(m.cwd));
 			if (patch.steeringMode) session.agent.steeringMode = settings.getSteeringMode();
 			if (patch.followUpMode) session.agent.followUpMode = settings.getFollowUpMode();
 			// 预热器要被通知一声才会按新模式重排定时器（顺带把同一个值再写一次，无害）
@@ -3199,6 +3247,34 @@ export interface CommandResult {
 	data?: Record<string, unknown>;
 }
 
+/** 高频拒绝路径的英文错误文本 → 稳定错误码；原 error 文本保持不变以兼容既有调用方与断言。 */
+const COMMAND_ERROR_CODES: Readonly<Record<string, string>> = {
+	"empty prompt": "EMPTY_PROMPT",
+	"session is busy": "SESSION_BUSY",
+	"session is busy; choose steer or followUp": "SESSION_BUSY",
+	"session is not accepting queued messages": "SESSION_NOT_STREAMING",
+	"session is busy accepting another command": "SESSION_COMMAND_BUSY",
+	"session is disposed": "SESSION_DISPOSED",
+	"Session is disposed": "SESSION_DISPOSED",
+};
+
+function commandErrorCode(message: string | undefined): string | undefined {
+	return message ? COMMAND_ERROR_CODES[message] : undefined;
+}
+
+/**
+ * 构造失败结果并附带 errorCode。hidden 用于仍有严格 `{ ok, error }` 断言的历史路径（navigate）：
+ * 错误码挂成不可枚举属性，读取与 toMatchObject 照常可用，严格相等比较不被破坏。
+ */
+function commandFailure(error: string, hidden = false): CommandResult {
+	const errorCode = commandErrorCode(error);
+	const result: CommandResult = { ok: false, error };
+	if (!errorCode) return result;
+	if (hidden) Object.defineProperty(result, "errorCode", { value: errorCode, enumerable: false, configurable: true, writable: true });
+	else result.errorCode = errorCode;
+	return result;
+}
+
 type PromptImages = NonNullable<NonNullable<Parameters<AgentSession["prompt"]>[1]>["images"]>;
 
 /** 被编辑的那条用户消息里的图片：编辑只改文字，图片原样带进重发（编辑框里也照样显示它们） */
@@ -3512,16 +3588,16 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 			}
 			case "prompt": {
 				const text = (cmd.text ?? "").trim();
-				if (!text && !cmd.images?.length) return { ok: false, error: "empty prompt" };
+				if (!text && !cmd.images?.length) return commandFailure("empty prompt");
 				// 在第一个 await 前占位，两个并发请求不能都看见 idle 后启动/误排队。
 				const busy = await claimSubmission(m);
-				if (busy) return { ok: false, error: busy };
+				if (busy) return commandFailure(busy);
 				try {
 					await m.modelSelection?.catch(() => undefined);
 					const session = await ensureSession(m);
 					if (m.disposed) throw new Error("session is disposed");
 					// 只有用户显式选择 steer/followUp 才排队；旧的普通提交不能悄悄成为 steering。
-					if ((session.isStreaming || m.runActive) && !cmd.behavior) return { ok: false, error: "session is busy; choose steer or followUp" };
+					if ((session.isStreaming || m.runActive) && !cmd.behavior) return commandFailure("session is busy; choose steer or followUp");
 					if (m.disposed) throw new Error("session is disposed");
 					if (m.submissionCancelled) return { ok: false, error: "已停止，消息未发送。" };
 					return await submitPrompt(m, session, text, { images: cmd.images, streamingBehavior: cmd.behavior });
@@ -3534,15 +3610,15 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 			}
 			case "steer":
 			case "followUp": {
-				if (!cmd.text?.trim() && !cmd.images?.length) return { ok: false, error: "empty prompt" };
+				if (!cmd.text?.trim() && !cmd.images?.length) return commandFailure("empty prompt");
 				const busy = await claimSubmission(m);
-				if (busy) return { ok: false, error: busy };
+				if (busy) return commandFailure(busy);
 				try {
 					await m.modelSelection?.catch(() => undefined);
 					const session = await ensureSession(m);
 					if (m.disposed) throw new Error("session is disposed");
 					if (m.submissionCancelled) return { ok: false, error: "已停止，消息未发送。" };
-					if (m.resourceReloading || !session.isStreaming) return { ok: false, error: "session is not accepting queued messages" };
+					if (m.resourceReloading || !session.isStreaming) return commandFailure("session is not accepting queued messages");
 					const disposition = await session[cmd.cmd](cmd.text ?? "", cmd.images);
 					if (disposition === "queued") flushPendingModelChange(m);
 					return { ok: true };
@@ -3556,14 +3632,15 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 			}
 			case "clearQueue": {
 				if (!m.session) return { ok: true, data: { steering: [], followUp: [] } };
-				const cleared = m.session.clearQueue();
+				const images = queuedMessageImages(m.session);
+				const cleared = { ...m.session.clearQueue(), ...(images.length ? { images } : {}) };
 				publish(m, { type: "queue", steering: [], followUp: [], ts: Date.now() });
 				return { ok: true, data: cleared };
 			}
 			case "sendQueueNow": {
 				// 立即发送排队消息：先从队列取出内容与图片并通知前端收起队列条，再中止当前回合并等回到空闲后立刻发送。
 				const busy = await claimSubmission(m);
-				if (busy) return { ok: false, error: busy };
+				if (busy) return commandFailure(busy);
 				let cleared: { steering: string[]; followUp: string[]; images?: PromptImages } | undefined;
 				try {
 					await m.modelSelection?.catch(() => undefined);
@@ -3659,7 +3736,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				const entryId = cmd.entryId ?? "";
 				if (!entryId) return { ok: false, error: "missing entryId" };
 				// 换分支要等这一轮跑完：SDK 在运行中会直接拒绝，这里先给一句看得懂的话
-				if (isManagedBusy(m)) return { ok: false, error: "session is busy" };
+				if (isManagedBusy(m)) return commandFailure("session is busy", true);
 				const session = await ensureSession(m);
 				const r = await session.navigateTree(entryId);
 				// 分支换了：所有开着这份会话的页面手里的消息列表都过时了，让它们重连拿新快照
@@ -3680,9 +3757,9 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				const entryId = cmd.entryId ?? "";
 				const text = (cmd.text ?? "").trim();
 				if (!entryId) return { ok: false, error: "missing entryId" };
-				if (!text && userMessageImages(m.session, entryId, m.sm).length === 0) return { ok: false, error: "empty prompt" };
+				if (!text && userMessageImages(m.session, entryId, m.sm).length === 0) return commandFailure("empty prompt");
 				const busy = await claimSubmission(m);
-				if (busy) return { ok: false, error: busy };
+				if (busy) return commandFailure(busy);
 				// navigateTree 成功后磁盘树已截断：后续 submitPrompt 失败/抛错必须发 resync，
 				// 否则前端还显示旧分支，与磁盘上的会话不一致。
 				let treeNavigated = false;
@@ -3697,7 +3774,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					// 回到消息之前先取它带的图片：客户端只发改过的文字，不取的话重发出去图就没了；
 					// 原消息自带图片时也允许空文本重发（单独发图的原地重跑，或删掉附言只留图）。
 					const images = userMessageImages(session, entryId, m.sm);
-					if (!text && images.length === 0) return { ok: false, error: "empty prompt" };
+					if (!text && images.length === 0) return commandFailure("empty prompt");
 					await abortRunAndWaitIdle(m, session);
 					if (m.disposed) throw new Error("session is disposed");
 					const moved = await session.navigateTree(entryId);
@@ -3730,7 +3807,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				return ok ? { ok: true } : { ok: false, error: "no pending extension request" };
 			}
 			case "reload": {
-				if (isManagedBusy(m)) return { ok: false, error: "session is busy" };
+				if (isManagedBusy(m)) return commandFailure("session is busy");
 				m.resourceReloadPending = true;
 				// /reload：先就地刷新共享的模型目录（models.json / auth.json 可能是手改的）；其它会话手里的
 				// 模型对象跟着换新，忙着的等本轮结束再换；本会话重载资源后再换一次
@@ -3744,7 +3821,7 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 					else swapCurrentModelObject(other.session);
 				}
 				await ensureSession(m);
-				if (!await reloadManagedResources(m)) return { ok: false, error: "session is busy" };
+				if (!await reloadManagedResources(m)) return commandFailure("session is busy");
 				return { ok: true };
 			}
 			case "fork": {
@@ -3763,7 +3840,9 @@ export async function execute(m: Managed, cmd: AgentCommand): Promise<CommandRes
 				return { ok: false, error: `unknown cmd` };
 		}
 	} catch (err: any) {
-		return { ok: false, error: String(err?.message ?? err), ...(err instanceof QueueEditError ? { errorCode: err.code } : {}) };
+		const message = String(err?.message ?? err);
+		const errorCode = err instanceof QueueEditError ? err.code : commandErrorCode(message);
+		return { ok: false, error: message, ...(errorCode ? { errorCode } : {}) };
 	}
 }
 

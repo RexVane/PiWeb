@@ -154,7 +154,7 @@ describe("/reload", () => {
 	it("refuses while the session is busy and leaves the catalog alone", async () => {
 		const session = fakeSession({ provider: "a", id: "m" }, "medium");
 		session.isIdle = false;
-		expect(await execute(managed(session), { cmd: "reload" })).toEqual({ ok: false, error: "session is busy" });
+		expect(await execute(managed(session), { cmd: "reload" })).toEqual({ ok: false, error: "session is busy", errorCode: "SESSION_BUSY" });
 		expect(refreshModelRuntime).not.toHaveBeenCalled();
 		expect(session.reload).not.toHaveBeenCalled();
 	});

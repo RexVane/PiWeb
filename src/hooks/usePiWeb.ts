@@ -659,6 +659,41 @@ function pathKey(value: string): string {
 		: normalized;
 }
 
+/** 服务端命令错误码 → 可读中文提示（仅用于界面展示；返回给调用方的原始 error 与 errorCode 保持不变）。 */
+const COMMAND_ERROR_TEXT: Readonly<Record<string, string>> = {
+	EMPTY_PROMPT: "消息内容为空，请输入文字或添加图片后再发送。",
+	SESSION_BUSY: "会话正在运行中，请等待当前回合结束，或选择插话 / 排队发送。",
+	SESSION_NOT_STREAMING: "会话当前没有在运行，无法加入排队消息。",
+	SESSION_COMMAND_BUSY: "会话正在处理另一个操作，请稍候再试。",
+	SESSION_DISPOSED: "会话已关闭或已回收，请重新打开后再试。",
+	PROMPT_ACCEPTANCE_PENDING: "上一条消息仍在发送中，请稍候再试。",
+};
+
+/** 旧版服务端只回英文错误文本时，按文本补齐稳定错误码（供 ChatInput 精准做竞态兜底重试）。 */
+const COMMAND_ERROR_CODE_BY_MESSAGE: Readonly<Record<string, string>> = {
+	"empty prompt": "EMPTY_PROMPT",
+	"session is busy": "SESSION_BUSY",
+	"session is busy; choose steer or followUp": "SESSION_BUSY",
+	"session is not accepting queued messages": "SESSION_NOT_STREAMING",
+	"session is busy accepting another command": "SESSION_COMMAND_BUSY",
+	"session is disposed": "SESSION_DISPOSED",
+	"Session is disposed": "SESSION_DISPOSED",
+	"prompt acceptance pending": "PROMPT_ACCEPTANCE_PENDING",
+};
+
+export function commandErrorCodeOf(errorCode: unknown, message: unknown): string | undefined {
+	if (typeof errorCode === "string" && errorCode) return errorCode;
+	if (typeof message === "string") return COMMAND_ERROR_CODE_BY_MESSAGE[message.trim()];
+	return undefined;
+}
+
+export function readableCommandError(errorCode: string | undefined, fallback: string): string {
+	const fromCode = errorCode ? COMMAND_ERROR_TEXT[errorCode] : undefined;
+	if (fromCode) return fromCode;
+	const mapped = COMMAND_ERROR_CODE_BY_MESSAGE[fallback.trim()];
+	return (mapped && COMMAND_ERROR_TEXT[mapped]) || fallback;
+}
+
 export function usePiWeb() {
 	const { t } = useI18n();
 	const [sessions, setSessions] = useState<SessionListItem[]>([]);
@@ -1576,7 +1611,7 @@ export function usePiWeb() {
 		const needsModelOrder = isModelOp || isPrompt || cmd.cmd === "steer" || cmd.cmd === "followUp" || cmd.cmd === "editAndResend";
 		// Active-session composer sends show acceptance errors inline in ChatInput; keep state.error for Hero (explicit id) and other commands.
 		const reportError = () => options?.shouldReportError ? options.shouldReportError() : !(id === undefined && isPrompt);
-		if (isPrompt && promptRequestsRef.current.has(target)) return { success: false, error: "prompt acceptance pending" };
+		if (isPrompt && promptRequestsRef.current.has(target)) return { success: false, error: "prompt acceptance pending", errorCode: "PROMPT_ACCEPTANCE_PENDING" };
 		if (isPrompt) promptRequestsRef.current.add(target);
 		let thinkingOp: PendingThinkingSelection | null = null;
 		if (cmd.cmd === "setThinkingLevel") {
@@ -1653,7 +1688,10 @@ export function usePiWeb() {
 							setState((s) => s.snapshot ? { ...s, snapshot: { ...s.snapshot, thinkingLevel: rollback } } : s);
 						}
 					}
-					if (reportError()) setState((s) => ({ ...s, error: result.error || `request failed (${r.status})` }));
+					const errorCode = commandErrorCodeOf(result.errorCode, result.error);
+					if (errorCode && !result.errorCode) result.errorCode = errorCode;
+					const rawError = result.error || `request failed (${r.status})`;
+					if (reportError()) setState((s) => ({ ...s, error: readableCommandError(errorCode, rawError) }));
 				} else if (result.data?.command === true) {
 					clearOptimistic();
 				} else {
@@ -1688,8 +1726,9 @@ export function usePiWeb() {
 					}
 				}
 				const message = error instanceof Error ? error.message : "request failed";
-				if (reportError()) setState((s) => ({ ...s, error: message }));
-				return { success: false, error: message };
+				const errorCode = commandErrorCodeOf(undefined, message);
+				if (reportError()) setState((s) => ({ ...s, error: readableCommandError(errorCode, message) }));
+				return { success: false, error: message, ...(errorCode ? { errorCode } : {}) };
 			} finally {
 				if (isPrompt) promptRequestsRef.current.delete(target);
 			}
