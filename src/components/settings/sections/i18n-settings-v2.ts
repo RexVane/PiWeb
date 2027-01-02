@@ -105,6 +105,8 @@ const zh = {
 	s2AboutRepoDesc: "PiWeb 是开源的本地智能体工作台。",
 	s2AboutConfigPath: "配置目录",
 	s2AboutConfigPathDesc: "模型、技能与全局设置保存在 ~/.pi/agent 下的配置文件中。",
+	s2AboutCopyPath: "复制配置目录路径",
+	s2AboutCopied: "已复制配置目录路径",
 	s2ModelsCatalogRefreshFailed: "配置已保存，但模型目录刷新失败：",
 };
 
@@ -201,6 +203,8 @@ const zhHant: SettingsV2Dict = {
 	s2AboutRepoDesc: "PiWeb 是開源的本機智慧代理工作台。",
 	s2AboutConfigPath: "設定目錄",
 	s2AboutConfigPathDesc: "模型、技能與全域設定儲存在 ~/.pi/agent 下的設定檔中。",
+	s2AboutCopyPath: "複製設定目錄路徑",
+	s2AboutCopied: "已複製設定目錄路徑",
 	s2ModelsCatalogRefreshFailed: "設定已儲存，但模型目錄重新整理失敗：",
 };
 
@@ -295,6 +299,8 @@ const en: SettingsV2Dict = {
 	s2AboutRepoDesc: "PiWeb is an open-source local agent workbench.",
 	s2AboutConfigPath: "Config directory",
 	s2AboutConfigPathDesc: "Models, skills, and global settings live under ~/.pi/agent.",
+	s2AboutCopyPath: "Copy config directory path",
+	s2AboutCopied: "Config directory path copied",
 	s2ModelsCatalogRefreshFailed: "The configuration is saved, but the model catalog could not refresh: ",
 };
 
@@ -389,6 +395,8 @@ const ja: SettingsV2Dict = {
 	s2AboutRepoDesc: "PiWeb はオープンソースのローカルエージェントワークベンチです。",
 	s2AboutConfigPath: "設定ディレクトリ",
 	s2AboutConfigPathDesc: "モデル、スキル、グローバル設定は ~/.pi/agent に保存されます。",
+	s2AboutCopyPath: "設定ディレクトリのパスをコピー",
+	s2AboutCopied: "設定ディレクトリのパスをコピーしました",
 	s2ModelsCatalogRefreshFailed: "設定は保存されましたが、モデルカタログの更新に失敗しました：",
 };
 
@@ -483,6 +491,8 @@ const ru: SettingsV2Dict = {
 	s2AboutRepoDesc: "PiWeb — локальная рабочая среда для агентов с открытым исходным кодом.",
 	s2AboutConfigPath: "Каталог конфигурации",
 	s2AboutConfigPathDesc: "Модели, навыки и глобальные настройки хранятся в ~/.pi/agent.",
+	s2AboutCopyPath: "Копировать путь к каталогу конфигурации",
+	s2AboutCopied: "Путь к каталогу конфигурации скопирован",
 	s2ModelsCatalogRefreshFailed: "Конфигурация сохранена, но каталог моделей не удалось обновить: ",
 };
 

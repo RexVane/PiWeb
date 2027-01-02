@@ -18,6 +18,33 @@ function formatAddressLabel(raw: string): string {
 	}
 }
 
+function parseProxyEndpoint(raw: string): { protocol: string; hostname: string; port: string } | null {
+	try {
+		const url = new URL(raw.trim());
+		if (!url.hostname) return null;
+		return { protocol: url.protocol, hostname: url.hostname, port: url.port };
+	} catch {
+		return null;
+	}
+}
+
+/** 比较两个代理地址的协议、主机与端口（忽略 userinfo 凭据）；任一方非法时返回 false。 */
+export function sameProxyEndpoint(a: string, b: string): boolean {
+	const left = parseProxyEndpoint(a);
+	const right = parseProxyEndpoint(b);
+	if (!left || !right) return false;
+	return left.protocol === right.protocol && left.hostname === right.hostname && left.port === right.port;
+}
+
+function hasProxyCredentials(raw: string): boolean {
+	try {
+		const url = new URL(raw.trim());
+		return Boolean(url.username || url.password);
+	} catch {
+		return false;
+	}
+}
+
 export function ProxySettings({ value, disabled, onChange, onCommit }: {
 	value: string;
 	disabled: boolean;
@@ -38,8 +65,8 @@ export function ProxySettings({ value, disabled, onChange, onCommit }: {
 	useEffect(() => {
 		const controller = new AbortController();
 		void fetch("/api/proxy", { signal: controller.signal }).then(async (response) => {
-			const json = await response.json();
-			if (!response.ok || !json.success || !json.data || !("source" in json.data)) throw new Error("load");
+			const json = await response.json().catch(() => null);
+			if (!response.ok || !json?.success || !json.data || !("source" in json.data)) throw new Error("load");
 			if (!controller.signal.aborted) setAutomatic(json.data);
 		}).catch(() => {})
 			.finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -98,8 +125,8 @@ export function ProxySettings({ value, disabled, onChange, onCommit }: {
 				body: JSON.stringify({ proxy: testTarget }),
 				signal: controller.signal,
 			});
-			const json = await response.json();
-			if (!response.ok || !json.success) throw new Error("test");
+			const json = await response.json().catch(() => null);
+			if (!response.ok || !json?.success || !json.data) throw new Error("test");
 			if (requestId === generation.current && !controller.signal.aborted) { setAutomatic(json.data.automatic); setResult(json.data.test); }
 		} catch {
 			if (requestId === generation.current && !controller.signal.aborted) {
@@ -115,6 +142,14 @@ export function ProxySettings({ value, disabled, onChange, onCommit }: {
 		if (next === CUSTOM_SENTINEL) {
 			setCustomMode(true);
 			if (trimmedValue === "direct") onChange("");
+			queueMicrotask(() => customInputRef.current?.focus());
+			return;
+		}
+		// 防误覆盖：当前已保存带账号密码的代理时，选到同地址的无凭据检测项不能把认证配置抹掉，
+		// 改为进入自定义输入框保留原值并聚焦，由用户明确决定是否去掉凭据。
+		const isDetectedPreset = detected.some((item) => item.url === next);
+		if (isDetectedPreset && !hasProxyCredentials(next) && hasProxyCredentials(trimmedValue) && sameProxyEndpoint(trimmedValue, next)) {
+			setCustomMode(true);
 			queueMicrotask(() => customInputRef.current?.focus());
 			return;
 		}

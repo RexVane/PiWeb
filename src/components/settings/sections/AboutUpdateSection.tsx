@@ -1,16 +1,23 @@
 "use client";
 
-/** 更新与关于：PiWeb / Pi Engine 版本与更新控件、Node 版本、仓库链接与 ~/.pi/agent 配置目录提示。 */
-import { useEffect } from "react";
-import { IconExternalLink12 } from "@/components/icons";
+/** 更新与关于：PiWeb / Pi Engine 版本与更新控件、Node 版本、仓库链接与真实配置目录（可一键复制）。 */
+import { useEffect, useRef, useState } from "react";
+import { IconCheckOutline14, IconCopyOutline16, IconExternalLink12 } from "@/components/icons";
 import { CopyCommand } from "@/components/update/CopyCommand";
 import { checkUpdate, loadUpdates, runUpdate, useUpdates, type UpdateTarget } from "@/components/update/update-store";
 import type { PiSettingsState } from "@/hooks/usePiSettingsState";
+import { clientFetch } from "@/lib/client-fetch";
+import { copyText } from "@/lib/clipboard";
 import { useModuleT } from "@/lib/module-i18n";
 import { Row } from "../SharedControls";
 import { SETTINGS_V2_DICTS } from "./i18n-settings-v2";
 
 const REPO_URL = "https://github.com/RexVane/PiWeb";
+const DEFAULT_AGENT_DIR = "~/.pi/agent";
+const COPY_FEEDBACK_MS = 1600;
+
+/** RuntimeVersions 增加服务端真实配置目录；/api/version 已返回，共享状态可能尚未透传。 */
+type AboutVersions = NonNullable<PiSettingsState["versions"]> & { agentDir?: string };
 
 /** 版本号文本链接：等宽字体，悬停变主题色（新窗口打开对应仓库） */
 function VersionLink({ href, value }: { href: string; value?: string }) {
@@ -98,7 +105,45 @@ function UpdateControl({ target }: { target: UpdateTarget }) {
 
 export function AboutUpdateSection({ pi }: { pi: PiSettingsState }) {
 	const { t } = useModuleT(SETTINGS_V2_DICTS);
-	const versions = pi.versions;
+	const versions = pi.versions as AboutVersions | null;
+	const providedAgentDir = typeof versions?.agentDir === "string" && versions.agentDir.trim() ? versions.agentDir.trim() : "";
+	const [fetchedAgentDir, setFetchedAgentDir] = useState("");
+	const [copied, setCopied] = useState(false);
+	const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	// 共享的 pi.versions 若尚未透传 agentDir，向 /api/version 补取一次真实配置目录。
+	useEffect(() => {
+		if (providedAgentDir || !versions) return;
+		let cancelled = false;
+		void clientFetch("/api/version?scope=about")
+			.then((response) => response.json().catch(() => null))
+			.then((json) => {
+				if (cancelled || !json?.success) return;
+				const dir = json.data?.agentDir;
+				if (typeof dir === "string" && dir.trim()) setFetchedAgentDir(dir.trim());
+			})
+			.catch(() => {});
+		return () => { cancelled = true; };
+	}, [providedAgentDir, versions]);
+
+	useEffect(() => () => {
+		if (copyTimer.current) clearTimeout(copyTimer.current);
+	}, []);
+
+	const agentDir = providedAgentDir || fetchedAgentDir || DEFAULT_AGENT_DIR;
+
+	const handleCopy = () => {
+		void copyText(agentDir).then((ok) => {
+			if (!ok) return;
+			setCopied(true);
+			if (copyTimer.current) clearTimeout(copyTimer.current);
+			copyTimer.current = setTimeout(() => {
+				setCopied(false);
+				copyTimer.current = null;
+			}, COPY_FEEDBACK_MS);
+		});
+	};
+
 	return (
 		<div className="flex flex-col gap-5" data-testid="settings-section-about">
 			<Row title={t.versionPiweb}>
@@ -131,18 +176,43 @@ export function AboutUpdateSection({ pi }: { pi: PiSettingsState }) {
 				</a>
 			</Row>
 			<Row title={t.s2AboutConfigPath} desc={t.s2AboutConfigPathDesc}>
-				<code
-					style={{
-						fontFamily: "var(--font-mono)",
-						fontSize: "var(--dsh-ui-font-sm)",
-						color: "var(--dsw-label-secondary)",
-						background: "var(--dsw-hover)",
-						padding: "4px 8px",
-						borderRadius: 8,
-					}}
-				>
-					~/.pi/agent
-				</code>
+				<span className="flex min-w-0 items-center gap-1.5" style={{ maxWidth: "min(48vw, 320px)" }}>
+					<code
+						data-testid="about-agent-dir"
+						title={agentDir}
+						style={{
+							fontFamily: "var(--font-mono)",
+							fontSize: "var(--dsh-ui-font-sm)",
+							color: "var(--dsw-label-secondary)",
+							background: "var(--dsw-hover)",
+							padding: "4px 8px",
+							borderRadius: 8,
+							minWidth: 0,
+							overflow: "hidden",
+							textOverflow: "ellipsis",
+							whiteSpace: "nowrap",
+						}}
+					>
+						{agentDir}
+					</code>
+					<button
+						type="button"
+						data-testid="about-agent-dir-copy"
+						className="icon-btn flex-none"
+						aria-label={copied ? t.s2AboutCopied : t.s2AboutCopyPath}
+						title={copied ? t.s2AboutCopied : t.s2AboutCopyPath}
+						style={{
+							width: 24,
+							height: 24,
+							borderRadius: 8,
+							border: "0.5px solid var(--dsw-border-l3)",
+							color: copied ? "var(--dsw-success)" : undefined,
+						}}
+						onClick={handleCopy}
+					>
+						{copied ? <IconCheckOutline14 size={13} /> : <IconCopyOutline16 size={13} />}
+					</button>
+				</span>
 			</Row>
 		</div>
 	);

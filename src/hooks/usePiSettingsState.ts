@@ -13,6 +13,7 @@ export interface RuntimeVersions {
 	piWeb?: string;
 	piEngine?: string;
 	node?: string;
+	agentDir?: string;
 }
 
 export interface WebAuthState {
@@ -118,6 +119,7 @@ export function usePiSettingsState({ enabled }: { enabled: boolean }): PiSetting
 				piWeb: health.value.piWeb,
 				piEngine: health.value.piEngine,
 				node: typeof health.value.node === "string" ? health.value.node : undefined,
+				agentDir: typeof health.value.agentDir === "string" ? health.value.agentDir : undefined,
 			});
 		} else {
 			setVersions(null);

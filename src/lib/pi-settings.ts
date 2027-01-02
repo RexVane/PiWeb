@@ -146,6 +146,20 @@ function normalizedSettings(raw: Record<string, unknown>, directMode = false): P
 	};
 }
 
+/**
+ * 服务端只读：直接读取全局 settings.json 里原始的 httpProxy（可能带真实密码）。
+ * 仅供 /api/proxy 测试时替换前端回显的脱敏 `***` 密码使用，绝不进入任何 HTTP 响应。
+ */
+export function getStoredHttpProxyRaw(): string | null {
+	try {
+		const raw = readJsoncSettingsObjectSync(settingsFile());
+		const value = typeof raw.httpProxy === "string" ? raw.httpProxy.trim() : "";
+		return value && value !== "direct" ? value : null;
+	} catch {
+		return null;
+	}
+}
+
 export async function getPiSettings(cwd?: string): Promise<PiSettings> {
 	const global = await readSettingsFileStrict();
 	const directMode = readDirectProxyMode();

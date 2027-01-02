@@ -14,6 +14,7 @@ vi.mock("@/lib/github-identity", () => ({ awaitGithubIdentity: deps.identity }))
 vi.mock("@/lib/version", () => ({ getRuntimeVersions: deps.versions }));
 
 import { BoundaryError } from "@/lib/path-security";
+import { getAgentDir } from "@/lib/agent-paths";
 import { GET as github } from "@/app/api/github/route";
 import { GET as version } from "@/app/api/version/route";
 
@@ -66,11 +67,11 @@ describe("GET /api/github", () => {
 });
 
 describe("GET /api/version", () => {
-	it("reports the PiWeb, Pi engine and Node versions without caching them", async () => {
+	it("reports the PiWeb, Pi engine, Node versions and agent config directory without caching them", async () => {
 		const response = await version();
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Cache-Control")).toBe("no-store");
-		expect(await response.json()).toEqual({ success: true, data: { piWeb: "0.3.30", piEngine: "1.5.2", node: process.version } });
+		expect(await response.json()).toEqual({ success: true, data: { piWeb: "0.3.30", piEngine: "1.5.2", node: process.version, agentDir: getAgentDir() } });
 		expect(deps.versions).toHaveBeenCalledTimes(1);
 	});
 	it("fails closed instead of returning undefined versions when the runtime lookup fails", async () => {
