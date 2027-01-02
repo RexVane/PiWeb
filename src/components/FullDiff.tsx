@@ -8,7 +8,7 @@
  * - 窗口化虚拟列表，大文件仅高亮可视窗口行，保持流畅。
  */
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
-import type { DiffLine } from "@/components/DiffView";
+import { useCodeTypography, type DiffLine } from "@/components/DiffView";
 import { useI18n } from "@/i18n";
 import { extractDiffBlocks } from "@/lib/git-hunk";
 import { highlightLine } from "@/lib/highlight";
@@ -385,18 +385,22 @@ export const FullDiff = memo(function FullDiff({
 	scale?: number;
 }) {
 	const { t } = useI18n();
-	const rowHeight = Math.max(10, Math.round(ROW_H * scale));
-	const diffStyle = useMemo(
-		() => scale !== 1
-			? ({
-				fontSize: Math.round(12 * scale * 100) / 100,
-				lineHeight: `${rowHeight}px`,
-				"--pw-fdiff-row-h": `${rowHeight}px`,
-				"--pw-fdiff-fold-font": `${Math.round(11 * scale * 100) / 100}px`,
-			} as CSSProperties)
-			: undefined,
-		[rowHeight, scale],
-	);
+	const { codeSize } = useCodeTypography();
+	const baseRowH = codeSize === 12 ? ROW_H : Math.max(ROW_H, Math.round(codeSize * 1.65));
+	const rowHeight = Math.max(10, Math.round(baseRowH * scale));
+	const diffStyle = useMemo(() => {
+		const style: Record<string, string | number> = {
+			fontFamily: "var(--piweb-font-code, var(--font-mono))",
+			fontVariantLigatures: "var(--piweb-code-ligatures, none)",
+		};
+		if (scale !== 1 || codeSize !== 12) {
+			style.fontSize = Math.round(codeSize * scale * 100) / 100;
+			style.lineHeight = `${rowHeight}px`;
+			style["--pw-fdiff-row-h"] = `${rowHeight}px`;
+			style["--pw-fdiff-fold-font"] = `${Math.round(Math.max(10, codeSize - 1) * scale * 100) / 100}px`;
+		}
+		return style as CSSProperties;
+	}, [codeSize, rowHeight, scale]);
 	const prevRowHeightRef = useRef(rowHeight);
 	const [unfolded, setUnfolded] = useState<Set<number>>(() => new Set());
 	const inlineScrollRef = useRef<HTMLDivElement>(null);

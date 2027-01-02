@@ -5,11 +5,56 @@
  * 解析 unified diff（含多文件 git diff / git show 输出），按行号渲染红绿；
  * 每行按文件语言做语法高亮（highlight.js），多文件 diff 跟着 +++ 头切换语言。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { highlightLine, languageForPath } from "@/lib/highlight";
+import { loadTypographyPrefs } from "@/lib/theme";
+import { TYPOGRAPHY_CHANGED_EVENT, TYPOGRAPHY_DEFAULTS } from "@/lib/typography-contract";
 import { annotateHighlightedHtml, computeWordDiffLines } from "@/lib/word-diff";
 
 const useDiffLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+export interface CodeTypographyPrefs {
+	codeSize: number;
+	codeLigatures: boolean;
+}
+
+function readCodeTypographyPrefs(): CodeTypographyPrefs {
+	// 部分测试会用仅含 syncPebrelTheme 的轻量桩替换 @/lib/theme；属性读取必须在 try 内，避免 Vitest Mock Proxy 直接抛错。
+	try {
+		if (typeof loadTypographyPrefs !== "function") {
+			return { codeSize: TYPOGRAPHY_DEFAULTS.codeSize, codeLigatures: false };
+		}
+		const prefs = loadTypographyPrefs();
+		return {
+			codeSize: Number.isFinite(prefs.codeSize) ? prefs.codeSize : TYPOGRAPHY_DEFAULTS.codeSize,
+			codeLigatures: Boolean(prefs.codeLigatures),
+		};
+	} catch {
+		return { codeSize: TYPOGRAPHY_DEFAULTS.codeSize, codeLigatures: false };
+	}
+}
+
+/** 订阅代码区排版偏好（codeSize 与 codeLigatures），响应设置即时更新及跨标签 storage 同步。 */
+export function useCodeTypography(): CodeTypographyPrefs {
+	const [prefs, setPrefs] = useState<CodeTypographyPrefs>(readCodeTypographyPrefs);
+	useEffect(() => {
+		const sync = () => {
+			const next = readCodeTypographyPrefs();
+			setPrefs((prev) => (prev.codeSize === next.codeSize && prev.codeLigatures === next.codeLigatures ? prev : next));
+		};
+		sync();
+		const onStorage = (event: StorageEvent) => {
+			if (event.key === null || event.key === "piweb.typography") sync();
+		};
+		window.addEventListener(TYPOGRAPHY_CHANGED_EVENT, sync);
+		window.addEventListener("storage", onStorage);
+		return () => {
+			window.removeEventListener(TYPOGRAPHY_CHANGED_EVENT, sync);
+			window.removeEventListener("storage", onStorage);
+		};
+	}, []);
+	return prefs;
+}
 
 export interface DiffLine {
 	kind: "add" | "del" | "ctx" | "hunk" | "file";
@@ -98,7 +143,8 @@ export function DiffView({ lines, language }: { lines: DiffLine[]; language?: st
 		setScrollTop(0);
 	}
 	const mountedLinesRef = useRef(lines);
-	const rowHeight = 18;
+	const { codeSize } = useCodeTypography();
+	const rowHeight = Math.max(18, Math.round(codeSize * 1.5));
 	const virtual = lines.length > 400;
 	const windowSize = Math.ceil(400 / rowHeight) + 40;
 	const from = virtual ? Math.min(Math.max(0, lines.length - windowSize), Math.max(0, Math.floor(scrollTop / rowHeight) - 20)) : 0;
@@ -136,7 +182,17 @@ export function DiffView({ lines, language }: { lines: DiffLine[]; language?: st
 	return (
 		<pre ref={viewport} className="hljs whitespace-pre" data-testid="diff-viewport"
 			onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-			style={{ fontFamily: "var(--font-mono)", fontSize: 12, lineHeight: rowHeight + "px", margin: 0, background: "transparent", overflow: "auto", maxHeight: virtual ? 400 : undefined, whiteSpace: "pre" }}>
+			style={{
+				fontFamily: "var(--piweb-font-code, var(--font-mono))",
+				fontSize: codeSize,
+				lineHeight: `${rowHeight}px`,
+				fontVariantLigatures: "var(--piweb-code-ligatures, none)",
+				margin: 0,
+				background: "transparent",
+				overflow: "auto",
+				maxHeight: virtual ? 400 : undefined,
+				whiteSpace: "pre",
+			} as CSSProperties}>
 			<div style={{ position: "relative", height: lines.length * rowHeight, minWidth: "max-content" }}>
 				{lines.slice(from, to).map((line, index) => {
 					const at = from + index;

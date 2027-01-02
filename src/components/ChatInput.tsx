@@ -1321,7 +1321,7 @@ export function ChatInput({
 		margin: 0,
 		background: "transparent",
 		letterSpacing: "normal",
-		fontFamily: "inherit",
+		fontFamily: "var(--piweb-font-prose, var(--piweb-font-ui))",
 		tabSize: 4,
 	} as const;
 	// 运行中（未禁用、未阻塞、未采纳参数命令）：按 Enter 行为切 placeholder

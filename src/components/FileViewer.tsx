@@ -12,7 +12,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import { safeLocalStorage } from "@/lib/browser-storage";
 import { MarkdownBlock } from "@/components/MarkdownBlock";
 import { MarkdownActionsProvider } from "@/components/chat/markdown-actions";
-import { diffStats, parseUnifiedDiff, type DiffLine } from "@/components/DiffView";
+import { diffStats, parseUnifiedDiff, useCodeTypography, type DiffLine } from "@/components/DiffView";
 import { FullDiff, type DiffHunkAnchor, type DiffLayout, type FullDiffHandle } from "@/components/FullDiff";
 import { GrowthTree } from "@/components/GrowthTree";
 import { IconAtOutline16, IconChevronDown14, IconChevronUp14, IconCloseOutline14, IconFileOutline16, IconPlusOutline16, IconSearchOutline16, IconRefreshOutline14 } from "@/components/icons";
@@ -152,6 +152,7 @@ function readStoredViewerZoom(): number {
 
 /** 代码全文：行号栏 + 高亮正文 */
 const CodeBlock = memo(function CodeBlock({ content, name, scale = 1 }: { content: string; name: string; scale?: number }) {
+	const { codeSize } = useCodeTypography();
 	const html = useMemo(() => highlightCode(content, languageForPath(name)), [content, name]);
 	const { gutterWidth, lineNumbers } = useMemo(() => {
 		const lines = content.split("\n").length;
@@ -160,19 +161,29 @@ const CodeBlock = memo(function CodeBlock({ content, name, scale = 1 }: { conten
 			lineNumbers: Array.from({ length: lines }, (_, i) => i + 1).join("\n"),
 		};
 	}, [content]);
-	const fontSize = Math.round(12 * scale * 100) / 100;
-	const lineHeight = `${Math.round(20 * scale)}px`;
+	const baseLineH = codeSize === 12 ? 20 : Math.max(20, Math.round(codeSize * 1.65));
+	const fontSize = Math.round(codeSize * scale * 100) / 100;
+	const lineHeight = `${Math.round(baseLineH * scale)}px`;
 	return (
-		<div className="flex min-h-0 flex-1 overflow-auto" data-testid="viewer-code" style={{ fontFamily: "var(--font-mono)", fontSize, lineHeight }}>
-			<pre aria-hidden className="flex-none select-none py-2 pl-3 pr-2 text-right" style={{ width: gutterWidth, minWidth: gutterWidth, color: "var(--dsw-label-caption)", margin: 0, position: "sticky", left: 0, background: "var(--dsw-glass-modal)" }}>
+		<div
+			className="flex min-h-0 flex-1 overflow-auto"
+			data-testid="viewer-code"
+			style={{
+				fontFamily: "var(--piweb-font-code, var(--font-mono))",
+				fontSize,
+				lineHeight,
+				fontVariantLigatures: "var(--piweb-code-ligatures, none)",
+			} as CSSProperties}
+		>
+			<pre aria-hidden className="flex-none select-none py-2 pl-3 pr-2 text-right" style={{ width: gutterWidth, minWidth: gutterWidth, color: "var(--dsw-label-caption)", margin: 0, position: "sticky", left: 0, background: "var(--dsw-glass-modal)", fontFamily: "inherit" }}>
 				{lineNumbers}
 			</pre>
 			{html !== null ? (
-				<pre className="hljs min-w-0 flex-1 py-2 pl-3 pr-4" style={{ margin: 0, background: "transparent", color: "var(--dsw-label-secondary)" }}>
-					<code dangerouslySetInnerHTML={{ __html: html }} />
+				<pre className="hljs min-w-0 flex-1 py-2 pl-3 pr-4" style={{ margin: 0, background: "transparent", color: "var(--dsw-label-secondary)", fontFamily: "inherit" }}>
+					<code style={{ fontFamily: "inherit" }} dangerouslySetInnerHTML={{ __html: html }} />
 				</pre>
 			) : (
-				<pre className="min-w-0 flex-1 py-2 pl-3 pr-4" style={{ margin: 0, color: "var(--dsw-label-secondary)" }}>{content}</pre>
+				<pre className="min-w-0 flex-1 py-2 pl-3 pr-4" style={{ margin: 0, color: "var(--dsw-label-secondary)", fontFamily: "inherit" }}>{content}</pre>
 			)}
 		</div>
 	);
