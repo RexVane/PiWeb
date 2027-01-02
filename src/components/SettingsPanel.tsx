@@ -25,7 +25,7 @@ import {
 import { useDialog } from "@/hooks/useDialog";
 import { usePiSettingsState, type PiSettingsState } from "@/hooks/usePiSettingsState";
 import { clientFetch as fetch } from "@/lib/client-fetch";
-import type { SettingsSectionId } from "@/lib/contracts/marketplace-settings";
+import type { MarketplaceTabId, SettingsSectionId } from "@/lib/contracts/marketplace-settings";
 import { useModuleT } from "@/lib/module-i18n";
 import { AboutUpdateSection } from "./settings/sections/AboutUpdateSection";
 import { AppearanceSection } from "./settings/sections/AppearanceSection";
@@ -123,6 +123,7 @@ export const SettingsPanel = memo(function SettingsPanel({
 	initialSection,
 	activeProviderId,
 	onOpenSession,
+	onOpenMarketplaceTab,
 }: {
 	open: boolean;
 	onClose: () => void;
@@ -133,6 +134,8 @@ export const SettingsPanel = memo(function SettingsPanel({
 	activeProviderId?: string;
 	/** 从归档管理直接点开历史会话查看。 */
 	onOpenSession?: (path: string) => void;
+	/** 关闭设置并直达市场对应页签（如「记忆」）。 */
+	onOpenMarketplaceTab?: (tab: MarketplaceTabId) => void;
 }) {
 	const { t } = useModuleT(SETTINGS_V2_DICTS);
 	const [section, setSection] = useState<SettingsSection>(initialSection ?? "general");
@@ -326,7 +329,7 @@ export const SettingsPanel = memo(function SettingsPanel({
 
 							{section === "general" && <GeneralBasicSection pi={pi} />}
 							{section === "appearance" && <AppearanceSection />}
-							{section === "chat" && <ChatBehaviorSection pi={pi} />}
+							{section === "chat" && <ChatBehaviorSection pi={pi} onOpenMarketplaceTab={onOpenMarketplaceTab} />}
 							{section === "notifications" && <NotificationsSection />}
 							{section === "shortcuts" && <ShortcutsSection />}
 							{section === "models" && <ModelsSection onChanged={modelsChanged} activeProviderId={activeProviderId} />}

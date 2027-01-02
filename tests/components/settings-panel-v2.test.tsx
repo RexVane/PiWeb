@@ -42,6 +42,15 @@ function setup() {
 			return jsonResponse(current);
 		}
 		if (url === "/api/version") return jsonResponse({ piWeb: "0.4.0", piEngine: "1.2.3", node: "v22.0.0" });
+		if (url === "/api/memories") {
+			return jsonResponse({
+				config: { enabled: true, writeMode: "auto", maxEntriesPerLayer: 50 },
+				global: [],
+				projects: [],
+				currentCwd: "",
+				storageRoot: "",
+			});
+		}
 		if (url === "/api/web-auth") return jsonResponse({ enabled: false });
 		if (url === "/api/terminal") {
 			return jsonResponse({

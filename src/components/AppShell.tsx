@@ -91,6 +91,7 @@ import { applyPaneBorderStyle, getUiPrefs, UI_PREFS_CHANGED_EVENT, UI_PREFS_STOR
 import type { ModelChoice } from "@/components/ModelSelector";
 import { OPEN_SETTINGS_EVENT } from "@/components/ModelSelector";
 import type { SettingsSection } from "@/components/SettingsPanel";
+import type { MarketplaceTabId } from "@/lib/contracts/marketplace-settings";
 import type { NewSessionDefaults } from "@/lib/model-defaults";
 import { readRememberedHeroModel, writeRememberedHeroModel } from "@/lib/hero-model-memory";
 import { readRememberedModelThinking, writeRememberedModelThinking } from "@/lib/model-thinking-memory";
@@ -351,6 +352,8 @@ export function AppShell() {
 	/** 第一次打开后才加载设置分块；关闭时保持挂载，设置页的当前分区不会每次重置。 */
 	const [settingsLoaded, setSettingsLoaded] = useState(false);
 	const [activeView, setActiveView] = useState<WorkspaceView>("chat");
+	/** 从设置弹窗跳转市场指定页签时的一次性覆盖（如「记忆」）；侧栏切回市场时清空。 */
+	const [marketplaceInitialTab, setMarketplaceInitialTab] = useState<MarketplaceTabId | null>(null);
 	const [selected, setSelected] = useState<TrajEntry | null>(null);
 	/** 抽屉当前入口(由这里持有:轨迹详情关掉后要回到同一个入口) */
 	/** 抽屉入口保存在浏览器 */
@@ -923,6 +926,7 @@ export function AppShell() {
 	}, [openSession]);
 	const closeMobileNav = useCallback(() => setMobileSidebarOpen(false), []);
 	const selectWorkspaceView = useCallback((view: Exclude<WorkspaceView, "chat">) => {
+		setMarketplaceInitialTab(null);
 		setActiveView(view);
 		setMobileSidebarOpen(false);
 	}, []);
@@ -1343,6 +1347,12 @@ export function AppShell() {
 		closeSettings();
 		openSessionAndCloseMobileNav(path);
 	}, [closeSettings, openSessionAndCloseMobileNav]);
+	const openMarketplaceTabFromSettings = useCallback((tab: MarketplaceTabId) => {
+		closeSettings();
+		setMarketplaceInitialTab(tab);
+		setActiveView("marketplace");
+		setMobileSidebarOpen(false);
+	}, [closeSettings]);
 	const closeSelected = useCallback(() => setSelected(null), []);
 	const closeDrawer = useCallback(() => toggleDrawer(false), [toggleDrawer]);
 	const jumpToChat = useCallback((messageId: string) => {
@@ -1747,7 +1757,7 @@ export function AppShell() {
 							knownCwds={knownCwds}
 							defaultCwd={panelCwd}
 							getWorkspaceName={getWorkspaceName}
-							initialTab={activeView === "skills" || activeView === "plugins" || activeView === "prompts" ? activeView : "discover"}
+							initialTab={marketplaceInitialTab ?? (activeView === "skills" || activeView === "plugins" || activeView === "prompts" ? activeView : "discover")}
 							promptsReloadSeq={promptsReloadSeq}
 							onOpenSkillFile={viewer.openStatic}
 							onOpenTemplateFile={openTemplateInViewer}
@@ -2020,6 +2030,7 @@ export function AppShell() {
 					activeProviderId={(currentPath ? snapshot?.model?.provider : undefined) ?? heroChoice?.provider}
 					onModelsChanged={refreshModelConfiguration}
 					onOpenSession={openSessionFromSettings}
+					onOpenMarketplaceTab={openMarketplaceTabFromSettings}
 					onClose={closeSettings}
 				/>
 			)}

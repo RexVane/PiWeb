@@ -3,7 +3,7 @@
  * Frozen before parallel multi-Agent implementation — keep imports side-effect free.
  */
 
-export type MarketplaceTabId = "discover" | "mcp" | "skills" | "plugins" | "prompts" | "installed";
+export type MarketplaceTabId = "discover" | "mcp" | "skills" | "plugins" | "prompts" | "memories" | "installed";
 
 export type McpTransportKind = "stdio" | "http";
 

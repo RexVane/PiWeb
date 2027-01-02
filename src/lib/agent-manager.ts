@@ -46,6 +46,7 @@ import {
 import { watchWorkspaceResources } from "./resource-fingerprint";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui";
 import { createPiTerminalExtension, PI_TERMINAL_TOOLS } from "./pi-terminal-extension";
+import { createPiMemoryExtension, PI_MEMORY_TOOLS } from "./pi-memory-extension";
 import { normalizeTerminalScopeKey } from "./terminal-types";
 import { createSessionModelRuntime, clearSessionModelProviders, releaseSessionModelRuntime } from "./session-model-runtime";
 import type { GrowthTracker } from "./growth-tracker";
@@ -1676,7 +1677,7 @@ function toolCatalog(m: Managed): CatalogTool[] {
 			/* 单个内置定义构造失败（例如平台不支持 powershell）就跳过 */
 		}
 	}
-	for (const definition of Object.values(PI_TERMINAL_TOOLS)) {
+	for (const definition of [...Object.values(PI_TERMINAL_TOOLS), ...Object.values(PI_MEMORY_TOOLS)]) {
 		catalog.set(definition.name, {
 			name: definition.name,
 			description: definition.description,
@@ -1958,7 +1959,7 @@ export async function ensureSession(m: Managed): Promise<AgentSession> {
 			cwd: m.cwd,
 			onActivity: (activity) => publish(m, { type: "terminal_activity", ...activity, ts: Date.now() }),
 		});
-		const loader = await createSessionResourceLoader(m.cwd, undefined, [piTerminalExt]);
+		const loader = await createSessionResourceLoader(m.cwd, undefined, [piTerminalExt, createPiMemoryExtension({ cwd: m.cwd })]);
 		let created: AgentSession | undefined;
 		let modelRuntime: AgentSession["modelRuntime"] | undefined;
 		try {

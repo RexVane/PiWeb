@@ -4,6 +4,7 @@
  */
 import type { ToolCardState } from "@/hooks/usePiWeb";
 import { isCancelledTool } from "@/lib/chat/cancellation";
+import { MEMORY_ALL_TOOL_NAMES, MEMORY_MUTATION_TOOL_NAMES, MEMORY_TOOL_NAMES, type MemoryToolPayload } from "@/lib/contracts/memory";
 import type { ViewedImagePreview } from "@/lib/chat/tool-images";
 import type { CommandIntentCategory } from "@/lib/process-format";
 import { basename, canonPath, describeCommandIntent, relativizePath, skillNameFromRead, toolKind } from "@/lib/process-format";
@@ -34,13 +35,21 @@ export type ProcessRun = {
 	/** 结构上已经闭合（后面出现了边界/后续组，或整轮已结束）；正在追加的最后一组可为 false */
 	closed: boolean;
 	activity: ActivityCounts;
-	/** 各类首次出现顺序（每类至多一次）：命令 / 普通工具 / 成功修改 */
-	order: Array<"cmd" | "tool" | "write">;
+	/** 各类首次出现顺序（每类至多一次）：命令 / 普通工具 / 成功修改 / 记忆 */
+	order: Array<"cmd" | "tool" | "write" | "memory">;
 	hasThink: boolean;
 	thinks: number;
 	cmds: number;
-	/** read / search / 网络 / 插件泛型工具 / 失败工具等非命令非成功编辑调用累计 */
+	/** read / search / 网络 / 插件泛型工具 / 失败工具等非命令非成功编辑调用累计（不含成功的记忆写工具） */
 	tools: number;
+	/** 成功的 remember 调用次数 */
+	memoryRemembered: number;
+	/** 成功的 update_memory 调用次数 */
+	memoryUpdated: number;
+	/** 成功的 forget_memory 调用次数 */
+	memoryForgotten: number;
+	/** read_memory / list_memories 成功调用次数 */
+	memoryRead: number;
 	reads: number;
 	searches: number;
 	writes: number;
@@ -170,6 +179,73 @@ function isSettledTool(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
 	const s = item.state;
 	if (!s || s.state !== "done" || s.isError || s.recordedStatus === "unfinished") return false;
 	return !isCancelledToolItem(item);
+}
+
+/** 记忆工具返回体：解析 MemoryToolPayload（兼容裸 JSON、文本前缀+JSON 块，以及被 4000 字截断尾部的 JSON）。 */
+function parseMemoryPayload(raw: string | undefined): MemoryToolPayload | null {
+	if (!raw || !raw.trim()) return null;
+	const tryParse = (text: string): MemoryToolPayload | null => {
+		try {
+			const parsed: unknown = JSON.parse(text);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as MemoryToolPayload;
+		} catch {
+			// ignore malformed JSON
+		}
+		return null;
+	};
+	const direct = tryParse(raw.trim());
+	if (direct) return direct;
+	const start = raw.indexOf("{");
+	const end = raw.lastIndexOf("}");
+	if (start >= 0 && end > start) {
+		const sliced = tryParse(raw.slice(start, end + 1));
+		if (sliced) return sliced;
+	}
+	// 超长结果被截断尾部时，抢救关键标志字段，避免把已生效的记忆写误判成普通工具。
+	const opMatch = /"op"\s*:\s*"(remember|update|forget|read|list)"/.exec(raw);
+	const okMatch = /"ok"\s*:\s*(true|false)/.exec(raw);
+	const rejected = /"rejected"\s*:\s*true/.test(raw) || undefined;
+	const disabled = /"disabled"\s*:\s*true/.test(raw) || undefined;
+	const tokens = [...raw.matchAll(/"undoToken"\s*:\s*"([^"\\]+)"/g)];
+	const tokenMatch = tokens.length > 0 ? tokens[tokens.length - 1][1] : undefined;
+	if (!opMatch && !okMatch && !rejected && !disabled && !tokenMatch) return null;
+	return {
+		ok: okMatch ? okMatch[1] === "true" : !rejected && !disabled,
+		op: (opMatch?.[1] as MemoryToolPayload["op"] | undefined) ?? "read",
+		...(rejected ? { rejected: true } : {}),
+		...(disabled ? { disabled: true } : {}),
+		...(tokenMatch ? { undoToken: tokenMatch } : {}),
+	};
+}
+
+function memoryPayloadRejectedOrDisabled(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
+	if (!MEMORY_MUTATION_TOOL_NAMES.has(toolNameOf(item))) return false;
+	const payload = parseMemoryPayload(item.state?.result ?? item.state?.partialResult);
+	return Boolean(payload && (payload.rejected || payload.disabled));
+}
+
+/** 成功且未被拒绝/未禁用的记忆写工具：单独归入记忆段，不计入普通工具。 */
+function memoryMutationKind(item: Extract<ProcessItem, { kind: "tool" }>): "remember" | "update" | "forget" | null {
+	const name = toolNameOf(item);
+	if (!MEMORY_MUTATION_TOOL_NAMES.has(name)) return null;
+	const s = item.state;
+	if (!s || s.isError || s.recordedStatus === "error") return null;
+	const payload = parseMemoryPayload(s.result ?? s.partialResult);
+	if (payload && (payload.rejected || payload.disabled || payload.ok === false)) return null;
+	if (s.state !== "done" && !payload) return null;
+	if (name === MEMORY_TOOL_NAMES.remember) return "remember";
+	if (name === MEMORY_TOOL_NAMES.update) return "update";
+	return "forget";
+}
+
+function isSuccessfulMemoryRead(item: Extract<ProcessItem, { kind: "tool" }>): boolean {
+	const name = toolNameOf(item);
+	if (name !== MEMORY_TOOL_NAMES.read && name !== MEMORY_TOOL_NAMES.list) return false;
+	const s = item.state;
+	if (!s || s.state !== "done" || s.isError || s.recordedStatus === "unfinished" || s.recordedStatus === "error") return false;
+	if (isCancelledToolItem(item)) return false;
+	const payload = parseMemoryPayload(s.result);
+	return !(payload && (payload.ok === false || payload.rejected || payload.disabled));
 }
 
 function nestedHasVisibleImages(nodes: ToolNode[] | undefined, depth = 0): boolean {
@@ -438,6 +514,10 @@ function buildRun(
 	let searches = 0;
 	let writes = 0;
 	let failed = 0;
+	let memoryRemembered = 0;
+	let memoryUpdated = 0;
+	let memoryForgotten = 0;
+	let memoryRead = 0;
 	let hasCreateWrite = false;
 	let writeAdd = 0;
 	let writeDel = 0;
@@ -445,8 +525,8 @@ function buildRun(
 	let webFetches = 0;
 	let hasThink = false;
 	let thinks = 0;
-	const order: Array<"cmd" | "tool" | "write"> = [];
-	const pushOrder = (kind: "cmd" | "tool" | "write") => {
+	const order: Array<"cmd" | "tool" | "write" | "memory"> = [];
+	const pushOrder = (kind: "cmd" | "tool" | "write" | "memory") => {
 		if (!order.includes(kind)) order.push(kind);
 	};
 	const sourceBatches: WebSource[][] = [];
@@ -465,8 +545,24 @@ function buildRun(
 		if (item.kind !== "tool") continue;
 		const name = toolNameOf(item);
 		const args = toolArgsOf(item);
-		const isFailed = Boolean(item.state?.isError || item.state?.recordedStatus === "error");
-		if (isFailed) failed += 1;
+		const isFailed = Boolean(item.state?.isError || item.state?.recordedStatus === "error" || isCancelledToolItem(item));
+
+		if (MEMORY_ALL_TOOL_NAMES.has(name)) {
+			const mut = memoryMutationKind(item);
+			if (mut) {
+				if (mut === "remember") memoryRemembered += 1;
+				else if (mut === "update") memoryUpdated += 1;
+				else memoryForgotten += 1;
+				pushOrder("memory");
+				continue;
+			}
+			if (isSuccessfulMemoryRead(item)) {
+				memoryRead += 1;
+				if (name === MEMORY_TOOL_NAMES.list) pushOrder("memory");
+			}
+		}
+
+		if (isFailed && !memoryPayloadRejectedOrDisabled(item)) failed += 1;
 
 		const k = toolKind(name);
 		if (k === "cmd") {
@@ -545,6 +641,10 @@ function buildRun(
 		thinks,
 		cmds,
 		tools,
+		memoryRemembered,
+		memoryUpdated,
+		memoryForgotten,
+		memoryRead,
 		reads,
 		searches,
 		writes,

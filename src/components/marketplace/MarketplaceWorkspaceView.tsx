@@ -21,6 +21,7 @@ import type { MarketplaceTabId } from "@/lib/contracts/marketplace-settings";
 import { InstalledOverviewPanel } from "./InstalledOverviewPanel";
 import { MarketplaceAddModal, type MarketplaceAddKind } from "./MarketplaceAddModal";
 import { McpServersPanel } from "./McpServersPanel";
+import { MemoriesPanel } from "./MemoriesPanel";
 import styles from "./Marketplace.module.css";
 
 export interface MarketplaceWorkspaceViewProps {
@@ -33,7 +34,7 @@ export interface MarketplaceWorkspaceViewProps {
 	onOpenTemplateFile?: (path: string, content: string, sourceCwd: string, editable?: boolean) => void;
 }
 
-const SEARCH_FILTER_TABS: ReadonlySet<MarketplaceTabId> = new Set(["mcp", "installed"]);
+const SEARCH_FILTER_TABS: ReadonlySet<MarketplaceTabId> = new Set(["mcp", "memories", "installed"]);
 
 const STROKE_16 = {
 	fill: "none",
@@ -69,6 +70,17 @@ function IconMcpPlug16({ size = 16 }: { size?: number }) {
 			<path d="M9 8V2" />
 			<path d="M15 8V2" />
 			<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+		</svg>
+	);
+}
+
+function IconMemoryNote16({ size = 16 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 16 16" {...STROKE_16} aria-hidden="true">
+			<path d="M3.75 2.5h8.5a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z" />
+			<path d="M5.5 5.4h5" />
+			<path d="M5.5 7.9h5" />
+			<path d="M5.5 10.4h3" />
 		</svg>
 	);
 }
@@ -263,6 +275,7 @@ export function MarketplaceWorkspaceView({
 		{ id: "skills", label: t.mTabSkills, icon: <IconSkillOutline16 size={15} /> },
 		{ id: "plugins", label: t.mTabPlugins, icon: <IconPluginOutline16 size={15} /> },
 		{ id: "prompts", label: t.mTabPrompts, icon: <IconFileOutline16 size={15} /> },
+		{ id: "memories", label: t.mTabMemories, icon: <IconMemoryNote16 size={15} /> },
 		{ id: "installed", label: t.mTabInstalled, icon: <IconOverviewOutline16 size={15} /> },
 	];
 
@@ -270,9 +283,11 @@ export function MarketplaceWorkspaceView({
 	const searchPlaceholder =
 		activeTab === "mcp" || activeTab === "installed"
 			? t.mSearchPlaceholder
-			: activeTab === "discover"
-				? t.mSearchDiscoverHint
-				: t.mSearchOwnHint;
+			: activeTab === "memories"
+				? t.mMemoriesSearchPlaceholder
+				: activeTab === "discover"
+					? t.mSearchDiscoverHint
+					: t.mSearchOwnHint;
 
 	const openAdd = useCallback(
 		(kind: MarketplaceAddKind) => {
@@ -342,14 +357,16 @@ export function MarketplaceWorkspaceView({
 									</kbd>
 								)}
 							</div>
-							<button
-								type="button"
-								className={styles.primaryBtn}
-								onClick={() => openAdd(kindForTab(activeTab))}
-							>
-								<IconPlusOutline16 size={14} />
-								<span>{t.mAdd}</span>
-							</button>
+							{activeTab !== "memories" ? (
+								<button
+									type="button"
+									className={styles.primaryBtn}
+									onClick={() => openAdd(kindForTab(activeTab))}
+								>
+									<IconPlusOutline16 size={14} />
+									<span>{t.mAdd}</span>
+								</button>
+							) : null}
 						</div>
 					</div>
 
@@ -433,6 +450,16 @@ export function MarketplaceWorkspaceView({
 							workspaceOptions={workspaceOptions}
 							onCwdChange={setSelectedCwd}
 							onOpenFileContent={onOpenTemplateFile}
+						/>
+					) : null}
+
+					{activeTab === "memories" ? (
+						<MemoriesPanel
+							cwd={cwd}
+							workspaceOptions={workspaceOptions}
+							getWorkspaceName={getWorkspaceName}
+							query={query}
+							reloadSeq={reloadSeq}
 						/>
 					) : null}
 

@@ -247,7 +247,7 @@ describe("MarketplaceWorkspaceView", () => {
 		render(<MarketplaceWorkspaceView {...baseProps} />);
 
 		const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
-		expect(tabs).toEqual(["发现", "MCP 服务器", "技能", "扩展", "提示词模板", "已安装"]);
+		expect(tabs).toEqual(["发现", "MCP 服务器", "技能", "扩展", "提示词模板", "记忆", "已安装"]);
 		expect(screen.getByRole("tab", { name: "发现" }).getAttribute("aria-selected")).toBe("true");
 
 		const discover = screen.getByTestId("marketplace-discover");

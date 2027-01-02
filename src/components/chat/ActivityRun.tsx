@@ -15,19 +15,52 @@ export function ToolIcon() {
 	);
 }
 
+/** 14px 记忆笔记本线框图标，与 ToolIcon / IconThinkBrain14 统一线宽与视觉重量。 */
+export function MemoryIcon({ size = 14 }: { size?: number }) {
+	return (
+		<svg width={size} height={size} viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden data-icon="memory">
+			<rect x="3.25" y="2.25" width="9.5" height="11.5" rx="1.75" />
+			<path d="M5.75 2.25v11.5" />
+			<path d="M7.75 5.75h2.75M7.75 8h2.75M7.75 10.25h1.75" />
+		</svg>
+	);
+}
+
 function ActivityIcons({ run, webOnly }: { run: ProcessRun; webOnly: boolean }) {
 	return (
-		<span className="pw-activity-icons" aria-hidden>
-			{run.order.length ? run.order.map(kind => (
-				<span className="pw-icon" key={kind}>
-					{kind === "cmd" ? <IconTerminalOutline16 size={15} />
-						: kind === "write" ? <IconFileWrite14 size={14} />
-						: webOnly ? <IconGlobeOutline14 size={14} />
-						: <ToolIcon />}
-				</span>
-			)) : <span className="pw-icon"><IconThinkBrain14 size={14} /></span>}
+		<span className="pw-activity-icon-cluster" data-brain={run.hasThink && run.order.length > 0 ? "" : undefined}>
+			{run.hasThink && run.order.length > 0 && (
+				<span className="pw-icon pw-activity-think-icon" data-kind="think" aria-hidden><IconThinkBrain14 size={14} /></span>
+			)}
+			<span className="pw-activity-icons" aria-hidden>
+				{run.order.length ? run.order.map(kind => (
+					<span className="pw-icon" data-kind={kind} key={kind}>
+						{kind === "cmd" ? <IconTerminalOutline16 size={15} />
+							: kind === "write" ? <IconFileWrite14 size={14} />
+							: kind === "memory" ? <MemoryIcon />
+							: webOnly ? <IconGlobeOutline14 size={14} />
+							: <ToolIcon />}
+					</span>
+				)) : <span className="pw-icon"><IconThinkBrain14 size={14} /></span>}
+			</span>
 		</span>
 	);
+}
+
+function memorySummary(run: ProcessRun, t: Dict): string {
+	const parts: string[] = [];
+	if (run.memoryRemembered > 0) {
+		parts.push((run.memoryRemembered === 1 ? t.sumMemoryRemembered1 : t.sumMemoryRemembered).replace("{n}", String(run.memoryRemembered)));
+	}
+	if (run.memoryUpdated > 0) {
+		parts.push((run.memoryUpdated === 1 ? t.sumMemoryUpdated1 : t.sumMemoryUpdated).replace("{n}", String(run.memoryUpdated)));
+	}
+	if (run.memoryForgotten > 0) {
+		parts.push((run.memoryForgotten === 1 ? t.sumMemoryForgotten1 : t.sumMemoryForgotten).replace("{n}", String(run.memoryForgotten)));
+	}
+	if (parts.length) return parts.join(" · ");
+	if (run.memoryRead > 0) return (run.memoryRead === 1 ? t.sumMemoryRead1 : t.sumMemoryRead).replace("{n}", String(run.memoryRead));
+	return "";
 }
 
 function fileSummary(run: ProcessRun, t: Dict, lang: Lang) {
@@ -56,12 +89,19 @@ export function ActivityRun({ run, renderItem }: {
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const { t, lang } = useI18n();
 	const webOnly = run.tools > 0 && run.tools === run.webSearches + run.webFetches && run.order.length === 1;
+	const memText = memorySummary(run, t);
 	const segments: Record<ProcessRun["order"][number], ReactNode> = {
 		cmd: (run.cmds === 1 ? t.sumExecuted1 : t.sumExecuted).replace("{n}", String(run.cmds)),
 		tool: webOnly ? (run.webSearches ? t.sumWebSearched : t.sumWebFetched)
 			: (run.tools === 1 ? t.sumTools1 : t.sumTools).replace("{n}", String(run.tools)),
 		write: fileSummary(run, t, lang),
+		memory: memText || (run.memoryRead > 0 ? (run.memoryRead === 1 ? t.sumMemoryRead1 : t.sumMemoryRead).replace("{n}", String(run.memoryRead)) : null),
 	};
+	const orderedSegments = run.order
+		.map(kind => ({ kind, node: segments[kind] }))
+		.filter((entry): entry is { kind: ProcessRun["order"][number]; node: ReactNode } => entry.node !== null && entry.node !== undefined);
+	// 纯读记忆（read_memory）归在普通工具里，但摘要仍需透出「查阅了 N 条记忆」。
+	if (memText && !run.order.includes("memory")) orderedSegments.push({ kind: "memory", node: memText });
 	const thought = run.durationMs && run.durationMs >= 1000
 		? t.sumThought.replace("{d}", durationLabel(run.durationMs))
 		: t.thinkLabel;
@@ -73,8 +113,8 @@ export function ActivityRun({ run, renderItem }: {
 					<IconChevronRight14 size={14} className="pw-disclosure" aria-hidden />
 					<ActivityIcons run={run} webOnly={webOnly} />
 					<span className="pw-run-label">
-						{run.order.length ? run.order.map((kind, index) => (
-							<Fragment key={kind}>{index > 0 && " · "}{segments[kind]}</Fragment>
+						{orderedSegments.length ? orderedSegments.map((entry, index) => (
+							<Fragment key={entry.kind}>{index > 0 && " · "}{entry.node}</Fragment>
 						)) : thought}
 					</span>
 					{(run.writeAdd > 0 || run.writeDel > 0) && (
@@ -84,10 +124,10 @@ export function ActivityRun({ run, renderItem }: {
 						</span>
 					)}
 					{run.failed > 0 && (
-						<span className="pw-run-failed">· {(run.failed === 1 ? t.sumFailed1 : t.sumFailed).replace("{n}", String(run.failed))}</span>
+						<span className="pw-run-failed">{" · "}{(run.failed === 1 ? t.sumFailed1 : t.sumFailed).replace("{n}", String(run.failed))}</span>
 					)}
 					{run.toolDurationMs !== undefined && run.toolDurationMs >= 1000 && (
-						<span className="pw-meta">· {durationLabel(run.toolDurationMs)}</span>
+						<span className="pw-meta">{" · "}{durationLabel(run.toolDurationMs)}</span>
 					)}
 				</button>
 				{run.webSources.length > 0 && (

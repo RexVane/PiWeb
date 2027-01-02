@@ -44,6 +44,7 @@ import { ChatScrollContext, type ChatScroll } from "@/components/chat/chat-scrol
 import { MarkdownActionsProvider, type MarkdownActions } from "@/components/chat/markdown-actions";
 import { MessageEditor, ReeditIcon, UserImages, type EditablePrompt, type ResendMessage } from "@/components/chat/MessageEditor";
 import { ActivityRun, ToolIcon } from "@/components/chat/ActivityRun";
+import { MemoryToolStep } from "@/components/chat/MemoryToolStep";
 import { WebSourcesPanel, WebSourcesTrigger } from "@/components/chat/web-sources";
 import { ViewedImages } from "@/components/chat/viewed-images";
 import { imageToolsFromMessages, toolImagePreviews } from "@/lib/chat/tool-images";
@@ -84,6 +85,7 @@ import {
 	type ProcessItem,
 	type ToolNode,
 } from "@/lib/process-phases";
+import { MEMORY_ALL_TOOL_NAMES } from "@/lib/contracts/memory";
 
 type Dict = Record<string, string>;
 
@@ -612,6 +614,7 @@ const ToolStep = memo(function ToolStep({
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	const { t } = useI18n();
 	const tt = t as unknown as Dict;
+	const isMemoryTool = MEMORY_ALL_TOOL_NAMES.has(name);
 	const kind = toolKind(name);
 	const running = !state || state.state === "running";
 	const elapsed = useElapsed(state?.startedAt, running);
@@ -837,6 +840,9 @@ const ToolStep = memo(function ToolStep({
 		</>
 	);
 	const imagePreviews = toolImagePreviews(id, args, state);
+	if (isMemoryTool) {
+		return <MemoryToolStep name={name} args={args} state={state} />;
+	}
 	if (kind === "read" && !readSkillName && imagePreviews.length) {
 		return (
 			<Step kind="image">
